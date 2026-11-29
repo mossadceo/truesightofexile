@@ -16,7 +16,7 @@ Use Rust 1.95 or newer, the `x86_64-pc-windows-msvc` target, Visual Studio C++ B
 - Finish every completed change by running `.\build.ps1` successfully. Launch and distribute only `dist/Truuesight.exe`. Use `target/` as the sole Cargo target directory.
 - Run `cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target`. Add a filter such as `navigation::tests` to run a subset.
 - Launch `.\dist\Truuesight.exe --config .\target\diagnostics\radar.json` for desktop smoke tests. Set `"auto_connect": false` in the QA profile. Preserve user profiles, presets, and custom atlases during cleanup.
-- For PoE2 updates, see [diagnostics in the README](README.md#диагностика-poe2) before changing offsets, map state, or terrain anchors.
+- For PoE2 updates, see [diagnostics in the README](README.md#poe2-diagnostics) before changing offsets, map state, or terrain anchors.
 
 ## Coding Style and Tests
 

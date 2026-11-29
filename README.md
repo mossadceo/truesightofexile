@@ -1,30 +1,30 @@
 # Truuesight
 
-Truuesight — радар для Path of Exile 2 на Windows x64. Он показывает карту поверх игры, отмечает распознанные объекты и рисует маршруты к выбранным целям. Настройки доступны на русском и английском.
+Truuesight is a Windows x64 radar overlay for Path of Exile 2. It displays a map over the game, marks recognized objects, and draws routes to selected targets. The settings window is available in English and Russian.
 
-## Скачать и запустить
+## Download and run
 
-1. Скачайте `Truuesight.exe` из [последнего релиза](https://github.com/mossadceo/Truuesight/releases/latest).
-2. Поместите файл в папку, где приложение сможет сохранить настройки, и запустите его.
-3. В игре нажмите `F10`, чтобы открыть настройки при активном радаре. Клавишу можно изменить в шапке окна.
+1. Download `Truuesight.exe` from the [latest release](https://github.com/mossadceo/Truuesight/releases/latest).
+2. Put the executable in a folder where it can save settings, then run it.
+3. While the radar is active, press `F10` in game to open settings. You can change the hotkey in the window header.
 
-Атлас иконок и настройки по умолчанию встроены в EXE. Приложение читает данные из памяти клиента Path of Exile 2. После патчей игры распознавание карты и объектов может потребовать обновления Truuesight.
+The executable includes the default icon atlas and settings. Truuesight reads memory from the Path of Exile 2 client. Game patches may require a Truuesight update to restore map and object detection.
 
-## Возможности
+## Features
 
-- Настройка видимости карты и отдельных объектов.
-- Калибровка положения и масштаба оверлея.
-- Встроенный атлас и поддержка пользовательских иконок.
-- Пресеты маршрутов с импортом и экспортом в JSON.
-- Нативное окно настроек на GPUI Kit и управление через системный трей.
+- Visibility controls for the map and individual objects.
+- Overlay position and scale calibration.
+- Built-in icon atlas and support for custom icons.
+- Route presets with JSON import and export.
+- Native settings window built with GPUI Kit and system tray controls.
 
-## Обратная связь
+## Report a bug
 
-Сообщить об ошибке можно в [GitHub Issues](https://github.com/mossadceo/Truuesight/issues). Укажите версию Truuesight, версию PoE2 и шаги, по которым можно повторить проблему.
+Open an issue in [GitHub Issues](https://github.com/mossadceo/Truuesight/issues). Include your Truuesight and PoE2 versions and steps to reproduce the problem.
 
-## Сборка и запуск
+## Build and run
 
-Установите Rust 1.95 или новее, Visual Studio Build Tools с компонентами C++ и Windows SDK с `fxc.exe`. Если SDK установлен вне стандартной папки, задайте полный путь к `fxc.exe` в `GPUI_FXC_PATH`.
+Install Rust 1.95 or newer, Visual Studio Build Tools with the C++ components, and a Windows SDK that includes `fxc.exe`. If the SDK is installed in a nonstandard location, set `GPUI_FXC_PATH` to the full path to `fxc.exe`.
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-msvc
@@ -32,21 +32,21 @@ rustup toolchain install stable-x86_64-pc-windows-msvc
 .\dist\Truuesight.exe
 ```
 
-После каждого завершённого изменения запускайте `.\build.ps1`. Скрипт собирает релиз в `target/` и публикует его в `dist/Truuesight.exe`. Запускайте приложение из `dist/`. Если релиз уже запущен, завершите его через меню радара в области уведомлений, чтобы Windows освободила файл.
+Run `.\build.ps1` after each completed change. The script builds the release in `target/` and copies the executable to `dist/Truuesight.exe`. Run the application from `dist/`. If it is already running, quit from the system tray before building so Windows can replace the executable.
 
-## Настройки
+## Settings
 
-Радар хранит `radar.json` рядом с exe. Чтобы продолжить использовать существующий профиль в корне проекта, запустите `.\dist\Truuesight.exe --config .\radar.json`. При первом запуске без профиля используются встроенные настройки и атлас. Для собственного атласа положите `radar-icons.png` рядом с профилем или с exe.
+Truuesight stores `radar.json` alongside the executable. To use an existing profile in the repository root, run `.\dist\Truuesight.exe --config .\radar.json`. The first launch uses built-in defaults and the built-in icon atlas when there is no profile. To use a custom atlas, place `radar-icons.png` next to the profile or executable.
 
-Во вкладке «Маршруты» можно переключаться между встроенными и личными пресетами. Личный пресет сохраняет галочки «Показывать маршрут» и режимы отрисовки путей. Личные пресеты можно экспортировать в JSON и импортировать из файла. Импорт добавляет отдельный пресет.
+The **Routes** tab lets you switch between built-in and personal presets. A personal preset stores which routes are enabled and how their paths are drawn. You can export personal presets to JSON and import them from a file. Each import adds a separate preset.
 
-`F10` открывает окно настроек поверх игры при активном радаре. Чтобы сменить сочетание, нажмите кнопку с текущей клавишей в шапке окна. Кнопка закрытия скрывает окно. Повторный запуск с тем же профилем открывает окно снова. Чтобы открыть другой профиль, завершите работу радара через меню в области уведомлений.
+When the radar is active, `F10` opens settings over the game. To change the hotkey, click the current key in the window header. Closing the window hides it. Launching the executable again with the same profile shows the window. To open a different profile, quit Truuesight from the tray first.
 
-Если файл профиля изменился на диске, радар сохраняет изменения в редакторе до разрешения конфликта. Команда «Перечитать настройки» применяет версию с диска и сохраняет несохранённые изменения в отдельной копии. Поля `rules` и `landmarks` сохраняются для совместимости с профилями. Радар использует встроенные правила и ориентиры.
+If the profile changes on disk, the editor retains its changes until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.
 
-## Диагностика PoE2
+## PoE2 diagnostics
 
-Для проверки после обновления игры загрузите персонажа в зону вне города и запустите диагностику из PowerShell. Приложение выведет данные в консоль и завершится.
+To check Truuesight after a game patch, load a character into an area outside town and run the diagnostic commands in PowerShell. The application prints the results and exits.
 
 ```powershell
 .\dist\Truuesight.exe --probe --config .\radar.json | Out-Host
@@ -54,17 +54,17 @@ rustup toolchain install stable-x86_64-pc-windows-msvc
 .\dist\Truuesight.exe --default-config | Out-Host
 ```
 
-`--probe` показывает область, координаты игрока, состояние карты, распознанные объекты и число вершин путей. `--tiles` добавляет пути к тайлам для проверки ориентиров. Если после обновления не распознаётся игровое состояние или область, начните с `src/offsets.rs` и чтения состояния в `src/game.rs`. Для неверно распознанных ориентиров сверяйте `data/terrain-anchors.tsv` и `data/landmarks.tsv`.
+The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
 
-Запуск тестов и проверки форматирования:
+Run the tests and check formatting.
 
 ```powershell
 cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target
 cargo fmt --check
 ```
 
-Для проверки окна без игры используйте отдельный профиль в `target/diagnostics/` с `"auto_connect": false`. Храните все временные диагностические файлы, скриншоты и тестовые артефакты в этом же каталоге.
+To test the settings window without the game, use a separate profile under `target/diagnostics/` with `"auto_connect": false`. Keep temporary diagnostics, screenshots, and test artifacts in that directory.
 
-## Сторонние материалы
+## Third-party materials
 
-Уведомления о лицензиях на сторонние материалы приведены в [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+See the [third-party license notices](THIRD_PARTY_LICENSES.txt).
