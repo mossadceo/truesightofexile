@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Truuesight is a Windows Rust application with a native GPUI Kit settings window and an in-game radar overlay.
+TrueSight Of Exile is a Windows Rust application with a native GPUI Kit settings window and an in-game radar overlay.
 
 - `src/main.rs` handles startup and coordinates the radar loop. `connection.rs`, `game.rs`, `memory.rs`, and `offsets.rs` handle game attachment and data access.
 - `src/overlay.rs` draws the radar. `map_ui.rs`, `poi.rs`, and `navigation.rs` handle map state, point classification, and routing.
@@ -13,9 +13,9 @@ Truuesight is a Windows Rust application with a native GPUI Kit settings window 
 
 Use Rust 1.95 or newer, the `x86_64-pc-windows-msvc` target, Visual Studio C++ Build Tools, and the Windows SDK. See the shader compiler setup for optimized builds. [README](README.md)
 
-- Finish every completed change by running `.\build.ps1` successfully. Launch and distribute only `dist/Truuesight.exe`. Use `target/` as the sole Cargo target directory.
+- Finish every completed change by running `.\build.ps1` successfully. Launch and distribute only `dist/truesightofexile.exe`. Use `target/` as the sole Cargo target directory.
 - Run `cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target`. Add a filter such as `navigation::tests` to run a subset.
-- Launch `.\dist\Truuesight.exe --config .\target\diagnostics\radar.json` for desktop smoke tests. Set `"auto_connect": false` in the QA profile. Preserve user profiles, presets, and custom atlases during cleanup.
+- Launch `.\dist\truesightofexile.exe --config .\target\diagnostics\radar.json` for desktop smoke tests. Set `"auto_connect": false` in the QA profile. Preserve user profiles, presets, and custom atlases during cleanup.
 - For PoE2 updates, see [diagnostics in the README](README.md#poe2-diagnostics) before changing offsets, map state, or terrain anchors.
 
 ## Coding Style and Tests

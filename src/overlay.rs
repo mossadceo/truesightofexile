@@ -129,7 +129,7 @@ pub fn settings_error(message: &str) {
         MessageBoxW(
             ptr::null_mut(),
             wide(message).as_ptr(),
-            wide("Truuesight Radar").as_ptr(),
+            wide("TrueSight Of Exile").as_ptr(),
             MB_OK | MB_ICONERROR,
         )
     };
@@ -145,7 +145,7 @@ impl Overlay {
     }
 
     pub fn new(profile: &Path) -> io::Result<Self> {
-        let name = wide("Truuesight Radar");
+        let name = wide(crate::branding::RADAR_WINDOW_CLASS);
         let title: Vec<_> = profile.as_os_str().encode_wide().chain([0]).collect();
         unsafe {
             let instance = GetModuleHandleW(ptr::null());
@@ -188,7 +188,8 @@ impl Overlay {
                 hIcon: crate::branding::app_icon(true),
                 szTip: {
                     let mut tip = [0; 128];
-                    tip[..name.len()].copy_from_slice(&name);
+                    let label = wide("TrueSight Of Exile");
+                    tip[..label.len()].copy_from_slice(&label);
                     tip
                 },
                 ..mem::zeroed()
@@ -873,8 +874,10 @@ mod tests {
     #[test]
     fn stale_clip_cannot_draw_outside_a_shrunk_surface() {
         let surface = Surface::new(32, 32).unwrap();
-        let path =
-            std::env::temp_dir().join(format!("truuesight-sprite-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "truesightofexile-sprite-{}.png",
+            std::process::id()
+        ));
         let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 64, 64);
         encoder.set_color(png::ColorType::Rgba);
         let mut writer = encoder.write_header().unwrap();

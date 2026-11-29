@@ -7,7 +7,10 @@ use windows_sys::Win32::{
     },
 };
 
-pub const HEADER_LOGO: &[u8] = include_bytes!("../data/Truuesight.png");
+// Keep the window class compatible with older versions that share the single-instance mutex.
+pub const RADAR_WINDOW_CLASS: &str = "Truuesight Radar";
+
+pub const HEADER_LOGO: &[u8] = include_bytes!("../data/truesightofexile.png");
 
 pub fn app_icon(small: bool) -> HICON {
     let (width, height) = if small {

@@ -60,7 +60,7 @@ impl Instance {
                 .ok()
                 .and_then(|source| Settings::from_source(profile, source.as_deref()).ok())
                 .map_or(Language::Ru, |settings| settings.language);
-            let name = wide("Truuesight Radar");
+            let name = wide(crate::branding::RADAR_WINDOW_CLASS);
             for _ in 0..20 {
                 let radar = unsafe { FindWindowW(name.as_ptr(), ptr::null()) };
                 if !radar.is_null() {
@@ -84,8 +84,8 @@ impl Instance {
                                     lang.text("Уже открыт профиль", "Current profile:"),
                                     active.display(),
                                     lang.text(
-                                        "Закройте Truuesight, чтобы открыть",
-                                        "Exit Truuesight to open"
+                                        "Закройте TrueSight Of Exile, чтобы открыть",
+                                        "Exit TrueSight Of Exile to open"
                                     ),
                                     profile.display(),
                                 ),
@@ -107,8 +107,8 @@ impl Instance {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 lang.text(
-                    "Truuesight уже запущен. Дождитесь открытия окна настроек.",
-                    "Truuesight is already running. Wait for the settings window to open.",
+                    "TrueSight Of Exile уже запущен. Дождитесь открытия окна настроек.",
+                    "TrueSight Of Exile is already running. Wait for the settings window to open.",
                 ),
             ));
         }
@@ -190,8 +190,8 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
             if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
                 let lang = settings.language;
                 window.set_window_title(lang.text(
-                    "Truuesight Radar — Настройки",
-                    "Truuesight Radar — Settings",
+                    "TrueSight Of Exile — Настройки",
+                    "TrueSight Of Exile — Settings",
                 ));
                 let RawWindowHandle::Win32(native) =
                     HasWindowHandle::window_handle(window).unwrap().as_raw()
@@ -775,7 +775,7 @@ fn recovery_copy(profile: &Settings) -> io::Result<PathBuf> {
         .unwrap_or_default()
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "truuesight-unsaved-{}-{time}.json",
+        "truesightofexile-unsaved-{}-{time}.json",
         std::process::id(),
     ));
     save(&path, profile, None)?;
@@ -793,8 +793,14 @@ mod tests {
     #[test]
     fn preset_export_cannot_replace_the_radar_profile() {
         let directory = std::env::temp_dir();
-        let profile = directory.join(format!("Truuesight-Profile-{}.json", std::process::id()));
-        let export = directory.join(format!("truuesight-profile-{}.json", std::process::id()));
+        let profile = directory.join(format!(
+            "TrueSightOfExile-Profile-{}.json",
+            std::process::id()
+        ));
+        let export = directory.join(format!(
+            "truesightofexile-profile-{}.json",
+            std::process::id()
+        ));
         assert!(super::export_preset(&export, &profile, b"{}", Language::En).is_err());
         assert!(!export.exists());
     }
@@ -842,7 +848,7 @@ mod tests {
     #[test]
     fn settings_save_replaces_profile_and_preserves_other_fields() {
         let path = std::env::temp_dir().join(format!(
-            "truuesight-settings-test-{}.json",
+            "truesightofexile-settings-test-{}.json",
             std::process::id()
         ));
         let mut profile = Settings::default();
@@ -863,7 +869,8 @@ mod tests {
     }
     #[test]
     fn failed_autosave_recovers_at_shutdown() {
-        let folder = std::env::temp_dir().join(format!("truuesight-retry-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("truesightofexile-retry-{}", std::process::id()));
         let path = folder.join("radar.json");
         let editor = editor(path.clone(), None);
         editor.publish(Settings {
@@ -884,8 +891,10 @@ mod tests {
 
     #[test]
     fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
-        let path =
-            std::env::temp_dir().join(format!("truuesight-conflict-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "truesightofexile-conflict-{}.json",
+            std::process::id()
+        ));
         let source = save(&path, &Settings::default(), None).unwrap();
         let editor = editor(path.clone(), Some(source.clone()));
         assert!(editor.publish(Settings {
@@ -919,8 +928,10 @@ mod tests {
 
     #[test]
     fn settings_reach_radar_before_autosave() {
-        let path =
-            std::env::temp_dir().join(format!("truuesight-live-gpui-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "truesightofexile-live-gpui-{}.json",
+            std::process::id()
+        ));
         let editor = editor(path.clone(), None);
         let settings = Settings {
             contour: false,

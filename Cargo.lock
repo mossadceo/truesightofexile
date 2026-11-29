@@ -6506,8 +6506,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "truuesight"
-version = "0.1.0"
+name = "truesightofexile"
+version = "0.1.1"
 dependencies = [
  "embed-resource",
  "gpui-kit",

@@ -70,8 +70,8 @@ impl View {
         let lang = self.language();
         gpui_kit::component::set_locale(lang.text("ru", "en"));
         window.set_window_title(lang.text(
-            "Truuesight Radar — Настройки",
-            "Truuesight Radar — Settings",
+            "TrueSight Of Exile — Настройки",
+            "TrueSight Of Exile — Settings",
         ));
         for (path, input) in &self.inputs {
             let placeholder = self.placeholder(path);

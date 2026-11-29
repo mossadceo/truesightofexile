@@ -1,7 +1,7 @@
 fn main() {
-    println!("cargo:rerun-if-changed=data/Truuesight.rc");
-    println!("cargo:rerun-if-changed=data/Truuesight.ico");
-    embed_resource::compile("data/Truuesight.rc", embed_resource::NONE)
+    println!("cargo:rerun-if-changed=data/truesightofexile.rc");
+    println!("cargo:rerun-if-changed=data/truesightofexile.ico");
+    embed_resource::compile("data/truesightofexile.rc", embed_resource::NONE)
         .manifest_required()
-        .expect("compile the Truuesight icon resource");
+        .expect("compile the TrueSight Of Exile icon resource");
 }

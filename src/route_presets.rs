@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn personal_preset_files_round_trip_without_replacing_existing_slots() {
         let path = std::env::temp_dir().join(format!(
-            "truuesight-preset-test-{}.json",
+            "truesightofexile-preset-test-{}.json",
             std::process::id()
         ));
         let mut settings = Settings::default();
