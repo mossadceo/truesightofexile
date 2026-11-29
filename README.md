@@ -4,8 +4,8 @@ Truuesight is a Windows x64 radar overlay for Path of Exile 2. It displays a map
 
 ## Download and run
 
-1. Download `Truuesight.exe` from the [latest release](https://github.com/mossadceo/Truuesight/releases/latest).
-2. Put the executable in a folder where it can save settings, then run it.
+1. Download the Windows ZIP from the [latest release](https://github.com/mossadceo/Truuesight/releases/latest).
+2. Extract it to a writable folder and run `Truuesight.exe`.
 3. While the radar is active, press `F10` in game to open settings. You can change the hotkey in the window header.
 
 The executable includes the default icon atlas and settings. Truuesight reads memory from the Path of Exile 2 client. Game patches may require a Truuesight update to restore map and object detection.
