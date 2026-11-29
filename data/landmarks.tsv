@@ -1,0 +1,271 @@
+# area, tile path, tile x, tile y, label (tab-separated). Source: Sikaka/POE2Radar a23cdb6, MIT; see THIRD_PARTY_LICENSES.txt.
+G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeSlash_in.tdt	2	1	Mud Burrow
+G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeSlash_out.tdt	2	1	Mud Burrow
+G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeWoods_in.tdt	2	1	Mud Burrow
+G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeWoods_out.tdt	2	1	Mud Burrow
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_01.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_02.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_03.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_04.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_05.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_06.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/Slash/HagWitchArena_07.tdt	5	0	Beira of the Rotten (10% Cold Res)
+G1_2	Metadata/Terrain/Woods/AreaTransitions/Clearfell_OldForest_Transition_01.tdt	1	0	The Grelwood
+G1_3	Metadata/Terrain/Woods/Mudburrow/Path/path_St_Spawner_v02_01.tdt	1	0	To Devourer
+G1_4	Metadata/Terrain/Woods/GrimTangle/areatransitions/GrimtangleTransitionDown_02.tdt	0	0	The Corpse Tree (waypoint)
+G1_4	Metadata/Terrain/Woods/OldForestWoods/Feature/PlantBoss_01.tdt	0	5	The Moving Bramble (Skill Gem Level 2)
+G1_4	Metadata/Terrain/Woods/OldForestWoods/Feature/BurnTheWitch_01.tdt	0	4	Areagne's Hut (Support Gem Level 1 and Flasks)
+G1_4	Metadata/Terrain/Woods/AreaTransitions/OldForestToGrimTangle_02_metatile.tdt	6	2	The Grim Tangle
+G1_4	Metadata/Terrain/Woods/AreaTransitions/redvale_transition_02_oldforest.tdt	2	4	The Red Vale
+G1_4	Metadata/Terrain/Woods/AreaTransitions/OldForest_Clearfell_transition_01.tdt	4	3	Clearfell
+G1_5	Metadata/Terrain/Woods/AreaTransitions/redvale_transition_02_redvale.tdt	1	1	The Grelwood
+G1_6	Metadata/Terrain/Woods/GrimTangle/feature/BossArena_01.tdt	5	7	Den of the Druid (Support Gem Level 1)
+G1_6	Metadata/Terrain/Woods/GrimTangle/areatransitions/GrimtangleTransitionUp_02.tdt	0	1	Cemetery of the Eternals
+G1_6	Metadata/Terrain/Woods/GrimTangle/areatransitions/IntroArea.tdt	7	0	The Grelwood
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/mausoleum_01.tdt	0	1	Mausoleum of the Praetor
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/tomb_02.tdt	0	0	Tomb of the Consort
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/tomb_01.tdt	0	0	Tomb of the Consort
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/GraveyardArena.tdt	3	10	Arena / Hunting Grounds
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/GraveyardToGrimTangle_transition_01.tdt	2	0	The Grim Tangle
+G1_8	Metadata/Terrain/Woods/GraveyardDungeons/Transitions/Transition_Mausoleum_to_Graveyard_02.tdt	0	2	Cemetery of the Eternals
+G1_8	Metadata/Terrain/Woods/GraveyardDungeons/Transitions/Mausoleum_SecretEntrance_01.tdt	1	0	Forgotten Riches
+G1_8	Metadata/Terrain/Woods/GraveyardDungeons/Feature/MausoleumBoss_ArenaFloor.tdt	0	0	MausoleumBoss_ArenaFloor
+G1_8	Metadata/Terrain/Woods/GraveyardDungeons/Transitions/Transition_Tomb_to_Graveyard_01.tdt	0	0	Unknown 2
+G1_9	Metadata/Terrain/Woods/GraveyardDungeons/Feature/TombBoss_ArenaFloor.tdt	2	2	Asinia
+G1_9	Metadata/Terrain/Woods/GraveyardDungeons/Feature/Tomb_Landmark_01.tdt	4	7	Embattled Trove (Support Gem Level 1)
+G1_11	Metadata/Terrain/Woods/AreaTransitions/CanopyRoadTransition_01.tdt	4	2	Freythorn
+G1_11	Metadata/Terrain/Woods/Features_Cairns/CairnBrecon.tdt	1	0	Crowbell Start (+2 Passive)
+G1_11	Metadata/Terrain/Woods/AreaTransitions/Bramble_Cnr_transition_01.tdt	0	2	Ogham Farmlands Or Deadend
+G1_11	Metadata/Terrain/Woods/HuntingGrounds/RitualClearing01.tdt	0	4	Ritual Site (Level 4 Skill Gem)
+G1_11	Metadata/Terrain/Woods/AreaTransitions/CliffRoad_Cnr_transition_01.tdt	3	4	Cemetery of the Eternals
+G1_11	Metadata/Terrain/Woods/Features_Cairns/DolmenDeAzutan_03.tdt	0	9	Crowbell Arena (+2 Passive)
+G1_11	Metadata/Terrain/Woods/Features_Cairns/GrassHole_01.tdt	0	0	Dryadic Ritual (Support gem)
+G1_12	Metadata/Terrain/Woods/Canopy/Features/CanopySpireTransition_01.tdt	2	2	Hunting Grounds
+G1_12	Metadata/Terrain/Woods/Canopy/Features/CanopyArena.tdt	8	8	The King in the Mists (30 Spirit + Spirit Gem Level 4)
+G1_13_1	Metadata/Terrain/Woods/Village/RoadFields/Feature/YurtUna_01.tdt	3	3	Una's Lute (+2 Passive)
+G1_13_1	Metadata/Terrain/Woods/Village/RoadFields/Bosstile_01.tdt	5	5	Crop Circle (Skill Gem Level 4)
+G1_13_1	Metadata/Terrain/Woods/Village/RoadFields/Feature/RoadVillage_Areatransition.tdt	8	3	Ogham Village
+G1_13_2	Metadata/Terrain/Woods/Village/Huts/VillageArena_02.tdt	6	7	Executioner's Block
+G1_13_2	Metadata/Terrain/Woods/Village/Blacksmith_Large.tdt	7	9	Renly's Tools (Salvaging Bench)
+G1_13_2	Metadata/Terrain/Woods/Village/RoadFields/Feature/RoadVillage_Areatransition_village_side.tdt	7	2	Ogham Farmlands
+G1_14	Metadata/Terrain/Woods/Manor/CourtyardFeatures/Manor_GrandEntrance_Transition_01.tdt	2	4	Oghams Manor
+G1_14	Metadata/Terrain/Woods/Manor/CourtyardFeatures/Gallows_02.tdt	9	2	Gallows (Support Gem Level 1)
+G1_14	Metadata/Terrain/Woods/Village/Huts/VillageArena_02_courtyard_side.tdt	0	0	Entrance
+G1_15	Metadata/Terrain/Woods/Manor/Features/Chapel_boss_01.tdt	6	8	Candlemass (+20 Max Life)
+G1_15	Metadata/Terrain/Woods/Manor/Interior/Features/ThickWall_StairsDown_Cc_01.tdt	1	2	Stairs Down
+G1_15	Metadata/Terrain/Woods/Manor/Features/ArenaTop_01.tdt	8	2	Throne of the Wolf
+G1_15	Metadata/Terrain/Woods/Manor/Interior/Features/Manor_Entrance_01.tdt	2	1	The Manor Ramparts
+G1_15	Metadata/Terrain/Woods/Manor/Interior/Features/ThickWall_AreaTransition_01.tdt	0	0	Stairs Up
+G2_1	Metadata/Terrain/Desert/UnwalkableDune/DunePlatform/Dune_Platform_Feature_01.tdt	3	3	Raiders Cliffs
+G2_2	Metadata/Terrain/Desert/Maraketh/TraitorsPassage/TraitorsPassage_Arena_01.tdt	3	3	Prison of the Disgraced (Djinn Barya)
+G2_2	Metadata/Terrain/Desert/CavePath/Features/Thickwall_Cave_Entrance.tdt	1	0	The Halani Gates
+G2_2	Metadata/Terrain/Desert/CavePath/Features/cave_entrance_01.tdt	1	5	The Ardura Caravan
+G2_2	Metadata/Terrain/Desert/CavePath/Features/Landmark_feature_01.tdt	1	0	Bell Chest (Skill Gem Level 6)
+G2_3	Metadata/Terrain/Desert/Gates/Features/boss_arena.tdt	5	4	Infested Tower
+G2_3	Metadata/Terrain/Desert/AreaTransitions/Ruin_PassageStair_01.tdt	1	3	Traitor's Passage
+G2_4_1	Metadata/Terrain/Desert/BuriedCity/Features/QueenKabalaRoom_01_meta01.tdt	2	8	Kabala (+2 Passive)
+G2_4_1	Metadata/Terrain/Desert/BuriedCity/Features/Keth_Stairs_RuinEntrance.tdt	4	2	The Lost City
+G2_4_1	Metadata/Terrain/Desert/BuriedCity/Features/Keth_SinkholeTransition_01.tdt	1	0	Looted Vault
+G2_4_1	Metadata/Terrain/Desert/BuriedCity/Features/Keth_Stairs_RuinEntrance.tdt	1	0	Looted Vault
+G2_4_1	Metadata/Terrain/Desert/BuriedCity/Features/Cityroof_Entrance.tdt	6	2	The Ardura Caravan
+G2_4_2	Metadata/Terrain/Desert/Maraketh/Features/Thickwall_StairsDown_01.tdt	2	2	Buried Shrines
+G2_4_2	Metadata/Terrain/Desert/Maraketh/Features/KethEntrance_01.tdt	1	2	Keth
+G2_4_3	Metadata/Terrain/Desert/Maraketh/Features/Thickwall_BossTransition_01.tdt	1	1	The Heart of Keth
+G2_4_3	Metadata/Terrain/Desert/Maraketh/Floor/Floortrim_BossMedallion_01.tdt	0	0	Elemental Offering (Res Ring)
+G2_4_3	Metadata/Terrain/Desert/Maraketh/Features/Thickwall_StairsUp_01.tdt	1	2	The Lost City
+G2_4_3	Metadata/Terrain/Desert/Maraketh/Floor/ThickWall_TransitionWide_St_01.tdt	0	1	Buried Shrines
+G2_4_3	Metadata/Terrain/Desert/Maraketh/Arena/CentrePattern_01.tdt	0	1	The Vestibule
+G2_4_3	Metadata/Terrain/Desert/Maraketh/Arena/Thickwall_GoddessStatue_01.tdt	1	0	The Water Goddess
+G2_5_1	Metadata/Terrain/Desert/Badlands/Features/AreaTransition_BadlandsToPits_01.tdt	3	3	The Bone Pits
+G2_5_1	Metadata/Terrain/Desert/Badlands/Features/Badlands_Entrance_01.tdt	14	4	The Ardura Caravan
+G2_5_1	Metadata/Terrain/Desert/Badlands/Features/Landmark_feature_02.tdt	4	7	Fossilised Memorial (Support Gem Level 1)
+G2_5_1	Metadata/Terrain/Desert/Badlands/Features/AbyssHole.tdt	0	0	Lightless Passage
+Abyss_Intro	Metadata/Terrain/Gallows/Leagues/Abyss/AbyssHub/Tiles/AbyssPitFeature_01.tdt	0	0	Rare Fight
+G2_5_2	Metadata/Terrain/Desert/Badlands/Features/AreaTransition_BadlandsToPits_01.tdt	5	3	Mastodon Badlands
+G2_5_2	Metadata/Terrain/Desert/Badlands/Features/MastodonArena_01.tdt	4	5	Blackrib Pit
+G2_6	Metadata/Terrain/Desert/UnwalkableDune/Titans/Feature/titan_valley_boss_01.tdt	8	3	Medallion
+G2_6	Metadata/Terrain/Desert/UnwalkableDune/Titans/Feature/TitanQuest01.tdt	4	6	Ancient Seal
+G2_6	Metadata/Terrain/Desert/UnwalkableDune/Titans/Feature/TitanQuest02.tdt	5	3	Ancient Seal
+G2_6	Metadata/Terrain/Desert/UnwalkableDune/Titans/Feature/TitanQuest03.tdt	5	2	Ancient Seal
+G2_6	Metadata/Terrain/Desert/UnwalkableDune/Titans/Feature/GrottoExit01.tdt	3	2	The Titan Grotto
+G2_6	Metadata/Terrain/Desert/UnwalkableDune/Titans/Feature/CartEntrance_01.tdt	8	3	The Ardura Caravan
+G2_7	Metadata/Terrain/Desert/CaveTitans/Features/Titan_Arena_01.tdt	5	5	Dais of Reckoning
+G2_7	Metadata/Terrain/Desert/CaveTitans/Features/Staircase_Entrance_01.tdt	2	10	Valley of the Titans
+G2_8	Metadata/Terrain/Desert/Pillars/Base/Arena/bossroom_02.tdt	7	7	Forgotten Corpses
+G2_8	Metadata/Terrain/Desert/Pillars/Base/PillarBase_CartTransition_01.tdt	1	0	The Ardura Caravan
+G2_8	Metadata/Terrain/Desert/Pillars/Base/PillarBaseWide_StairsUp_01.tdt	3	1	Path of Mourning
+G2_9_1	Metadata/Terrain/Desert/Pillars/Upper/PillarUpper_StairsUp_01.tdt	4	1	The Spires of Deshar
+G2_9_1	Metadata/Terrain/Desert/Pillars/Lower/Wide/PillarLowerWide_StairsDown_01.tdt	3	0	Deshar
+G2_9_1	Metadata/Terrain/Desert/Pillars/Lower/Pillar_TinyBalcony_feature_01.tdt	0	0	Shifting Vases (Support Gem Level 1)
+G2_9_2	Metadata/Terrain/Desert/Pillars/Tops/PillarArena.tdt	5	4	Arena
+G2_9_2	Metadata/Terrain/Desert/Pillars/Tall/PillarTall_StairsDown_01.tdt	1	2	Path of Mourning
+G2_9_2	Metadata/Terrain/Desert/Pillars/Tops/PillarTopWide_Shrine_01.tdt	1	2	Sisters of Garukhan (10% Lightning Res)
+G2_10_1	Metadata/Terrain/Desert/Quarry/Features/MiningShaftCrane.tdt	2	2	Mawdun Mine
+G2_10_1	Metadata/Terrain/Desert/Quarry/Features/Maraketh_Entrance_01.tdt	5	2	The Ardura Caravan
+G2_10_2	Metadata/Terrain/Desert/Foundry/Features/Foundry_Bossroom_01.tdt	4	4	Munitions Bunker
+G2_10_2	Metadata/Terrain/Desert/Quarry/Features/MiningShaftFloor.tdt	1	1	Mawdun Quarry
+G2_12_1	Metadata/Terrain/Desert/FarudinCarts/cart_walkway_02.tdt	0	0	Dreadnought Vanguard
+G2_12_2	Metadata/Terrain/Desert/FarudinCarts/Features/DreadnoughtArena_03.tdt	4	7	The Faridun Throne
+G2_12_2	Metadata/Terrain/Desert/FarudinCarts/cart_walkway_02.tdt	0	1	The Dreadnought
+G2_13	Metadata/Terrain/Desert/KethAscendancy/Level_1/Feature/pedestal_02.tdt	0	0	Relic Altar
+G3_1	Metadata/Terrain/Jungle/SandsweptMarsh/bossman.tdt	4	4	Foul Ritual (Level 9)
+G3_1	Metadata/Terrain/Jungle/SandsweptMarsh/marsh_exit.tdt	3	9	Ziggurat Encampment
+G3_1	Metadata/Terrain/Jungle/JungleExterior/SandToWater/Feature/EntranceCaravanFord_01.tdt	4	4	Mini Town
+G3_1	Metadata/Terrain/Jungle/JungleExterior/Fills/JungleGroundPuddle_04.tdt	2	0	Orok Campfire (Lesser Jeweller's Orb)
+G3_2_1	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_ChimeralWetlands.tdt	3	1	Chimeral Wetlands
+G3_2_1	Metadata/Terrain/Jungle/JungleExterior/Feature/Jungle_WaterwayAltar_01.tdt	2	0	Canal Mechanism (waypoint)
+G3_2_1	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleToWaterways_01.tdt	2	4	Jungle Ruins
+G3_2_1	Metadata/Terrain/Jungle/JungleExterior/Bog/AreaTransition/EntranceBog_02.tdt	3	6	The Azak Bog
+G3_2_1	Metadata/Terrain/Jungle/AntHill/AntHollow/hollow_StSW_01.tdt	0	0	Larva Hollow
+G3_2_1	Metadata/Terrain/Jungle/AntHill/AntJungle_Edge/AntEdge_Landmark_Feature_01.tdt	0	0	Troubled Camp (WEAPONS vendor)
+G3_2_1	Metadata/Terrain/Jungle/JungleExterior/Waterway/Jungle_Waterway_Ramp_01.tdt	0	0	The Matlan Waterways
+G3_2_2	Metadata/Terrain/Jungle/JungleExterior/CvWW_01.tdt	0	1	Narag's Hut
+G3_2_2	Metadata/Terrain/Jungle/JungleExterior/Feature/Jungle_WaterwaysLever_01.tdt	0	0	Waterways Lever
+G3_3	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_SnakePit.tdt	3	2	The Venom Crypts
+G3_3	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleToWaterways_01_reverse.tdt	3	2	Infested Barrens
+G3_3	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_Town.tdt	3	5	Ziggurat Encampment
+G3_3	Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt	0	0	Troubled Camp(ARMOUR VENDOR)
+G3_3	Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/RuinedThinwall_Tri_06.tdt	0	0	Monkeee (Passive)
+G3_4	Metadata/Terrain/Jungle/AreaTransitions/SnakePit_to_JungleDepths.tdt	4	4	Jungle Ruins
+G3_4	Metadata/Terrain/Dungeon/NextFeatures/dungeon_altar_v01_01.tdt	0	0	Quest close - passive effects
+G3_5	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/Observatory_Entrance_01.tdt	8	0	Deadly Nest
+G3_5	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/ChimeralJungle_to_ChaosTemple.tdt	6	5	The Temple of Chaos
+G3_5	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/ChimeralWetlands_to_JungleDepths.tdt	3	1	Infested Barrens
+G3_6_1	Metadata/Terrain/Dungeon/NextFeatures/dungeon_door_thin_boss.tdt	0	0	The Oubliette (10% Fire Res)
+G3_6_1	Metadata/Terrain/Dungeon/NextFeatures/Machinarium_Entrance_02.tdt	0	0	Jiquani's Sanctum
+G3_6_1	Metadata/Terrain/Dungeon/NextFeatures/dungeon_cave_v01_01.tdt	2	0	Transition
+G3_6_1	Metadata/Terrain/Dungeon/NextStairs/dungeon_stairs_straight_v01_01.tdt	0	0	Stair Place
+G3_6_2	Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdt	3	3	Generator
+G3_6_2	Metadata/Terrain/Dungeon/NextFeatures/VaalCorruptionAltar.tdt	0	0	Corruption Altar
+G3_6_2	Metadata/Terrain/Dungeon/Machinarium/BossWall01.tdt	3	0	Boss
+G3_7	Metadata/Terrain/Jungle/JungleExterior/Bog/Features/BurningWitchArena.tdt	4	5	Ignagduk, The Bog Witch (+30 Spirit)
+G3_7	Metadata/Terrain/Jungle/JungleExterior/Bog/AreaTransition/EntranceBog_01.tdt	3	3	Infested Barrens
+G3_8	Metadata/Terrain/Jungle/AreaTransitions/SunkenCityPresent/jungle_pyramid_entrance_atziri_03.tdt	5	6	Apex of Filth
+G3_8	Metadata/Terrain/Jungle/AreaTransitions/SunkenCityPresent/jungle_pyramid_entrance_vault_01.tdt	2	6	The Molten Vault
+G3_8	Metadata/Terrain/Jungle/AreaTransitions/SunkenCityPresent/SunkenCityToTown_01.tdt	1	1	Ziggurat Encampment
+G3_9	Metadata/Terrain/Dungeon/TreasureVault/BossChannel_02.tdt	0	5	Mektul, The Forgemaster (Reforging Bench)
+G3_9	Metadata/Terrain/Jungle/TreasureVault/BrutalistThickwall/Brutal_Entrance_01.tdt	1	1	The Drowned City
+G3_11	Metadata/Terrain/Jungle/Aggorat/Features/AggoratArena_01.tdt	4	4	Queen of Filth
+G3_11	Metadata/Terrain/Jungle/Aggorat/Outerwall/AggoratOuterArena_Present_02.tdt	4	6	Cauldron Keeper
+G3_11	Metadata/Terrain/Jungle/Aggorat/Features/Present/AggoratToSunkenCity_Present_02.tdt	4	5	The Drowned City
+G3_11	Metadata/Terrain/Jungle/Aggorat/Features/Present/AggoratToSunkenCity_Present_01.tdt	4	8	Waypoint
+G3_12	Metadata/Terrain/Dungeon/Ziggurat/ziggurat_outerwall_end_stairsdown_02.tdt	0	0	Stairs Down
+G3_12	Metadata/Terrain/Dungeon/Ziggurat/ziggurat_outerwall_end_stairsup_01.tdt	0	0	Stairs Up
+G3_12	Metadata/Terrain/Dungeon/Ziggurat/ziggurat_outerwall_end_stairsup_02.tdt	0	0	Stairs Up
+G3_12	Metadata/Terrain/Dungeon/Ziggurat/ziggurat_to_sunkencity_01.tdt	0	0	Ziggurat Encampment
+G3_14	Metadata/Terrain/Jungle/AreaTransitions/SunkenCity/jungle_pyramid_entrance_atziri_01_metatile.tdt	6	5	Aggorat
+G3_14	Metadata/Terrain/Jungle/AreaTransitions/SunkenCity/jungle_town_lower_entrance_past_01.tdt	0	0	Town
+G3_16	Metadata/Terrain/Jungle/Aggorat/Outerwall/AggoratOuterArena_02.tdt	4	4	Sacrificial Dagger (+2 Passive)
+G3_16	Metadata/Terrain/Jungle/Aggorat/Features/DoryanisSanctumEntrance_01.tdt	4	4	The Black Chambers
+G3_16	Metadata/Terrain/Jungle/Aggorat/Features/AggoratArena_Past_01.tdt	0	0	Idol 1
+G3_16	Metadata/Terrain/Jungle/Aggorat/Features/AggoratToSunkenCity_01.tdt	0	0	Utzaal
+G3_16	Metadata/Terrain/Jungle/Aggorat/Features/Aggorat_AtziriAltar_01.tdt	0	0	Altar
+G3_17	Metadata/Terrain/Dungeon/DoryanisSanctum/Features/Doryani_Arena_01.tdt	7	7	Arena
+G3_17	Metadata/Terrain/Jungle/AreaTransitions/DoryanisSanctumEntranceInt_01_01.tdt	0	0	Aggorat
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/Goblins/Features/GoblinMinesEntrance_01.tdt	0	0	Volcanic Warrens
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/UnwalkableCliff/IsleOfKin/UnwalkableCliff_to_Ocean_CvSt_01.tdt	0	0	Quest - Treasure map?
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/SulphurRockVein_01.tdt	0	0	Voltaxic spire
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/Goblins/Features/GoblinTownArena_01.tdt	6	7	Goblin Arena (+2 Passive)
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/RhoaCamp_02.tdt	0	0	Rhoa - No reward?
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/RhoaCamp_01.tdt	0	0	Rhoa - No reward?
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/BeastCamp_01.tdt	0	0	Rare - Good rewards
+G4_1_1	Metadata/Terrain/Islands/Tiles/Island/Volcano/FailedDelveHub_01.tdt	5	9	Lesser jewellers orb
+G4_1_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/GoblinCaveEntrance_01.tdt	0	0	Isle of Kin
+G4_1_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/GoblinCaveArena/GoblinCaveArena_01.tdt	6	7	Goblin Arena1
+G4_1_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/GoblinCave/ShrineLandmark_01.tdt	0	0	Shrine - No loot?
+G4_1_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/GoblinCaveArena/GoblinCaveArena_02.tdt	7	6	Rares
+G4_2_1	Metadata/Terrain/Islands/Tiles/Island/KedgeBay/BossArena_01.tdt	0	0	Arena - Orb of Alchemy?
+G4_2_1	Metadata/Terrain/Islands/Tiles/Island/Features/UnwalkableCliff_Transition_Up_01.tdt	0	0	Journey's end
+G4_2_1	Metadata/Terrain/Islands/Tiles/Island/UnwalkableCliff/KedgeBay/UnwalkableCliff_CaveEntrance_01.tdt	0	0	Quest - deadman chest
+G4_2_2	Metadata/Terrain/Islands/Tiles/Island/Features/UnwalkableCliff_Transition_Up_02.tdt	0	0	Kedge Bay
+G4_2_2	Metadata/Terrain/Islands/Tiles/Island/JourneysEnd/JourneysEnd_ExplodingShip_02.tdt	0	0	Loot - SHIP EXPLODES
+G4_2_2	Metadata/Terrain/Islands/Tiles/Island/JourneysEnd/BossArena_02.tdt	0	0	Boss - Captain Hartlin
+G4_3_1	Metadata/Terrain/Islands/Tiles/TropicalIsland/Features/Shark_Arena_02.tdt	0	0	Boss - Shark
+G4_3_1	Metadata/Terrain/Islands/Tiles/TropicalIsland/TropicalCliff/TropicalCliff_Cv_Cove_01.tdt	0	0	Singing Caverns
+G4_3_1	Metadata/Terrain/Islands/Tiles/TropicalIsland/Features/TropicalCoastCliff_CrabCave_02.tdt	0	0	Crab Rare
+G4_3_1	Metadata/Terrain/Islands/Tiles/TropicalIsland/Features/TropicalCoastCliff_CrabCave_01.tdt	0	0	Singing Caverns
+G4_3_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/SirenDonut_01.tdt	0	0	Boss - Siren
+G4_3_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/CoveTreasure_01.tdt	0	0	Quest - Humming Pearl
+G4_3_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/EggRoom_WW_01.tdt	0	0	Egg Room
+G4_3_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/SirenCoveEntrance_01.tdt	0	0	Whakapanu Island
+G4_4_1	Metadata/Terrain/Islands/Tiles/CoralDungeon/Thickwall/CoralSinkhole/Arena/SudokuArena_03.tdt	20	7	Pay respects at end
+G4_4_1	Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/Spiral_Eighths/Sinkhole_Spiral_QuarterHeight_WalkableHalf_01.tdt	4	4	Hall of the dead
+G4_4_2	Metadata/Terrain/Islands/Tiles/HallsOfTheDead/CaveWall/Halls_CaveWall_Hinekora_Door_01.tdt	0	0	3 Test Areas
+G4_4_2	Metadata/Terrain/Islands/Tiles/CoralDungeon/Thickwall/CoralSinkhole/Arena/YamaArena_01.tdt	0	0	Boss - Yama
+G4_7	Metadata/Terrain/Islands/Tiles/Island/ShrikeIsland/ShrikeIslandArena.tdt	0	0	Arena
+G4_7	Metadata/Terrain/Islands/Tiles/CoralDungeon/Thickwall/Island/Birdnest_Cc_01.tdt	0	0	Quest - Map piece
+G4_5_1	Metadata/Terrain/Islands/Tiles/Prison/Features/dungeon_prison_entrance_down_v01_01.tdt	0	0	Dungeon entrance down
+G4_5_1	Metadata/Terrain/Islands/Tiles/Prison/Features/prison_armoury_01.tdt	0	0	Armoury
+G4_5_1	Metadata/Terrain/Islands/Tiles/Prison/Features/dungeon_prison_chapel_01.tdt	0	0	Flask buff - Need key
+G4_5_2	Metadata/Terrain/Islands/Tiles/Prison/Features/LowerPrison/Maximumprison.tdt	0	0	Boss
+G4_5_2	Metadata/Terrain/Islands/Tiles/Prison/Features/dungeon_prison_chapel_01.tdt	0	0	Flask buff - Need key
+G4_5_2	Metadata/Terrain/Islands/Tiles/Prison/Features/LowerPrison/Warden_Office.tdt	2	3	Warden office
+G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightArena.tdt	0	0	Boss
+G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightLighthouse.tdt	0	0	Bell - Currency
+G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightOverlook.tdt	3	8	Bell (Rewards)
+G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/bell_feature_01.tdt	1	1	Bell (Rewards)
+G4_10	Metadata/Terrain/Islands/Tiles/TwilightIsland/DigSite/DigSiteFeature/Uncovered_Precursor_Feature_02.tdt	0	0	Chest
+G4_10	Metadata/Terrain/Islands/Tiles/TwilightIsland/PrecursorRuins/Arena/BossArena_Forge_PCR_01.tdt	6	7	Boss
+G4_11_1b	Metadata/Terrain/Islands/Tiles/BloodFever/Features/Ngakanu/NgakanuToBloodFever_01.tdt	0	0	Heart of the Tribe
+G4_11_1b	Metadata/Terrain/Islands/Tiles/BloodFever/Features/Ngakanu/Medicine_Lady_01.tdt	8	6	Medicine lady
+G4_11_2	Metadata/Terrain/Islands/Tiles/BloodFever/Features/Whare_fill_02.tdt	0	0	Rare chests
+G4_11_2	Metadata/Terrain/Islands/Tiles/BloodFever/Features/ArenaCombined/ArenaCombined_01.tdt	9	8	Boss
+P1_1	Metadata/Terrain/interlude/part1/p1_1/feature/forest_transition_01.tdt	0	0	Forest 1 of 2
+P1_1	Metadata/Terrain/interlude/part1/p1_1/feature/monolith_transition_01.tdt	0	0	Stones of serle
+P1_2	Metadata/Terrain/interlude/part1/p1_2/feature/farmlands_transition_01.tdt	0	0	Farmlands
+P1_2	Metadata/Terrain/Maps/UniqueMegalith/Tiles/RitualClearing02.tdt	0	0	Boss
+P1_3	Metadata/Terrain/interlude/part1/p1_3/holten_transition_01.tdt	0	0	Holten
+P1_4	Metadata/Terrain/interlude/part1/p1_4/blackwood_transition_01.tdt	0	0	Blackwood
+P1_4	Metadata/Terrain/interlude/part1/p1_4/holtondocktransition.tdt	0	0	Soul Ferryman - Sells runes
+P1_4	Metadata/Terrain/interlude/part1/p1_4/holton_estate_transition_01.tdt	0	0	Holton Estate
+P1_4	Metadata/Terrain/Interlude/Part1/P1_4/Chaple_01.tdt	7	11	Bosses
+P1_4	Metadata/Terrain/Interlude/Part1/P1_4/Prison_entrance.tdt	0	0	Woven
+P1_4	Metadata/Terrain/Interlude/Part1/P1_4/Holton_Estate_Transition_01.tdt	10	1	Holten Estate
+P1_5	Metadata/Terrain/Interlude/Part1/P1_5/Holten_Prison_Bossroom.tdt	0	0	Boss
+P1_6	Metadata/Terrain/Maps/Derelict/Tiles/StairsUp_01.tdt	0	0	Boss stairs
+P1_6	Metadata/Terrain/Maps/Derelict/Tiles/HoltenBossStairsDown_01.tdt	0	0	Boss stairs
+P2_1	Metadata/Terrain/Interlude/Part2/P2_1/Dregs_Transition.tdt	0	0	Pools of Khatal
+P2_1	Metadata/Terrain/Interlude/Part2/P2_1/Titan_Forge.tdt	4	5	Forge
+P2_1	Metadata/Terrain/Interlude/Part2/P2_1/Salt_Waste_Bossroom.tdt	14	11	Bosses
+P2_1	Metadata/Terrain/interlude/part2/p2_1/gates_exit_transition_01.tdt	0	0	Galai Gates
+P2_1	Metadata/Terrain/Interlude/Part2/P2_1/forge_entrance.tdt	2	2	Forge Entrance
+P2_1	Metadata/Terrain/Interlude/Part2/P2_1/SaltWaste_Building_Landmark_01.tdt	2	4	Seal
+P2_1	Metadata/Terrain/Interlude/Part2/P2_1/Gates_Exit_transition_01.tdt	7	3	The Galai Gates
+P2_1	Metadata/Terrain/Desert/Oasis/Ruins/ruinwall_Tri_01.tdt	1	2	Torbik
+P2_2	Metadata/Terrain/Interlude/Part2/P2_2/PenitentArchive_Exit.tdt	0	0	Exit
+P2_3	Metadata/Terrain/Interlude/Part2/P2_3/BossRoomTile.tdt	0	0	Boss
+P2_3	Metadata/Terrain/Gallows/Act4_Interlude/Part2/P2_3/Tiles/SealPillar_01.tdt	0	0	2 Seal locations - Loot
+P2_4	Metadata/Terrain/interlude/part2/p2_4/saitwaste_entrance_transition.tdt	0	0	Saitwaste Entrance
+P2_5	Metadata/Terrain/Interlude/Part2/Gates/AreaTransitions/GatesEnd_01.tdt	0	0	Gates end
+P2_6	Metadata/Terrain/Maps/SevenWaters/Tiles/Feature/Arena_Transition_01.tdt	0	0	Entrance
+P2_6	Metadata/Terrain/Maps/SevenWaters/Tiles/BuildingWall/BuildingWall_X_01.tdt	0	0	Pillars - Buff choice
+P2_7	Metadata/Terrain/Interlude/Part2/P2_7/Qimah_bossroom.tdt	11	7	Boss
+P2_7	Metadata/Terrain/Maps/SevenWaters/Tiles/BuildingWall/BuildingWall_X_01.tdt	0	0	Pillars - Buff choice
+P3_1	Metadata/Terrain/interlude/part3/p3_1/town_to_jungle_transition.tdt	0	0	Glade
+P3_1	Metadata/Terrain/Interlude/Part3/P3_1/Jungle_to_KriarVillage_Transition.tdt	0	0	Kriar Village
+P3_2	Metadata/Terrain/interlude/part3/p3_2/jungle_transition.tdt	0	0	Ashen Forest
+P3_2	Metadata/Terrain/Interlude/Part3/P3_2/KriarVillage_Bossroom.tdt	0	0	Boss
+P3_3	Metadata/Terrain/Interlude/Part3/P3_3/GlacialTarn_Bossroom.tdt	0	0	Boss
+P3_3	Metadata/Terrain/Maps/FrozenFalls/Tiles/Cove_01.tdt	0	0	Coves
+P3_4	Metadata/Terrain/Interlude/Part3/P3_4/Cave_Bossroom.tdt	0	0	Boss
+P3_5	Metadata/Terrain/Interlude/Part3/P3_5/Ravine_Exit_Transition.tdt	0	0	Ravine
+P3_5	Metadata/Terrain/Interlude/Part3/P3_5/Medition_Ridge.tdt	0	0	Guarenteed unique?
+P3_6	Metadata/Terrain/Interlude/Part3/P3_6/Ravine_Bossroom.tdt	0	0	Boss
+P3_7	Metadata/Terrain/Interlude/Part3/P3_7/BloodVault_Bossroom.tdt	0	0	Boss
+MapBluff	Metadata/Terrain/Maps/Bluff/Tiles/Feature/Beacon_01.tdt	0	0	Beacon
+MapLostTowers	Metadata/Terrain/Desert/Pillars/Upper/PillarUpper_StairsUp_01.tdt	0	0	Stairs
+MapLostTowers	Metadata/Terrain/Maps/LostTowers/Tiles/PillarArena01.tdt	0	0	Beacon
+MapLostTowers_NoBoss	Metadata/Terrain/Desert/Pillars/Upper/PillarUpper_StairsUp_01.tdt	0	0	Stairs
+MapMesa	Metadata/Terrain/Maps/Mesa/Tiles/Peak.tdt	0	0	Beacon
+MapSwampTower	Metadata/Terrain/Maps/SwampTower/Tiles/CentrePillar_02.tdt	0	0	Stairs
+MapSwampTower	Metadata/Terrain/Maps/SwampTower/Tiles/Lower_Exterior/SwampTower_BasementOuterWall_EndStairsUp_01.tdt	0	0	Stairs
+MapSwampTower	Metadata/Terrain/Maps/SwampTower/Tiles/Lower_Exterior/SwampTower_BasementOuterWall_EndStairsUp_02.tdt	0	0	Stairs
+MapSwampTower	Metadata/Terrain/Maps/SwampTower/Tiles/Mid_Exterior/SwampTower_OuterWallEnd_StairsUp_01.tdt	0	0	Stairs
+MapSwampTower	Metadata/Terrain/Maps/SwampTower/Tiles/Mid_Exterior/SwampTower_OuterWallEnd_StairsUp_02.tdt	0	0	Stairs
+*	Metadata/Terrain/islands/tiles/bloodfever/wharewall/alleyway_to_smallalley_ccst_01.tdt	0	0	Smallalley Ccst
+*	Metadata/Terrain/islands/tiles/coraldungeon/features/area_transition_stww_01.tdt	0	0	Transition
+*	Metadata/Terrain/islands/tiles/island/oceanledge/oceanledge_to_lowerledge_x_karui_01.tdt	0	0	Lowerledge X Karui
+*	Metadata/Terrain/islands/tiles/kalguurship/kalguurship_town_01.tdt	0	0	Kalguur town?
+*	Metadata/Terrain/islands/tiles/kalguurship/kalguurship_town_01_ghost.tdt	0	0	Boat
+*	Metadata/Terrain/islands/tiles/kalguurship/kalguurship_town_02.tdt	0	0	Kalguur town?
+*	Metadata/Terrain/Woods/Woods/AzmeriLeague/Features/arenaTransition_01.tdt	0	0	Boss stronghold

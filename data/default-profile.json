@@ -1,0 +1,996 @@
+{
+  "language": "ru",
+  "auto_connect": true,
+  "atlas": "radar-icons.png",
+  "hide_hubs": true,
+  "hide_sleeping": true,
+  "auto_coop": false,
+  "contour": true,
+  "settings_hotkey": "F10",
+  "large": {
+    "scale": 1.0,
+    "offset": [
+      0.0,
+      0.0
+    ],
+    "icon_scale": 1.0
+  },
+  "mini": {
+    "scale": 1.0,
+    "offset": [
+      0.0,
+      0.0
+    ],
+    "icon_scale": 1.0
+  },
+  "large_clip": null,
+  "contour_in_clip": false,
+  "poi_in_clip": true,
+  "routes": {
+    "selected": false,
+    "multiple": false,
+    "smooth": true,
+    "thickness": 2,
+    "hide_reached": true,
+    "reached_distance": 50,
+    "interval_ms": 80,
+    "full_interval_ms": 3000,
+    "reuse_segments": 3,
+    "hide_sockets_near": true,
+    "socket_offset": [
+      0,
+      0
+    ]
+  },
+  "styles": {
+    "abyss_crack": {
+      "show": false,
+      "cell": [
+        5,
+        63
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "abyss_pit": {
+      "show": true,
+      "cell": [
+        7,
+        63
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        140,
+        255,
+        0
+      ]
+    },
+    "armourer_strongbox": {
+      "show": true,
+      "cell": [
+        1,
+        39
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_abyss": {
+      "show": true,
+      "cell": [
+        3,
+        31
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_bear": {
+      "show": true,
+      "cell": [
+        2,
+        33
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_boar": {
+      "show": true,
+      "cell": [
+        2,
+        33
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_cat": {
+      "show": true,
+      "cell": [
+        1,
+        32
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_fox": {
+      "show": true,
+      "cell": [
+        6,
+        31
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_owl": {
+      "show": true,
+      "cell": [
+        4,
+        32
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_ox": {
+      "show": true,
+      "cell": [
+        2,
+        33
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_primate": {
+      "show": true,
+      "cell": [
+        4,
+        32
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_rabbit": {
+      "show": true,
+      "cell": [
+        6,
+        31
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_serpent": {
+      "show": true,
+      "cell": [
+        4,
+        32
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_stag": {
+      "show": true,
+      "cell": [
+        1,
+        32
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "azmeri_wolf": {
+      "show": true,
+      "cell": [
+        1,
+        32
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "boss": {
+      "show": true,
+      "cell": [
+        5,
+        15
+      ],
+      "size": 48,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "boss_arena": {
+      "show": true,
+      "cell": [
+        6,
+        57
+      ],
+      "size": 24,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "breach": {
+      "show": true,
+      "cell": [
+        8,
+        12
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        204,
+        25,
+        127
+      ]
+    },
+    "breach_chest": {
+      "show": true,
+      "cell": [
+        6,
+        41
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "checkpoint": {
+      "show": false,
+      "cell": [
+        11,
+        0
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "chest": {
+      "show": true,
+      "cell": [
+        6,
+        9
+      ],
+      "size": 9,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "delirium_bomb": {
+      "show": true,
+      "cell": [
+        5,
+        0
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "delirium_boss": {
+      "show": true,
+      "cell": [
+        5,
+        73
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        255,
+        153,
+        0
+      ]
+    },
+    "delirium_spawner": {
+      "show": true,
+      "cell": [
+        6,
+        71
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "essence": {
+      "show": true,
+      "cell": [8, 4],
+      "size": 16,
+      "path": false,
+      "color": [77, 213, 220]
+    },
+    "exit": {
+      "show": true,
+      "cell": [
+        4,
+        1
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_armour": {
+      "show": false,
+      "cell": [
+        1,
+        39
+      ],
+      "size": 0,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_cavern": {
+      "show": false,
+      "cell": [
+        4,
+        1
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_chest": {
+      "show": false,
+      "cell": [
+        5,
+        41
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_currency": {
+      "show": false,
+      "cell": [
+        10,
+        38
+      ],
+      "size": 0,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_elite": {
+      "show": false,
+      "cell": [
+        0,
+        34
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_logbook": {
+      "show": false,
+      "cell": [
+        4,
+        40
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_maps": {
+      "show": false,
+      "cell": [
+        13,
+        38
+      ],
+      "size": 0,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_marker": {
+      "show": false,
+      "cell": [
+        1,
+        70
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_marker_2": {
+      "show": false,
+      "cell": [
+        1,
+        70
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_marker_3": {
+      "show": false,
+      "cell": [
+        1,
+        70
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_monster": {
+      "show": false,
+      "cell": [
+        2,
+        34
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_quantity": {
+      "show": false,
+      "cell": [
+        11,
+        40
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_signpost": {
+      "show": false,
+      "cell": [
+        8,
+        38
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_splinter": {
+      "show": false,
+      "cell": [
+        4,
+        40
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_trinkets": {
+      "show": false,
+      "cell": [
+        0,
+        39
+      ],
+      "size": 0,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_unknown": {
+      "show": false,
+      "cell": [
+        13,
+        42
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "expedition_weapon": {
+      "show": false,
+      "cell": [
+        2,
+        39
+      ],
+      "size": 0,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "friendly": {
+      "show": false,
+      "cell": [
+        1,
+        0
+      ],
+      "size": 9,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "hidden_monster": {
+      "show": true,
+      "cell": [
+        4,
+        14
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "landmark": {
+      "show": true,
+      "cell": [
+        1,
+        37
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "loathsome_mire": {
+      "show": true,
+      "cell": [
+        8,
+        71
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "magic": {
+      "show": true,
+      "cell": [
+        6,
+        3
+      ],
+      "size": 9,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "magic_chest": {
+      "show": true,
+      "cell": [
+        1,
+        13
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "normal": {
+      "show": true,
+      "cell": [
+        0,
+        14
+      ],
+      "size": 9,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "npc": {
+      "show": false,
+      "cell": [
+        3,
+        0
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "other": {
+      "show": false,
+      "cell": [
+        13,
+        42
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "pinnacle_inactive": {
+      "show": true,
+      "cell": [
+        5,
+        15
+      ],
+      "size": 24,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "quest": {
+      "show": true,
+      "cell": [
+        6,
+        0
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "rare": {
+      "show": true,
+      "cell": [
+        4,
+        57
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "rare_chest": {
+      "show": true,
+      "cell": [
+        4,
+        48
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "research_strongbox": {
+      "show": false,
+      "cell": [
+        10,
+        38
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "ritual": {
+      "show": true,
+      "cell": [
+        8,
+        40
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        113,
+        0,
+        255
+      ]
+    },
+    "runestone": {
+      "show": true,
+      "cell": [
+        13,
+        1
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "runestone_encounter": {
+      "show": true,
+      "cell": [
+        4,
+        71
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        0,
+        145,
+        209
+      ]
+    },
+    "sacred_water": {
+      "show": true,
+      "cell": [
+        4,
+        15
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "shrine": {
+      "show": true,
+      "cell": [
+        7,
+        0
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "special_npc": {
+      "show": true,
+      "cell": [
+        8,
+        9
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "stairs": {
+      "show": true,
+      "cell": [
+        4,
+        1
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "strongbox": {
+      "show": false,
+      "cell": [
+        8,
+        38
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "unique": {
+      "show": true,
+      "cell": [
+        6,
+        57
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    },
+    "vaal_ruins": {
+      "show": true,
+      "cell": [
+        9,
+        2
+      ],
+      "size": 16,
+      "path": true,
+      "color": [
+        255,
+        153,
+        0
+      ]
+    },
+    "waypoint": {
+      "show": true,
+      "cell": [
+        9,
+        0
+      ],
+      "size": 16,
+      "path": false,
+      "color": [
+        77,
+        213,
+        220
+      ]
+    }
+  },
+  "uniform_icons": true,
+  "uniform_icon_size": 32,
+  "rules": [],
+  "landmarks": []
+}

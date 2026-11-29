@@ -1,0 +1,1022 @@
+use std::{io, mem, os::windows::ffi::OsStrExt, path::Path, ptr};
+use windows_sys::Win32::{
+    Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+            UnregisterHotKey, VK_F1,
+        },
+        Shell::{
+            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+        },
+        WindowsAndMessaging::*,
+    },
+};
+
+use crate::{
+    atlas::{Atlas, blend},
+    game::{Kind, Point, Position},
+    map_ui::View,
+    memory::wide,
+    settings::{Language, Settings},
+};
+
+const TRANSPARENT_PIXEL: u32 = rgb(1, 0, 1);
+const CONTOUR_CORE: u32 = rgb(147, 169, 184);
+
+const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
+    red as u32 | (green as u32) << 8 | (blue as u32) << 16
+}
+
+pub struct Overlay {
+    window: HWND,
+    surface: Option<Surface>,
+    input_active: bool,
+    requested_hotkey: Option<(u32, u32)>,
+    last_working_hotkey: Option<(u32, u32)>,
+    registered_hotkey: Option<i32>,
+    held_settings_key: Option<u32>,
+}
+
+const TRAY_MESSAGE: u32 = WM_APP + 1;
+pub(crate) const SETTINGS: usize = 4;
+const RELOAD: usize = 5;
+const SETTINGS_ALTERNATE: usize = 6;
+const TOGGLE_RADAR: usize = 7;
+const TRAY_ENGLISH: isize = 1;
+const TRAY_RADAR_PAUSED: isize = 2;
+
+pub fn parse_hotkey(value: &str) -> Option<(u32, u32)> {
+    let mut parts = value.split('+').peekable();
+    let mut modifiers = 0;
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            let key = match part.as_bytes() {
+                [key] if modifiers != 0 && (key.is_ascii_uppercase() || key.is_ascii_digit()) => {
+                    u32::from(*key)
+                }
+                _ => {
+                    let number: u32 = part.strip_prefix('F')?.parse().ok()?;
+                    if !(1..=11).contains(&number) {
+                        return None;
+                    }
+                    u32::from(VK_F1) + number - 1
+                }
+            };
+            return ((modifiers, key) != (MOD_CONTROL | MOD_ALT, b'Q'.into()))
+                .then_some((modifiers, key));
+        }
+        let flag = match part {
+            "Ctrl" => MOD_CONTROL,
+            "Alt" => MOD_ALT,
+            "Shift" => MOD_SHIFT,
+            _ => return None,
+        };
+        if modifiers & flag != 0 {
+            return None;
+        }
+        modifiers |= flag;
+    }
+    None
+}
+
+#[derive(Default)]
+pub struct Actions {
+    pub settings: bool,
+    pub toggle_settings: bool,
+    pub reload: bool,
+    pub toggle_radar: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+pub fn set_dpi_awareness() {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+pub fn game_bounds(game: HWND) -> Option<Bounds> {
+    let mut rect: RECT = unsafe { mem::zeroed() };
+    let mut origin = POINT { x: 0, y: 0 };
+    let ok =
+        unsafe { GetClientRect(game, &mut rect) != 0 && ClientToScreen(game, &mut origin) != 0 };
+    (ok && rect.right > 0 && rect.bottom > 0).then_some(Bounds {
+        x: origin.x,
+        y: origin.y,
+        width: rect.right,
+        height: rect.bottom,
+    })
+}
+
+pub fn active(game: HWND) -> bool {
+    unsafe { GetForegroundWindow() == game && IsIconic(game) == 0 }
+}
+
+pub fn exists(game: HWND) -> bool {
+    unsafe { IsWindow(game) != 0 }
+}
+
+pub fn settings_error(message: &str) {
+    unsafe {
+        MessageBoxW(
+            ptr::null_mut(),
+            wide(message).as_ptr(),
+            wide("Truuesight Radar").as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
+impl Overlay {
+    pub fn set_tray_presentation(&self, language: Language, radar_paused: bool) {
+        let flags = isize::from(language == Language::En) * TRAY_ENGLISH
+            | isize::from(radar_paused) * TRAY_RADAR_PAUSED;
+        unsafe {
+            SetWindowLongPtrW(self.window, GWLP_USERDATA, flags);
+        }
+    }
+
+    pub fn new(profile: &Path) -> io::Result<Self> {
+        let name = wide("Truuesight Radar");
+        let title: Vec<_> = profile.as_os_str().encode_wide().chain([0]).collect();
+        unsafe {
+            let instance = GetModuleHandleW(ptr::null());
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: name.as_ptr(),
+                ..mem::zeroed()
+            };
+            if RegisterClassW(&class) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let window = CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_TOPMOST,
+                name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                instance,
+                ptr::null(),
+            );
+            if window.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let icon = NOTIFYICONDATAW {
+                cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: window,
+                uID: 1,
+                uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+                uCallbackMessage: TRAY_MESSAGE,
+                hIcon: crate::branding::app_icon(true),
+                szTip: {
+                    let mut tip = [0; 128];
+                    tip[..name.len()].copy_from_slice(&name);
+                    tip
+                },
+                ..mem::zeroed()
+            };
+            if Shell_NotifyIconW(NIM_ADD, &icon) == 0 {
+                eprintln!("Could not add notification-area icon.");
+            }
+            Ok(Self {
+                window,
+                surface: None,
+                input_active: false,
+                requested_hotkey: None,
+                last_working_hotkey: None,
+                registered_hotkey: None,
+                held_settings_key: None,
+            })
+        }
+    }
+
+    pub fn set_input_active(&mut self, active: bool, hotkey: &str) -> Option<bool> {
+        let binding = if active { parse_hotkey(hotkey) } else { None };
+        unsafe {
+            if active != self.input_active {
+                if active {
+                    RegisterHotKey(
+                        self.window,
+                        2,
+                        MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                        b'Q'.into(),
+                    );
+                } else {
+                    UnregisterHotKey(self.window, 2);
+                }
+                self.input_active = active;
+            }
+            if binding != self.requested_hotkey {
+                self.requested_hotkey = binding;
+                if let Some((modifiers, key)) = binding {
+                    if self.registered_hotkey.is_none() || self.last_working_hotkey != binding {
+                        let next = if self.registered_hotkey == Some(SETTINGS as i32) {
+                            SETTINGS_ALTERNATE as i32
+                        } else {
+                            SETTINGS as i32
+                        };
+                        if RegisterHotKey(self.window, next, modifiers | MOD_NOREPEAT, key) != 0 {
+                            if let Some(previous) = self.registered_hotkey.replace(next) {
+                                UnregisterHotKey(self.window, previous);
+                            }
+                            self.last_working_hotkey = binding;
+                        } else if self.registered_hotkey.is_none()
+                            && let Some((modifiers, key)) = self.last_working_hotkey
+                            && RegisterHotKey(self.window, next, modifiers | MOD_NOREPEAT, key) != 0
+                        {
+                            self.registered_hotkey = Some(next);
+                        }
+                    }
+                } else if let Some(previous) = self.registered_hotkey.take() {
+                    UnregisterHotKey(self.window, previous);
+                }
+            }
+        }
+        binding.map(|requested| {
+            self.registered_hotkey.is_some() && self.last_working_hotkey == Some(requested)
+        })
+    }
+
+    fn accept_settings_press(&mut self, id: usize) -> bool {
+        if self.registered_hotkey != Some(id as i32) || self.held_settings_key.is_some() {
+            return false;
+        }
+        self.held_settings_key = self.last_working_hotkey.map(|(_, key)| key);
+        self.held_settings_key.is_some()
+    }
+
+    pub fn pump(&mut self) -> Option<Actions> {
+        let mut message: MSG = unsafe { mem::zeroed() };
+        let mut actions = Actions::default();
+        unsafe {
+            while PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                match (message.message, message.wParam) {
+                    (WM_QUIT, _) | (WM_HOTKEY | WM_COMMAND, 2) => return None,
+                    (WM_HOTKEY, id @ (SETTINGS | SETTINGS_ALTERNATE)) => {
+                        actions.toggle_settings |= self.accept_settings_press(id);
+                    }
+                    (WM_COMMAND, SETTINGS) => actions.settings = true,
+                    (WM_COMMAND, RELOAD) => actions.reload = true,
+                    (WM_COMMAND, TOGGLE_RADAR) => actions.toggle_radar = !actions.toggle_radar,
+                    _ => {
+                        TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+            }
+        }
+        // Keep the press latched across any re-registration during a focus transfer.
+        if self
+            .held_settings_key
+            .is_some_and(|key| unsafe { GetAsyncKeyState(key as i32) } >= 0)
+        {
+            self.held_settings_key = None;
+        }
+        Some(actions)
+    }
+
+    pub fn hide(&self) {
+        unsafe { ShowWindow(self.window, SW_HIDE) };
+    }
+
+    pub fn draw(&mut self, bounds: Bounds, frame: Frame<'_>) -> io::Result<()> {
+        if self
+            .surface
+            .as_ref()
+            .is_none_or(|surface| surface.size != (bounds.width, bounds.height))
+        {
+            self.surface = Some(Surface::new(bounds.width, bounds.height)?);
+        }
+        let surface = self.surface.as_ref().unwrap();
+        surface.draw(frame);
+        let position = POINT {
+            x: bounds.x,
+            y: bounds.y,
+        };
+        let size = SIZE {
+            cx: bounds.width,
+            cy: bounds.height,
+        };
+        let origin = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe {
+            if UpdateLayeredWindow(
+                self.window,
+                ptr::null_mut(),
+                &position,
+                &size,
+                surface.dc,
+                &origin,
+                0,
+                &blend,
+                ULW_ALPHA,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            if IsWindowVisible(self.window) == 0 {
+                ShowWindow(self.window, SW_SHOWNOACTIVATE);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        let _ = self.set_input_active(false, "");
+        unsafe {
+            let icon = NOTIFYICONDATAW {
+                cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.window,
+                uID: 1,
+                ..mem::zeroed()
+            };
+            Shell_NotifyIconW(NIM_DELETE, &icon);
+            DestroyWindow(self.window);
+        }
+    }
+}
+
+unsafe extern "system" fn window_proc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match msg {
+        TRAY_MESSAGE => {
+            match l as u32 {
+                WM_LBUTTONUP => unsafe {
+                    PostMessageW(window, WM_COMMAND, SETTINGS, 0);
+                },
+                WM_RBUTTONUP => unsafe {
+                    let flags = GetWindowLongPtrW(window, GWLP_USERDATA);
+                    let lang = if flags & TRAY_ENGLISH != 0 {
+                        Language::En
+                    } else {
+                        Language::Ru
+                    };
+                    let toggle_radar = if flags & TRAY_RADAR_PAUSED != 0 {
+                        lang.text("Возобновить показ радара", "Resume radar")
+                    } else {
+                        lang.text("Временно скрыть радар", "Temporarily hide radar")
+                    };
+                    let menu = CreatePopupMenu();
+                    if !menu.is_null() {
+                        for (command, label) in [
+                            (SETTINGS, lang.text("Настройки", "Settings")),
+                            (TOGGLE_RADAR, toggle_radar),
+                            (RELOAD, lang.text("Перечитать настройки", "Reload settings")),
+                            (2, lang.text("Выход", "Exit")),
+                        ] {
+                            AppendMenuW(menu, MF_STRING, command, wide(label).as_ptr());
+                        }
+                        let mut point = POINT { x: 0, y: 0 };
+                        GetCursorPos(&mut point);
+                        SetForegroundWindow(window);
+                        let command = TrackPopupMenu(
+                            menu,
+                            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                            point.x,
+                            point.y,
+                            0,
+                            window,
+                            ptr::null(),
+                        );
+                        DestroyMenu(menu);
+                        if command != 0 {
+                            PostMessageW(window, WM_COMMAND, command as usize, 0);
+                        }
+                        PostMessageW(window, WM_NULL, 0, 0);
+                    }
+                },
+                _ => {}
+            }
+            0
+        }
+        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_DESTROY => {
+            unsafe { PostQuitMessage(0) };
+            0
+        }
+        _ => unsafe { DefWindowProcW(window, msg, w, l) },
+    }
+}
+
+pub struct Frame<'a> {
+    pub player: Position,
+    pub view: View,
+    pub contour: &'a [[Position; 2]],
+    pub points: &'a [Point],
+    pub routes: &'a [Route],
+    pub selected: Option<usize>,
+    pub atlas: Option<&'a Atlas>,
+    pub settings: &'a Settings,
+    pub reached_sockets: &'a std::collections::HashSet<usize>,
+    pub reached: &'a std::collections::HashSet<usize>,
+}
+
+#[derive(PartialEq)]
+pub struct Route {
+    pub path: Vec<Position>,
+    pub color: [u8; 3],
+}
+
+struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old_bitmap: HGDIOBJ,
+    size: (i32, i32),
+    pixels: *mut u8,
+    font_resource: HANDLE,
+    font: HFONT,
+}
+
+impl Surface {
+    fn new(width: i32, height: i32) -> io::Result<Self> {
+        unsafe {
+            let screen = GetDC(ptr::null_mut());
+            if screen.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let dc = CreateCompatibleDC(screen);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..mem::zeroed()
+                },
+                ..mem::zeroed()
+            };
+            let mut pixels = ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                screen,
+                &info,
+                DIB_RGB_COLORS,
+                &mut pixels,
+                ptr::null_mut(),
+                0,
+            );
+            ReleaseDC(ptr::null_mut(), screen);
+            if dc.is_null() || bitmap.is_null() || pixels.is_null() {
+                let error = io::Error::last_os_error();
+                if !bitmap.is_null() {
+                    DeleteObject(bitmap);
+                }
+                if !dc.is_null() {
+                    DeleteDC(dc);
+                }
+                return Err(error);
+            }
+            let old_bitmap = SelectObject(dc, bitmap);
+            let mut font_count = 0;
+            let font_resource = AddFontMemResourceEx(
+                crate::GEOLOGICA.as_ptr().cast_mut().cast(),
+                crate::GEOLOGICA.len() as u32,
+                ptr::null(),
+                &mut font_count,
+            );
+            let font = CreateFontW(
+                -13,
+                0,
+                0,
+                0,
+                FW_NORMAL as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                ANTIALIASED_QUALITY as u32,
+                0,
+                wide("Geologica").as_ptr(),
+            );
+            Ok(Self {
+                dc,
+                bitmap,
+                old_bitmap,
+                size: (width, height),
+                pixels: pixels.cast(),
+                font_resource,
+                font,
+            })
+        }
+    }
+
+    fn draw(&self, frame: Frame<'_>) {
+        let [left, top, right, bottom] = frame.view.clip;
+        let clip = [
+            left.clamp(0, self.size.0),
+            top.clamp(0, self.size.1),
+            right.clamp(0, self.size.0),
+            bottom.clamp(0, self.size.1),
+        ];
+        let full = [0, 0, self.size.0, self.size.1];
+        let poi_clip = if frame.view.large && !frame.settings.poi_in_clip {
+            full
+        } else {
+            clip
+        };
+        let contour_clip = if frame.view.large && !frame.settings.contour_in_clip {
+            full
+        } else {
+            clip
+        };
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: self.size.0,
+            bottom: self.size.1,
+        };
+        let project = |position| project(frame.view, frame.player, position);
+        let mut sprites = Vec::new();
+        unsafe {
+            let fill = CreateSolidBrush(TRANSPARENT_PIXEL);
+            FillRect(self.dc, &bounds, fill);
+            DeleteObject(fill);
+            let save = SaveDC(self.dc);
+            SetBkMode(self.dc, TRANSPARENT as i32);
+            if !self.font.is_null() {
+                SelectObject(self.dc, self.font);
+            }
+
+            let mut segments = Vec::new();
+            let contour_layer = SaveDC(self.dc);
+            let [left, top, right, bottom] = contour_clip;
+            IntersectClipRect(self.dc, left, top, right, bottom);
+            for &[start, end] in frame.contour.iter().filter(|_| frame.settings.contour) {
+                let (a, b) = (project(start), project(end));
+                if (a.x != b.x || a.y != b.y)
+                    && a.x.max(b.x) >= left
+                    && a.x.min(b.x) < right
+                    && a.y.max(b.y) >= top
+                    && a.y.min(b.y) < bottom
+                {
+                    segments.extend([a, b]);
+                }
+            }
+            if !segments.is_empty() {
+                let lengths = vec![2; segments.len() / 2];
+                // The one-pixel pen avoids GDI widening every terrain segment.
+                let pen = CreatePen(PS_SOLID, 1, CONTOUR_CORE);
+                let old = SelectObject(self.dc, pen);
+                PolyPolyline(
+                    self.dc,
+                    segments.as_ptr(),
+                    lengths.as_ptr(),
+                    lengths.len() as u32,
+                );
+                SelectObject(self.dc, old);
+                DeleteObject(pen);
+            }
+            RestoreDC(self.dc, contour_layer);
+
+            let [left, top, right, bottom] = poi_clip;
+            IntersectClipRect(self.dc, left, top, right, bottom);
+            for route in frame.routes.iter().filter(|route| route.path.len() > 1) {
+                let path: Vec<_> = route.path.iter().copied().map(project).collect();
+                let width = i32::from(frame.settings.routes.thickness.clamp(1, 10));
+                let [r, g, b] = route.color;
+                for (width, color) in [(width + 2, rgb(30, 23, 12)), (width, rgb(r, g, b))] {
+                    let pen = CreatePen(PS_SOLID, width, color);
+                    let old = SelectObject(self.dc, pen);
+                    Polyline(self.dc, path.as_ptr(), path.len() as i32);
+                    SelectObject(self.dc, old);
+                    DeleteObject(pen);
+                }
+            }
+            let mut labels: Vec<RECT> = Vec::new();
+            let selected = frame
+                .points
+                .iter()
+                .filter(|point| frame.selected == Some(point.id));
+            let others = frame
+                .points
+                .iter()
+                .filter(|point| frame.selected != Some(point.id));
+            for point in selected.chain(others) {
+                if frame.settings.routes.hide_reached
+                    && matches!(point.style.as_str(), "abyss_crack" | "abyss_pit")
+                    && frame.reached.contains(&point.id)
+                {
+                    continue;
+                }
+                let style = frame.settings.style(&point.style);
+                if !style.show || style.size == 0 || frame.view.icon_scale == 0.0 {
+                    continue;
+                }
+                let location = project(point.position);
+                if location.x < left
+                    || location.x >= right
+                    || location.y < top
+                    || location.y >= bottom
+                {
+                    continue;
+                }
+                let color = match point.kind {
+                    Kind::Boss | Kind::BossArena => rgb(255, 125, 127),
+                    Kind::Quest => rgb(255, 210, 116),
+                    Kind::Exit => rgb(151, 232, 178),
+                    Kind::Waypoint => rgb(132, 209, 255),
+                    Kind::Checkpoint => rgb(192, 167, 255),
+                    Kind::Other | Kind::Landmark => rgb(224, 234, 238),
+                };
+                let selected = frame.selected == Some(point.id);
+                let sprite_side =
+                    (f32::from(frame.settings.icon_size(style)) * frame.view.icon_scale * 1.5)
+                        .round()
+                        .clamp(3.0, 112.0) as i32;
+                let icon_radius = if let Some(cell) = style.cell
+                    && frame.atlas.is_some_and(|atlas| atlas.contains(cell))
+                {
+                    sprites.push((location, cell, sprite_side));
+                    sprite_side / 2
+                } else {
+                    let radius = if frame.settings.uniform_icons {
+                        sprite_side / 2
+                    } else if selected {
+                        5
+                    } else {
+                        3
+                    };
+                    self.dot(location, color, radius);
+                    radius
+                };
+                let major = point.kind != Kind::Other || point.style == "other";
+                if selected || frame.view.large && major {
+                    let label = wide(&point.name);
+                    self.label(
+                        location.x + icon_radius + 3,
+                        location.y - 7,
+                        &label[..label.len() - 1],
+                        color,
+                        (poi_clip, false),
+                        &mut labels,
+                    );
+                }
+                if let Some(sockets) = point.sockets.filter(|&count| count > 0)
+                    && (!frame.settings.routes.hide_sockets_near
+                        || !frame.reached_sockets.contains(&point.id))
+                {
+                    let text = wide(&sockets.to_string());
+                    let [x, y] = frame
+                        .settings
+                        .routes
+                        .socket_offset
+                        .map(|offset| offset.clamp(-2048, 2048));
+                    self.label(
+                        location.x + icon_radius + 3 + x,
+                        location.y + y,
+                        &text[..text.len() - 1],
+                        if sockets >= 5 {
+                            rgb(255, 40, 40)
+                        } else {
+                            rgb(255, 255, 255)
+                        },
+                        (poi_clip, true),
+                        &mut labels,
+                    );
+                }
+            }
+            RestoreDC(self.dc, save);
+            GdiFlush();
+            let pixels = std::slice::from_raw_parts_mut(
+                self.pixels,
+                self.size.0 as usize * self.size.1 as usize * 4,
+            );
+            normalize_gdi_alpha(pixels);
+            if let Some(atlas) = frame.atlas {
+                for (at, cell, side) in sprites.into_iter().rev() {
+                    let x = at.x - side / 2;
+                    let y = at.y - side / 2;
+                    for row in y.max(top)..(y + side).min(bottom) {
+                        for col in x.max(left)..(x + side).min(right) {
+                            let source = atlas.sample(
+                                cell,
+                                ((col - x) * 64 / side) as usize,
+                                ((row - y) * 64 / side) as usize,
+                            );
+                            if source[3] != 0 {
+                                let index =
+                                    (row as usize * self.size.0 as usize + col as usize) * 4;
+                                blend(&mut pixels[index..index + 4], source);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn dot(&self, at: POINT, color: u32, radius: i32) {
+        unsafe {
+            let brush = CreateSolidBrush(color);
+            let pen = CreatePen(PS_SOLID, 1, rgb(16, 23, 26));
+            let old_brush = SelectObject(self.dc, brush);
+            let old_pen = SelectObject(self.dc, pen);
+            Ellipse(
+                self.dc,
+                at.x - radius,
+                at.y - radius,
+                at.x + radius + 1,
+                at.y + radius + 1,
+            );
+            SelectObject(self.dc, old_pen);
+            SelectObject(self.dc, old_brush);
+            DeleteObject(pen);
+            DeleteObject(brush);
+        }
+    }
+
+    fn label(
+        &self,
+        x: i32,
+        y: i32,
+        text: &[u16],
+        color: u32,
+        (clip, background): ([i32; 4], bool),
+        occupied: &mut Vec<RECT>,
+    ) {
+        let mut size = SIZE { cx: 0, cy: 0 };
+        unsafe { GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size) };
+        let [left, top, right, bottom] = clip;
+        let x = if x + size.cx >= right {
+            (x - size.cx - 16).max(left)
+        } else {
+            x
+        };
+        let label = RECT {
+            left: x,
+            top: y,
+            right: x + size.cx + 2,
+            bottom: y + size.cy,
+        };
+        if y < top
+            || label.bottom > bottom
+            || occupied.iter().any(|other| {
+                label.left < other.right
+                    && other.left < label.right
+                    && label.top < other.bottom
+                    && other.top < label.bottom
+            })
+        {
+            return;
+        }
+        occupied.push(label);
+        unsafe {
+            if background {
+                let brush = CreateSolidBrush(rgb(15, 16, 21));
+                FillRect(self.dc, &label, brush);
+                DeleteObject(brush);
+            }
+            SetTextColor(self.dc, rgb(12, 16, 19));
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                TextOutW(self.dc, x + dx, y + dy, text.as_ptr(), text.len() as i32);
+            }
+            SetTextColor(self.dc, color);
+            TextOutW(self.dc, x, y, text.as_ptr(), text.len() as i32);
+        }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old_bitmap);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+            DeleteObject(self.font);
+            if !self.font_resource.is_null() {
+                RemoveFontMemResourceEx(self.font_resource);
+            }
+        }
+    }
+}
+
+fn project(view: View, player: Position, point: Position) -> POINT {
+    let dx = point.x - player.x;
+    let dy = point.y - player.y;
+    let dz = (point.z - player.z) / crate::offsets::GRID_TO_WORLD;
+    POINT {
+        x: (view.center[0] + view.scale * (dx - dy) * 0.78043).round() as i32,
+        y: (view.center[1] + view.scale * (dz - dx - dy) * 0.62524).round() as i32,
+    }
+}
+
+fn normalize_gdi_alpha(pixels: &mut [u8]) {
+    const fn dib_color(color: u32) -> u32 {
+        (color.swap_bytes() >> 8) & 0x00ff_ffff
+    }
+    const CORE: u32 = dib_color(CONTOUR_CORE);
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let color = u32::from_le_bytes(*pixel) & 0x00ff_ffff;
+        *pixel = match color {
+            TRANSPARENT_PIXEL => [0; 4],
+            CORE => [126, 116, 100, 174],
+            _ => (color | 0xff00_0000).to_le_bytes(),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn overlay_resolves_the_bundled_geologica_font() {
+        let surface = Surface::new(32, 32).unwrap();
+        assert!(!surface.font_resource.is_null());
+        assert!(!surface.font.is_null());
+        let mut face = [0; 64];
+        let length = unsafe {
+            let old = SelectObject(surface.dc, surface.font);
+            let length = GetTextFaceW(surface.dc, face.len() as i32, face.as_mut_ptr());
+            SelectObject(surface.dc, old);
+            length
+        };
+        assert!(length > 0);
+        let face = String::from_utf16_lossy(&face[..length as usize]);
+        assert!(face.starts_with("Geologica"), "{face}");
+    }
+
+    #[test]
+    fn transparent_gdi_pixels_stay_clear_before_blending_sprites() {
+        let mut pixels = [1, 0, 1, 255, 163, 153, 81, 0, 184, 169, 147, 0];
+        super::normalize_gdi_alpha(&mut pixels);
+        assert_eq!(pixels, [0, 0, 0, 0, 163, 153, 81, 255, 126, 116, 100, 174]);
+    }
+
+    #[test]
+    fn stale_clip_cannot_draw_outside_a_shrunk_surface() {
+        let surface = Surface::new(32, 32).unwrap();
+        let path =
+            std::env::temp_dir().join(format!("truuesight-sprite-{}.png", std::process::id()));
+        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 64, 64);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![255; 64 * 64 * 4]).unwrap();
+        writer.finish().unwrap();
+        let atlas = Atlas::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        let mut settings = Settings::default();
+        settings.styles.get_mut("quest").unwrap().cell = Some([0, 0]);
+        let player = Position {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        surface.draw(Frame {
+            player,
+            view: View {
+                clip: [0, 0, 128, 128],
+                center: [80.0, 80.0],
+                scale: 1.0,
+                large: true,
+                icon_scale: 1.0,
+            },
+            contour: &[],
+            points: &[Point::fixture(1, player, Kind::Quest)],
+            routes: &[],
+            selected: None,
+            atlas: Some(&atlas),
+            settings: &settings,
+            reached_sockets: &Default::default(),
+            reached: &Default::default(),
+        });
+        let pixels = unsafe { std::slice::from_raw_parts(surface.pixels, 32 * 32 * 4) };
+        assert!(pixels.iter().all(|&channel| channel == 0));
+    }
+
+    fn message_window() -> Overlay {
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        Overlay {
+            window,
+            surface: None,
+            input_active: true,
+            requested_hotkey: None,
+            last_working_hotkey: None,
+            registered_hotkey: None,
+            held_settings_key: None,
+        }
+    }
+
+    #[test]
+    fn tray_pause_preserves_language_and_settings_commands() {
+        let mut overlay = message_window();
+        overlay.registered_hotkey = Some(SETTINGS_ALTERNATE as i32);
+        overlay.last_working_hotkey = parse_hotkey("F10");
+        for (language, paused, flags) in [
+            (Language::Ru, false, 0),
+            (Language::Ru, true, TRAY_RADAR_PAUSED),
+            (Language::En, true, TRAY_ENGLISH | TRAY_RADAR_PAUSED),
+            (Language::En, false, TRAY_ENGLISH),
+        ] {
+            overlay.set_tray_presentation(language, paused);
+            assert_eq!(
+                unsafe { GetWindowLongPtrW(overlay.window, GWLP_USERDATA) },
+                flags
+            );
+        }
+        unsafe {
+            assert_ne!(PostMessageW(overlay.window, WM_COMMAND, TOGGLE_RADAR, 0), 0);
+            assert_ne!(PostMessageW(overlay.window, WM_COMMAND, SETTINGS, 0), 0);
+            assert_ne!(
+                PostMessageW(overlay.window, WM_HOTKEY, SETTINGS_ALTERNATE, 0),
+                0
+            );
+        }
+        let actions = overlay.pump().unwrap();
+        assert!(actions.toggle_radar);
+        assert!(actions.settings);
+        assert!(actions.toggle_settings);
+    }
+
+    #[test]
+    fn held_key_cannot_toggle_again_during_reregistration() {
+        let mut overlay = message_window();
+        overlay.last_working_hotkey = parse_hotkey("F10");
+        overlay.registered_hotkey = Some(SETTINGS as i32);
+        assert!(overlay.accept_settings_press(SETTINGS));
+        overlay.registered_hotkey = Some(SETTINGS_ALTERNATE as i32);
+        assert!(!overlay.accept_settings_press(SETTINGS_ALTERNATE));
+        overlay.held_settings_key = None;
+        assert!(!overlay.accept_settings_press(SETTINGS));
+        assert!(overlay.accept_settings_press(SETTINGS_ALTERNATE));
+    }
+
+    #[test]
+    fn occupied_hotkey_keeps_the_previous_binding() {
+        let mut overlay = message_window();
+        let keys = (1..=11).map(|key| format!("Ctrl+Alt+Shift+F{key}"));
+        let previous = keys
+            .clone()
+            .find(|key| overlay.set_input_active(true, key) == Some(true))
+            .expect("a test hotkey is available");
+        let previous_id = overlay.registered_hotkey;
+        let occupied = keys
+            .filter(|key| key != &previous)
+            .find(|key| {
+                let (modifiers, key) = parse_hotkey(key).unwrap();
+                unsafe { RegisterHotKey(ptr::null_mut(), 42, modifiers, key) != 0 }
+            })
+            .expect("a second test hotkey is available");
+        let installed = overlay.set_input_active(true, &occupied);
+        unsafe { UnregisterHotKey(ptr::null_mut(), 42) };
+        assert_eq!(installed, Some(false));
+        assert_eq!(overlay.registered_hotkey, previous_id);
+        assert_eq!(overlay.last_working_hotkey, parse_hotkey(&previous));
+    }
+
+    #[test]
+    fn settings_hotkey_accepts_function_keys_and_safe_combinations() {
+        assert_eq!(parse_hotkey("F10"), Some((0, u32::from(VK_F1) + 9)));
+        assert_eq!(
+            parse_hotkey("Ctrl+Shift+K"),
+            Some((MOD_CONTROL | MOD_SHIFT, b'K'.into()))
+        );
+        assert!(parse_hotkey("F12").is_none());
+        assert!(parse_hotkey("A").is_none());
+        assert!(parse_hotkey("Ctrl+Alt+Q").is_none());
+    }
+}

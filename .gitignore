@@ -1,0 +1,9 @@
+/target/
+/dist/
+/radar-icons.png
+/radar.json
+/dev-radar.json
+*.log
+*.tmp
+*.exe
+*.pdb

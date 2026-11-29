@@ -1,0 +1,938 @@
+use crate::{
+    connection::ConnectionStatus,
+    memory::wide,
+    settings::{Language, Settings},
+};
+use gpui_kit::{
+    component::{Theme, ThemeMode, TitleBar},
+    *,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::{
+    io, mem,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    ptr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    System::Threading::CreateMutexW,
+    UI::WindowsAndMessaging::*,
+};
+mod view;
+use view::View;
+
+gpui_kit::assets::icon_assets!(ExtraIcons, [Power]);
+
+struct SettingsAssets;
+
+impl AssetSource for SettingsAssets {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match ExtraIcons.load(path)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        Ok(paths)
+    }
+}
+
+pub struct Instance(HANDLE);
+
+impl Instance {
+    pub fn start(profile: &Path) -> io::Result<Option<Self>> {
+        let handle =
+            unsafe { CreateMutexW(ptr::null(), 0, wide("Local\\TruuesightRadar").as_ptr()) };
+        let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let instance = Self(handle);
+        if already_running {
+            let lang = Settings::profile_source(profile)
+                .ok()
+                .and_then(|source| Settings::from_source(profile, source.as_deref()).ok())
+                .map_or(Language::Ru, |settings| settings.language);
+            let name = wide("Truuesight Radar");
+            for _ in 0..20 {
+                let radar = unsafe { FindWindowW(name.as_ptr(), ptr::null()) };
+                if !radar.is_null() {
+                    let mut title = vec![0; unsafe { GetWindowTextLengthW(radar) } as usize + 1];
+                    let length =
+                        unsafe { GetWindowTextW(radar, title.as_mut_ptr(), title.len() as i32) };
+                    if length > 0 {
+                        let active =
+                            PathBuf::from(std::ffi::OsString::from_wide(&title[..length as usize]));
+                        let same = active == profile
+                            || active.canonicalize().ok().is_some_and(|active| {
+                                profile
+                                    .canonicalize()
+                                    .is_ok_and(|requested| active == requested)
+                            });
+                        if !same {
+                            return Err(io::Error::new(
+                                io::ErrorKind::AlreadyExists,
+                                format!(
+                                    "{} {}. {} {}.",
+                                    lang.text("Уже открыт профиль", "Current profile:"),
+                                    active.display(),
+                                    lang.text(
+                                        "Закройте Truuesight, чтобы открыть",
+                                        "Exit Truuesight to open"
+                                    ),
+                                    profile.display(),
+                                ),
+                            ));
+                        }
+                        unsafe {
+                            let mut pid = 0;
+                            GetWindowThreadProcessId(radar, &mut pid);
+                            AllowSetForegroundWindow(pid);
+                            if PostMessageW(radar, WM_COMMAND, crate::overlay::SETTINGS, 0) == 0 {
+                                return Err(io::Error::last_os_error());
+                            }
+                        }
+                        return Ok(None);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                lang.text(
+                    "Truuesight уже запущен. Дождитесь открытия окна настроек.",
+                    "Truuesight is already running. Wait for the settings window to open.",
+                ),
+            ));
+        }
+        Ok(Some(instance))
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Editor {
+    hwnd: usize,
+    path: Arc<PathBuf>,
+    shared: Arc<Mutex<State>>,
+}
+
+struct State {
+    language: Language,
+    preset_dialog: bool,
+    capturing_hotkey: bool,
+    connection_status: ConnectionStatus,
+    radar_hidden: bool,
+    radar_in_hub: bool,
+    profile_status: String,
+    pending: Option<Settings>,
+    reloaded: Option<Settings>,
+    dirty: Option<(Instant, Settings)>,
+    source: Option<Vec<u8>>,
+    unavailable_hotkey: Option<String>,
+    overlay_game: usize,
+    desktop: Option<(i32, i32)>,
+    revision: u64,
+}
+
+pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io::Result<()> {
+    gpui_kit::application()
+        .with_assets(SettingsAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            if let Err(error) = cx
+                .text_system()
+                .add_fonts(vec![std::borrow::Cow::Borrowed(crate::GEOLOGICA)])
+            {
+                crate::overlay::settings_error(&error.to_string());
+                cx.quit();
+                return;
+            }
+            gpui_kit::component::set_locale(settings.language.text("ru", "en"));
+            Theme::change(ThemeMode::Dark, None, cx);
+            Theme::update(cx, |theme| {
+                theme.font_family = "Geologica".into();
+                theme.mono_font_family = "Geologica".into();
+                let colors = &mut theme.colors;
+                colors.primary = rgb(0x5865f2).into();
+                colors.primary_hover = rgb(0x6975fa).into();
+                colors.primary_active = rgb(0x4752c4).into();
+                colors.primary_foreground = rgb(0xffffff).into();
+                colors.sidebar_accent = rgb(0x414554).into();
+                colors.sidebar_accent_foreground = rgb(0xf2f3f5).into();
+                colors.background = rgb(0x313338).into();
+                colors.input = rgb(0x515460).into();
+                colors.border = rgb(0x3d3f45).into();
+            });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(960.), px(700.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(760.), px(485.))),
+                ..TitleBar::window_options()
+            };
+            if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
+                let lang = settings.language;
+                window.set_window_title(lang.text(
+                    "Truuesight Radar — Настройки",
+                    "Truuesight Radar — Settings",
+                ));
+                let RawWindowHandle::Win32(native) =
+                    HasWindowHandle::window_handle(window).unwrap().as_raw()
+                else {
+                    unreachable!()
+                };
+                let hwnd = native.hwnd.get() as HWND;
+                unsafe {
+                    for (slot, small) in [(ICON_SMALL, true), (ICON_BIG, false)] {
+                        SendMessageW(
+                            hwnd,
+                            WM_SETICON,
+                            slot as usize,
+                            crate::branding::app_icon(small) as isize,
+                        );
+                    }
+                }
+                let editor = Editor {
+                    hwnd: native.hwnd.get() as usize,
+                    path: Arc::new(path.clone()),
+                    shared: Arc::new(Mutex::new(State {
+                        language: lang,
+                        preset_dialog: false,
+                        capturing_hotkey: false,
+                        connection_status: ConnectionStatus::default(),
+                        radar_hidden: false,
+                        radar_in_hub: false,
+                        profile_status: lang
+                            .text("Автосохранение включено", "Autosave enabled")
+                            .into(),
+                        pending: None,
+                        reloaded: None,
+                        dirty: None,
+                        source,
+                        unavailable_hotkey: None,
+                        overlay_game: 0,
+                        desktop: None,
+                        revision: 0,
+                    })),
+                };
+                let close = editor.clone();
+                window.on_window_should_close(cx, move |_, _| {
+                    close.hide();
+                    false
+                });
+                let worker = editor.clone();
+                let view = cx.new(|_| View::new(editor.clone(), &settings, path.clone()));
+                let (done, finished) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = crate::run_radar(settings, path, worker.clone());
+                    let message = [result.err().map(|error| error.to_string()), worker.flush()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let _ = done.send(message);
+                });
+                let view_poll = view.clone();
+                window
+                    .spawn(cx, async move |cx| {
+                        let mut revision = 0;
+                        loop {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(50))
+                                .await;
+                            match finished.try_recv() {
+                                Ok(message) => {
+                                    let _ = cx.update(|_, cx| {
+                                        if !message.is_empty() {
+                                            crate::overlay::settings_error(&message);
+                                        }
+                                        cx.quit();
+                                    });
+                                    break;
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                    let lang = editor.shared.lock().unwrap().language;
+                                    let _ = cx.update(|_, cx| {
+                                        crate::overlay::settings_error(lang.text(
+                                            "Работа радара прервалась.",
+                                            "The radar stopped unexpectedly.",
+                                        ));
+                                        cx.quit();
+                                    });
+                                    break;
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                            }
+                            let next = editor.shared.lock().unwrap().revision;
+                            if next != revision {
+                                revision = next;
+                                if cx
+                                    .update(|window, cx| {
+                                        view_poll.update(cx, |view, cx| view.sync(window, cx))
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    })
+                    .detach();
+                view
+            }) {
+                crate::overlay::settings_error(&error.to_string());
+                cx.quit();
+            }
+        });
+    Ok(())
+}
+
+impl Editor {
+    pub fn preset_dialog_active(&self) -> bool {
+        self.shared.lock().unwrap().preset_dialog
+    }
+
+    fn set_preset_dialog(&self, active: bool) {
+        self.shared.lock().unwrap().preset_dialog = active;
+    }
+
+    pub fn capturing_hotkey(&self) -> bool {
+        self.shared.lock().unwrap().capturing_hotkey
+    }
+
+    fn set_hotkey_capture(&self, capturing: bool) {
+        let mut state = self.shared.lock().unwrap();
+        state.capturing_hotkey = capturing;
+        state.revision += 1;
+    }
+
+    fn hwnd(&self) -> HWND {
+        self.hwnd as HWND
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn take_reload(&self) -> Option<Settings> {
+        self.shared.lock().unwrap().reloaded.take()
+    }
+    pub fn publish(&self, settings: Settings) -> bool {
+        let mut state = self.shared.lock().unwrap();
+        if state.reloaded.is_some() {
+            return false;
+        }
+        state.pending = Some(settings.clone());
+        state.language = settings.language;
+        state.dirty = Some((Instant::now() + Duration::from_millis(180), settings));
+        state.profile_status = state
+            .language
+            .text("Изменения применены", "Changes applied")
+            .into();
+        state.revision += 1;
+        true
+    }
+
+    pub fn poll_settings(&self, now: Instant) -> Option<Settings> {
+        let mut state = self.shared.lock().unwrap();
+        if let Some((due, _)) = &mut state.dirty
+            && now >= *due
+        {
+            *due = now + Duration::from_secs(1);
+            let message = match self.persist(&mut state) {
+                Ok(()) => state
+                    .language
+                    .text("Изменения сохранены", "Changes saved")
+                    .into(),
+                Err(error) => format!(
+                    "{}: {error}",
+                    state.language.text("Ошибка сохранения", "Save failed")
+                ),
+            };
+            if state.profile_status != message {
+                state.profile_status = message;
+                state.revision += 1;
+            }
+        }
+        state.pending.take()
+    }
+
+    fn flush(&self) -> Option<String> {
+        let mut state = self.shared.lock().unwrap();
+        let error = self.persist(&mut state).err()?;
+        let (_, settings) = state.dirty.as_ref()?;
+        let lang = state.language;
+        let failed = lang.text("Ошибка сохранения", "Save failed");
+        Some(match recovery_copy(settings) {
+            Ok(path) => format!(
+                "{failed}: {error}\n{}: {}",
+                lang.text("Копия изменений", "Recovery copy"),
+                path.display()
+            ),
+            Err(recovery) => {
+                format!(
+                    "{failed}: {error}\n{}: {recovery}",
+                    lang.text(
+                        "Не удалось сохранить копию",
+                        "Could not save a recovery copy"
+                    )
+                )
+            }
+        })
+    }
+
+    fn persist(&self, state: &mut State) -> io::Result<()> {
+        if let Some((_, settings)) = &state.dirty {
+            state.source = Some(save(self.path(), settings, state.source.as_deref())?);
+            state.dirty = None;
+        }
+        Ok(())
+    }
+
+    pub fn reload(&self, force: bool) -> Result<Option<Settings>, Box<dyn std::error::Error>> {
+        let mut state = self.shared.lock().unwrap();
+        if state.dirty.is_some() && !force {
+            return Ok(None);
+        }
+        let source = Settings::profile_source(self.path())?;
+        if source == state.source && !force {
+            return Ok(None);
+        }
+        let settings = Settings::from_source(self.path(), source.as_deref())?;
+        let lang = settings.language;
+        state.language = lang;
+        state.profile_status = if let Some((_, dirty)) = &state.dirty {
+            let path = recovery_copy(dirty)?;
+            format!(
+                "{}: {}",
+                lang.text("Копия несохранённых изменений", "Copy of unsaved changes"),
+                path.display()
+            )
+        } else {
+            lang.text("Настройки прочитаны", "Settings reloaded").into()
+        };
+        state.source = source;
+        state.pending = None;
+        state.dirty = None;
+        state.reloaded = Some(settings.clone());
+        state.revision += 1;
+        Ok(Some(settings))
+    }
+
+    pub fn hotkey_available(&self, hotkey: &str) -> bool {
+        self.shared.lock().unwrap().unavailable_hotkey.as_deref() != Some(hotkey)
+    }
+
+    pub fn set_hotkey_available(&self, hotkey: &str, available: bool) {
+        let unavailable = (!available).then_some(hotkey);
+        let mut state = self.shared.lock().unwrap();
+        if state.unavailable_hotkey.as_deref() != unavailable {
+            state.unavailable_hotkey = unavailable.map(str::to_owned);
+            state.revision += 1;
+        }
+    }
+
+    pub fn set_connection_status(&self, status: ConnectionStatus) {
+        let mut s = self.shared.lock().unwrap();
+        if s.connection_status != status {
+            s.connection_status = status;
+            s.revision += 1;
+        }
+    }
+
+    pub fn presentation(&self) -> (ConnectionStatus, String) {
+        let s = self.shared.lock().unwrap();
+        (s.connection_status, s.profile_status.clone())
+    }
+
+    pub fn toggle_radar(&self) {
+        let mut state = self.shared.lock().unwrap();
+        state.radar_hidden = !state.radar_hidden;
+        state.revision += 1;
+    }
+
+    pub fn set_radar_in_hub(&self, in_hub: bool) {
+        let mut state = self.shared.lock().unwrap();
+        if state.radar_in_hub != in_hub {
+            state.radar_in_hub = in_hub;
+            state.revision += 1;
+        }
+    }
+
+    pub fn radar_visibility(&self) -> (bool, bool) {
+        let state = self.shared.lock().unwrap();
+        (state.radar_hidden, state.radar_in_hub)
+    }
+
+    pub fn focused_overlay(&self) -> bool {
+        let foreground = unsafe { GetForegroundWindow() };
+        self.shared.lock().unwrap().overlay_game != 0
+            && (foreground.is_null() || foreground == self.hwnd())
+    }
+
+    pub fn show_standalone(&self) {
+        self.leave_overlay();
+        unsafe {
+            ShowWindow(self.hwnd(), SW_RESTORE);
+            SetForegroundWindow(self.hwnd());
+        }
+    }
+
+    pub fn toggle_overlay(&self, game: HWND, bounds: crate::overlay::Bounds) {
+        if self.shared.lock().unwrap().overlay_game != 0 {
+            self.hide();
+            return;
+        }
+        let mut r: RECT = unsafe { mem::zeroed() };
+        unsafe {
+            if IsIconic(self.hwnd()) != 0 {
+                ShowWindow(self.hwnd(), SW_RESTORE);
+            }
+            if GetWindowRect(self.hwnd(), &mut r) == 0 {
+                return;
+            }
+        }
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        let mut x = bounds.x + (bounds.width - w) / 2;
+        let mut y = bounds.y + (bounds.height - h) / 2;
+        unsafe {
+            let monitor = MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST);
+            let mut info: MONITORINFO = mem::zeroed();
+            info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                x = fit_axis(x, w, info.rcWork.left, info.rcWork.right);
+                y = fit_axis(y, h, info.rcWork.top, info.rcWork.bottom);
+            }
+            {
+                let mut s = self.shared.lock().unwrap();
+                s.desktop = Some((r.left, r.top));
+                s.overlay_game = game as usize;
+                s.revision += 1;
+            }
+            // Complete the show before transferring focus or checking whether the user left.
+            if SetWindowPos(
+                self.hwnd(),
+                HWND_TOPMOST,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_SHOWWINDOW,
+            ) != 0
+            {
+                SetForegroundWindow(self.hwnd());
+            } else {
+                self.leave_overlay();
+            }
+        }
+    }
+
+    pub fn game_lost(&self) {
+        if self.shared.lock().unwrap().overlay_game != 0 {
+            self.show_standalone();
+        }
+    }
+
+    pub fn sync_visibility(&self) {
+        let foreground = unsafe { GetForegroundWindow() };
+        let state = self.shared.lock().unwrap();
+        let game = state.overlay_game as HWND;
+        let close = !game.is_null()
+            // Windows can temporarily report no foreground window during activation.
+            && !foreground.is_null()
+            && foreground != game
+            && foreground != self.hwnd()
+            && !state.preset_dialog;
+        drop(state);
+        if close {
+            unsafe {
+                ShowWindow(self.hwnd(), SW_HIDE);
+            }
+            self.leave_overlay();
+        }
+    }
+
+    fn leave_overlay(&self) -> HWND {
+        let (game, desktop) = {
+            let mut s = self.shared.lock().unwrap();
+            let desktop = s.desktop.take();
+            if desktop.is_some() {
+                s.capturing_hotkey = false;
+                s.revision += 1;
+            }
+            (mem::take(&mut s.overlay_game) as HWND, desktop)
+        };
+        if let Some((x, y)) = desktop {
+            unsafe {
+                SetWindowPos(
+                    self.hwnd(),
+                    HWND_NOTOPMOST,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+        game
+    }
+
+    fn hide(&self) {
+        self.set_hotkey_capture(false);
+        let game = self.leave_overlay();
+        if !game.is_null() && crate::overlay::exists(game) {
+            unsafe {
+                SetForegroundWindow(game);
+            }
+        }
+        unsafe {
+            ShowWindow(self.hwnd(), SW_HIDE);
+        }
+    }
+}
+
+fn icon_name(key: &str) -> String {
+    match key {
+        "normal" => "Normal Monster",
+        "magic" => "Magic Monster",
+        "rare" => "Rare Monster",
+        "unique" => "Unique Monster",
+        "hidden_monster" => "Hidden Monster",
+        "friendly" => "Friendly Monster",
+        "boss" => "Boss",
+        "boss_arena" => "Boss Arena",
+        "pinnacle_inactive" => "Pinnacle Boss (Inactive)",
+        "quest" => "Quest Objective",
+        "waypoint" => "Waypoint",
+        "checkpoint" => "Checkpoint",
+        "exit" => "Area Exit",
+        "landmark" => "Landmark",
+        "stairs" => "Stairs",
+        "npc" => "NPC",
+        "special_npc" => "Special NPC",
+        "chest" => "Chest",
+        "magic_chest" => "Magic Chest",
+        "rare_chest" => "Rare Chest",
+        "shrine" => "Shrine",
+        "strongbox" => "Strongbox",
+        "other" => "Other POIs",
+        key => {
+            return key
+                .split('_')
+                .map(|word| {
+                    let mut chars = word.chars();
+                    chars.next().map_or_else(String::new, |first| {
+                        first.to_uppercase().to_string() + chars.as_str()
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+    }
+    .to_owned()
+}
+
+fn icon_matches(key: &str, lower_query: &str) -> bool {
+    let russian = match key {
+        "exit" => "выход из области переход",
+        "boss" => "босс",
+        "boss_arena" => "арена босса",
+        "pinnacle_inactive" => "верховный босс",
+        "waypoint" => "путевая точка",
+        "checkpoint" => "контрольная точка",
+        "quest" => "задание цель задания",
+        "landmark" => "ориентир",
+        "stairs" => "лестница",
+        "npc" | "special_npc" => "персонаж нпс",
+        "chest" | "magic_chest" | "rare_chest" => "сундук",
+        "shrine" => "святилище",
+        "strongbox" => "ларец",
+        "normal" => "обычный монстр",
+        "magic" => "магический монстр",
+        "rare" => "редкий монстр",
+        "unique" => "уникальный монстр",
+        "hidden_monster" => "скрытый монстр",
+        "friendly" => "дружественный монстр",
+        _ => "",
+    };
+    key.contains(lower_query)
+        || key.replace('_', " ").contains(lower_query)
+        || icon_name(key).to_lowercase().contains(lower_query)
+        || russian.contains(lower_query)
+}
+
+fn fit_axis(desired: i32, size: i32, start: i32, end: i32) -> i32 {
+    desired.clamp(start, (end - size).max(start))
+}
+
+fn save(path: &Path, profile: &Settings, expected: Option<&[u8]>) -> io::Result<Vec<u8>> {
+    let check_source = || {
+        if Settings::profile_source(path)?.as_deref() != expected {
+            return Err(io::Error::other(profile.language.text(
+                "Файл изменён на диске. Перечитайте настройки через меню в трее.",
+                "The profile changed on disk. Reload settings from the tray menu.",
+            )));
+        }
+        Ok(())
+    };
+    let mut bytes = serde_json::to_vec_pretty(profile)?;
+    bytes.push(b'\n');
+    write_checked(path, &bytes, check_source)?;
+    Ok(bytes)
+}
+
+fn write_checked(
+    path: &Path,
+    bytes: &[u8],
+    check_source: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    use std::{fs::OpenOptions, io::Write};
+    check_source()?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        check_source()?;
+        std::fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
+fn export_preset(path: &Path, profile: &Path, bytes: &[u8], lang: Language) -> io::Result<()> {
+    let same_name =
+        path.file_name()
+            .zip(profile.file_name())
+            .is_some_and(|(name, profile_name)| {
+                name.to_string_lossy().to_lowercase()
+                    == profile_name.to_string_lossy().to_lowercase()
+            });
+    let same_directory =
+        path.parent()
+            .zip(profile.parent())
+            .is_some_and(|(parent, profile_parent)| {
+                parent.canonicalize().ok().is_some_and(|parent| {
+                    profile_parent
+                        .canonicalize()
+                        .is_ok_and(|profile_parent| parent == profile_parent)
+                })
+            });
+    if path == profile
+        || same_name && same_directory
+        || path
+            .canonicalize()
+            .ok()
+            .is_some_and(|path| profile.canonicalize().is_ok_and(|profile| profile == path))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            lang.text(
+                "Выберите файл, отличный от активного профиля радара.",
+                "Choose a file other than the active radar profile.",
+            ),
+        ));
+    }
+    let expected = Settings::profile_source(path)?;
+    write_checked(path, bytes, || {
+        if Settings::profile_source(path)? != expected {
+            return Err(io::Error::other(lang.text(
+                "Файл экспорта изменился. Выберите путь снова.",
+                "The export file changed. Choose the path again.",
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn recovery_copy(profile: &Settings) -> io::Result<PathBuf> {
+    let time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "truuesight-unsaved-{}-{time}.json",
+        std::process::id(),
+    ));
+    save(&path, profile, None)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Editor, Language, Settings, State, fit_axis, icon_matches, save};
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn preset_export_cannot_replace_the_radar_profile() {
+        let directory = std::env::temp_dir();
+        let profile = directory.join(format!("Truuesight-Profile-{}.json", std::process::id()));
+        let export = directory.join(format!("truuesight-profile-{}.json", std::process::id()));
+        assert!(super::export_preset(&export, &profile, b"{}", Language::En).is_err());
+        assert!(!export.exists());
+    }
+
+    fn editor(path: std::path::PathBuf, source: Option<Vec<u8>>) -> Editor {
+        Editor {
+            hwnd: 0,
+            path: Arc::new(path),
+            shared: Arc::new(Mutex::new(State {
+                language: Language::Ru,
+                preset_dialog: false,
+                capturing_hotkey: false,
+                connection_status: Default::default(),
+                radar_hidden: false,
+                radar_in_hub: false,
+                profile_status: String::new(),
+                pending: None,
+                reloaded: None,
+                dirty: None,
+                source,
+                unavailable_hotkey: None,
+                overlay_game: 0,
+                desktop: None,
+                revision: 0,
+            })),
+        }
+    }
+
+    #[test]
+    fn icon_search_matches_russian_english_and_internal_names() {
+        assert!(icon_matches("boss_arena", "arena"));
+        assert!(icon_matches("boss_arena", "boss"));
+        assert!(!icon_matches("shrine", "arena"));
+        for (key, query) in [
+            ("exit", "выход"),
+            ("boss", "босс"),
+            ("waypoint", "путевая точка"),
+        ] {
+            assert!(icon_matches(key, query));
+            assert!(icon_matches(key, key));
+        }
+        assert!(!icon_matches("checkpoint", "exit"));
+    }
+
+    #[test]
+    fn settings_save_replaces_profile_and_preserves_other_fields() {
+        let path = std::env::temp_dir().join(format!(
+            "truuesight-settings-test-{}.json",
+            std::process::id()
+        ));
+        let mut profile = Settings::default();
+        let source = save(&path, &profile, None).unwrap();
+        profile.hide_hubs = false;
+        save(&path, &profile, Some(&source)).unwrap();
+        let updated = Settings::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(!updated.hide_hubs);
+        assert_eq!(updated.style("ritual").cell, Some([8, 40]));
+    }
+
+    #[test]
+    fn overlay_placement_respects_the_work_area() {
+        assert_eq!(fit_axis(780, 640, 0, 1050), 410);
+        assert_eq!(fit_axis(-50, 640, 0, 1050), 0);
+        assert_eq!(fit_axis(10, 640, 0, 600), 0);
+    }
+    #[test]
+    fn failed_autosave_recovers_at_shutdown() {
+        let folder = std::env::temp_dir().join(format!("truuesight-retry-{}", std::process::id()));
+        let path = folder.join("radar.json");
+        let editor = editor(path.clone(), None);
+        editor.publish(Settings {
+            contour: false,
+            ..Settings::default()
+        });
+        editor.poll_settings(Instant::now() + Duration::from_secs(1));
+        assert!(editor.presentation().1.contains("Ошибка сохранения"));
+        std::fs::create_dir(&folder).unwrap();
+        assert!(editor.flush().is_none());
+        let saved = Settings::read(&path).unwrap();
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir(folder).unwrap();
+        assert!(!saved.contour);
+    }
+
+    #[test]
+    fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
+        let path =
+            std::env::temp_dir().join(format!("truuesight-conflict-{}.json", std::process::id()));
+        let source = save(&path, &Settings::default(), None).unwrap();
+        let editor = editor(path.clone(), Some(source.clone()));
+        assert!(editor.publish(Settings {
+            contour: false,
+            ..Settings::default()
+        }));
+        let external = Settings {
+            hide_hubs: false,
+            ..Settings::default()
+        };
+        save(&path, &external, Some(&source)).unwrap();
+
+        let applied = editor.poll_settings(Instant::now() + Duration::from_secs(1));
+        assert!(!applied.unwrap().contour);
+        assert!(Settings::read(&path).unwrap().contour);
+        assert!(!Settings::read(&path).unwrap().hide_hubs);
+        assert!(editor.reload(false).unwrap().is_none());
+        let reloaded = editor.reload(true).unwrap().unwrap();
+        assert!(!reloaded.hide_hubs);
+
+        let status = editor.presentation().1;
+        let recovery = std::path::Path::new(
+            status
+                .strip_prefix("Копия несохранённых изменений: ")
+                .unwrap(),
+        );
+        assert!(!Settings::read(recovery).unwrap().contour);
+        std::fs::remove_file(recovery).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn settings_reach_radar_before_autosave() {
+        let path =
+            std::env::temp_dir().join(format!("truuesight-live-gpui-{}.json", std::process::id()));
+        let editor = editor(path.clone(), None);
+        let settings = Settings {
+            contour: false,
+            ..Settings::default()
+        };
+        editor.publish(settings);
+        let now = Instant::now();
+        let published = editor.poll_settings(now);
+        assert!(!published.unwrap().contour);
+        assert!(!path.exists());
+        editor.poll_settings(now + Duration::from_secs(1));
+        assert!(!Settings::read(&path).unwrap().contour);
+        std::fs::remove_file(path).unwrap();
+    }
+}

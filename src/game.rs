@@ -1,0 +1,1177 @@
+use std::collections::{HashMap, HashSet};
+use windows_sys::Win32::Foundation::HWND;
+
+use crate::{
+    memory::{Memory, dword, pointer, word},
+    offsets::*,
+    settings::Settings,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Position {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Other,
+    Landmark,
+    Waypoint,
+    Checkpoint,
+    Exit,
+    Quest,
+    BossArena,
+    Boss,
+}
+
+impl Kind {
+    pub fn style(self) -> &'static str {
+        match self {
+            Self::Other => "other",
+            Self::Landmark => "landmark",
+            Self::Waypoint => "waypoint",
+            Self::Checkpoint => "checkpoint",
+            Self::Exit => "exit",
+            Self::Quest => "quest",
+            Self::BossArena => "boss_arena",
+            Self::Boss => "boss",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Point {
+    pub id: usize,
+    pub position: Position,
+    pub kind: Kind,
+    pub name: String,
+    pub style: String,
+    pub sockets: Option<u32>,
+    motion: Option<(usize, usize)>,
+}
+
+impl Point {
+    #[cfg(test)]
+    pub(crate) fn fixture(id: usize, position: Position, kind: Kind) -> Self {
+        Self {
+            id,
+            position,
+            kind,
+            name: String::new(),
+            style: kind.style().into(),
+            sockets: None,
+            motion: None,
+        }
+    }
+
+    pub fn motion_key(&self) -> Option<(usize, usize, usize)> {
+        self.motion
+            .map(|(entity, render)| (self.id, entity, render))
+    }
+}
+
+pub struct Grid {
+    pub width: usize,
+    pub height: usize,
+    pub walkable: Vec<u8>,
+    pub tile_heights: Vec<f32>,
+    pub sub_heights: Vec<i8>,
+}
+
+impl Grid {
+    pub fn tile_count(&self) -> usize {
+        (self.width / TILE_CELLS) * (self.height / TILE_CELLS)
+    }
+
+    pub fn contains(&self, position: Position) -> bool {
+        position.x >= 0.0
+            && position.y >= 0.0
+            && position.x < self.width as f32
+            && position.y < self.height as f32
+    }
+
+    pub fn at(&self, [x, y]: [usize; 2]) -> Position {
+        let gx = x.min(self.width - 1);
+        let gy = y.min(self.height - 1);
+        let tile_x = gx / TILE_CELLS;
+        let tile_y = gy / TILE_CELLS;
+        let z = self
+            .tile_heights
+            .get(tile_y * (self.width / TILE_CELLS) + tile_x)
+            .copied()
+            .unwrap_or(0.0)
+            - self
+                .sub_heights
+                .get(gy * self.width + gx)
+                .copied()
+                .unwrap_or_default() as f32
+                * 7.8125;
+        Position {
+            x: x as f32,
+            y: y as f32,
+            z,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub state: usize,
+    pub area: usize,
+    pub hash: u32,
+    pub render: usize,
+}
+
+#[derive(Default)]
+pub struct Area {
+    pub code: String,
+    pub name: String,
+    pub hub: bool,
+}
+
+fn is_hub(code: &str, town: bool) -> bool {
+    let code = code.to_ascii_lowercase();
+    town || matches!(code.as_str(), "heisthub" | "kalguuransettlersleague")
+        || code.contains("hideout") && !code.contains("map")
+}
+
+pub struct Game {
+    pub mem: Memory,
+    slot: usize,
+    rotation: Option<([u8; 9], [u8; 27])>,
+}
+
+impl Game {
+    pub fn attach(window: HWND) -> Result<Self, Box<dyn std::error::Error>> {
+        let (mem, base, image) = Memory::open(window)?;
+        let (rva, _) = signature(&image, STATES_PATTERN, 3, 3)
+            .ok_or("Game state signature missing or ambiguous")?;
+        let rotation =
+            signature(&image, ROTATION_PATTERN, 17, 52).and_then(|(selector, matrix)| {
+                let selector = mem.array::<9>(base + selector)?;
+                let matrix = mem.array::<27>(base + matrix)?;
+                selector
+                    .iter()
+                    .all(|&x| x <= 8)
+                    .then_some((selector, matrix))
+            });
+        Ok(Self {
+            mem,
+            slot: base + rva,
+            rotation,
+        })
+    }
+
+    fn active_game_state(&self) -> Option<usize> {
+        let root = self.mem.pointer(self.slot)?;
+        let state = self.mem.pointer(root + IN_GAME_SLOT)?;
+        let (states, count) = self.mem.vector(root + STATE_VECTOR, 8, 32)?;
+        let escape = self.mem.pointer(root + ESCAPE_STATE_SLOT);
+        let active = (0..count)
+            .filter_map(|i| self.mem.pointer(states + i * 8))
+            .any(|visible| visible == state || escape == Some(visible));
+        active.then_some(state)
+    }
+
+    pub fn session(&self) -> Option<Session> {
+        let state = self.active_game_state()?;
+        let area = self.mem.pointer(state + IN_GAME_AREA)?;
+        let player = self.mem.pointer(area + LOCAL_PLAYER)?;
+        let components = self.components(player, &["Render", "Player"])?;
+        let [Some(render), Some(_)] = components else {
+            return None;
+        };
+        let hash = self.mem.u32(area + AREA_HASH)?;
+        self.position(render)?;
+        Some(Session {
+            state,
+            area,
+            hash,
+            render,
+        })
+    }
+
+    pub fn is_current(&self, session: Session) -> bool {
+        self.active_game_state() == Some(session.state)
+            && self.mem.pointer(session.state + IN_GAME_AREA) == Some(session.area)
+            && self.mem.u32(session.area + AREA_HASH) == Some(session.hash)
+    }
+
+    pub fn controller(&self, session: Session) -> bool {
+        self.mem.pointer(session.state + IN_GAME_UI).is_none()
+            && self
+                .mem
+                .pointer(session.state + IN_GAME_CONTROLLER_UI)
+                .is_some()
+    }
+
+    pub fn tile_paths(&self, session: Session) -> Option<Vec<String>> {
+        let tiles = self.tile_data(session)?;
+        let files: HashSet<_> = tiles
+            .as_chunks::<TILE_STRIDE>()
+            .0
+            .iter()
+            .map(|tile| word(tile, 8))
+            .filter(|&p| pointer(p))
+            .collect();
+        let mut paths: Vec<_> = files
+            .into_iter()
+            .filter_map(|file| self.mem.wstring(file + 8))
+            .collect();
+        paths.sort();
+        Some(paths)
+    }
+
+    pub fn tile_data(&self, session: Session) -> Option<Vec<u8>> {
+        let (start, count) =
+            self.mem
+                .vector(session.area + TERRAIN + TILE_VECTOR, TILE_STRIDE, 32_768)?;
+        let mut tiles = vec![0; count * TILE_STRIDE];
+        self.mem.read(start, &mut tiles).then_some(tiles)
+    }
+
+    pub fn area(&self, session: Session) -> Option<Area> {
+        let world = self.mem.pointer(session.state + WORLD_DATA)?;
+        let row = WORLD_AREA_CHAIN
+            .into_iter()
+            .try_fold(world, |address, offset| self.mem.pointer(address + offset))?;
+        let code = self.mem.utf16(self.mem.pointer(row)?, 64)?;
+        let name = self.mem.utf16(self.mem.pointer(row + 8)?, 128)?;
+        let town = self.mem.array::<1>(row + WORLD_AREA_IS_TOWN)? == [1];
+        let hub = is_hub(&code, town);
+        (!code.is_empty()).then_some(Area { code, name, hub })
+    }
+
+    pub fn position(&self, render: usize) -> Option<Position> {
+        let data = self.mem.array::<12>(render + RENDER_POSITION)?;
+        let x = float(&data, 0) / GRID_TO_WORLD;
+        let y = float(&data, 4) / GRID_TO_WORLD;
+        let z = self
+            .mem
+            .u32(render + RENDER_HEIGHT)
+            .map(f32::from_bits)
+            .unwrap_or(0.0);
+        (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Position { x, y, z })
+    }
+
+    pub fn refresh_position(&self, point: &mut Point, grid: &Grid) -> bool {
+        let Some((entity, render)) = point.motion else {
+            return false;
+        };
+        if self.mem.u32(entity + ENTITY_ID) != Some(point.id as u32) {
+            return false;
+        }
+        let Some(position) = self
+            .position(render)
+            .filter(|&position| grid.contains(position))
+        else {
+            return false;
+        };
+        let changed = point.position != position;
+        point.position = position;
+        changed
+    }
+
+    pub fn terrain(&self, session: Session, tiles: &[[u8; TILE_STRIDE]]) -> Option<Grid> {
+        let terrain = session.area + TERRAIN;
+        let dimensions = self.mem.array::<16>(terrain + TILES)?;
+        let cols = word(&dimensions, 0).checked_mul(TILE_CELLS)?;
+        let height = word(&dimensions, 8).checked_mul(TILE_CELLS)?;
+        let stride = self.mem.u32(terrain + BYTES_PER_ROW)? as usize;
+        let (start, bytes) = self
+            .mem
+            .vector(terrain + WALKABLE_VECTOR, 1, 8 * 1024 * 1024)?;
+        if cols == 0
+            || height == 0
+            || cols.div_ceil(2) != stride
+            || height.checked_mul(stride)? != bytes
+        {
+            return None;
+        }
+        let mut raw = vec![0; bytes];
+        if !self.mem.read(start, &mut raw) {
+            return None;
+        }
+        let mut walkable = Vec::with_capacity(cols * height);
+        for row in raw.chunks_exact(stride) {
+            walkable.extend(
+                row.iter()
+                    .flat_map(|byte| [byte & 15, byte >> 4])
+                    .take(cols),
+            );
+        }
+        let multiplier = self
+            .mem
+            .array::<2>(terrain + BYTES_PER_ROW + 4)
+            .map(i16::from_le_bytes)
+            .unwrap_or(0) as f32;
+        let tiles = if tiles.len() == (cols / TILE_CELLS) * (height / TILE_CELLS) {
+            tiles
+        } else {
+            &[]
+        };
+        let tile_heights = tiles
+            .iter()
+            .map(|tile| {
+                let height = i16::from_le_bytes([tile[0x30], tile[0x31]]) as f32;
+                height * multiplier * -7.8125
+            })
+            .collect();
+        let mut sub_heights = Vec::new();
+        if let Some((selector, matrix)) = self.rotation
+            && !tiles.is_empty()
+        {
+            sub_heights.resize(cols * height, 0);
+            let mut cache = HashMap::new();
+            for (i, tile) in tiles.iter().enumerate() {
+                let address = word(tile, 0);
+                let heights = cache.entry((address, tile[0x36])).or_insert_with(|| {
+                    let (start, size) = self.mem.vector(address, 1, TILE_CELLS * TILE_CELLS)?;
+                    let mut bytes = vec![0; size];
+                    if !self.mem.read(start, &mut bytes) {
+                        return None;
+                    }
+                    let rotation = *selector.get(tile[0x36] as usize)? as usize * 3;
+                    let [swap, rx, ry] = matrix[rotation..rotation + 3].try_into().ok()?;
+                    if swap > 1 || rx > 1 || ry > 1 {
+                        return None;
+                    }
+                    let mut values = [0; TILE_CELLS * TILE_CELLS];
+                    for y in 0..TILE_CELLS {
+                        for x in 0..TILE_CELLS {
+                            let coords = [TILE_CELLS - 1 - x, x, TILE_CELLS - 1 - y, y];
+                            let u = coords[(swap * 2 + rx) as usize];
+                            let v = coords[((1 - swap) * 2 + ry) as usize];
+                            values[y * TILE_CELLS + x] = subtile_height(&bytes, v * TILE_CELLS + u);
+                        }
+                    }
+                    Some(values)
+                });
+                if let Some(values) = heights {
+                    let col = (i % (cols / TILE_CELLS)) * TILE_CELLS;
+                    let row = (i / (cols / TILE_CELLS)) * TILE_CELLS;
+                    for y in 0..TILE_CELLS {
+                        let start = (row + y) * cols + col;
+                        sub_heights[start..start + TILE_CELLS]
+                            .copy_from_slice(&values[y * TILE_CELLS..(y + 1) * TILE_CELLS]);
+                    }
+                }
+            }
+        }
+        Some(Grid {
+            width: cols,
+            height,
+            walkable,
+            tile_heights,
+            sub_heights,
+        })
+    }
+
+    pub fn points(&self, session: Session, grid: &Grid, settings: &Settings) -> Vec<Point> {
+        let mut points = Vec::new();
+        let mut entities = HashSet::new();
+        let coop = settings.auto_coop && self.controller(session);
+        for (map, offset) in ENTITY_MAPS.into_iter().enumerate() {
+            if map != 0 && settings.hide_sleeping {
+                break;
+            }
+            let Some(head) = self.mem.pointer(session.area + offset) else {
+                continue;
+            };
+            let Some(size) = self.mem.u32(session.area + offset + 8) else {
+                continue;
+            };
+            if size == 0 || size > 100_000 {
+                continue;
+            }
+            let Some(root) = self.mem.pointer(head + 8) else {
+                continue;
+            };
+            let mut pending = vec![root];
+            let mut seen = HashSet::new();
+            while let Some(node) = pending.pop() {
+                if node == head || !pointer(node) || !seen.insert(node) {
+                    continue;
+                }
+                if seen.len() > size as usize + 128 {
+                    break;
+                }
+                let Some(data) = self.mem.array::<48>(node) else {
+                    continue;
+                };
+                if data[0x19] != 0 {
+                    continue;
+                }
+                pending.extend([word(&data, 0), word(&data, 16)]);
+                let id = dword(&data, 0x20);
+                let entity = word(&data, 0x28);
+                if id >= 0x4000_0000
+                    || !pointer(entity)
+                    || !entities.insert(id)
+                    || self.mem.u32(entity + ENTITY_ID) != Some(id)
+                {
+                    continue;
+                }
+                if let Some(point) =
+                    self.entity_point(id, entity, grid, map != 0, coop.then_some(session.render))
+                {
+                    points.push(point);
+                }
+            }
+        }
+        points
+    }
+
+    pub fn landmarks(
+        &self,
+        grid: &Grid,
+        area_code: &str,
+        tiles: &[[u8; TILE_STRIDE]],
+    ) -> Vec<Point> {
+        let cols = grid.width / TILE_CELLS;
+        let mut catalog: HashMap<String, Vec<(u8, u8, &str)>> = HashMap::new();
+        for line in include_str!("../data/landmarks.tsv").lines() {
+            let [area, path, x, y, label] = line.split('\t').collect::<Vec<_>>()[..] else {
+                continue;
+            };
+            let in_area = area
+                .strip_suffix('*')
+                .map_or(area == area_code, |prefix| area_code.starts_with(prefix));
+            if in_area && let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                catalog
+                    .entry(path.to_ascii_lowercase())
+                    .or_default()
+                    .push((x, y, label));
+            }
+        }
+        let mut paths = HashMap::new();
+        let arena_anchors: HashMap<_, _> = include_str!("../data/terrain-anchors.tsv")
+            .lines()
+            .filter_map(|line| {
+                let [path, x, y, style] = line.split('\t').collect::<Vec<_>>()[..] else {
+                    return None;
+                };
+                Some((
+                    (
+                        path.to_ascii_lowercase(),
+                        x.parse::<u8>().ok()?,
+                        y.parse::<u8>().ok()?,
+                    ),
+                    style,
+                ))
+            })
+            .collect();
+        let mut points = Vec::new();
+        for (index, tile) in tiles.iter().enumerate() {
+            let file = word(tile, 8);
+            if !pointer(file) {
+                continue;
+            }
+            let path = paths
+                .entry(file)
+                .or_insert_with(|| self.mem.wstring(file + 8));
+            let Some(path) = path else { continue };
+            let lower = path.to_ascii_lowercase();
+            let (tile_x, tile_y) = tile_anchor(tile);
+            let stem = path
+                .rsplit('/')
+                .next()
+                .unwrap_or(path)
+                .split('.')
+                .next()
+                .unwrap_or(path);
+            let key = stem.to_ascii_lowercase();
+            let has = |words: &[&str]| words.iter().any(|word| key.contains(word));
+            let arena = arena_anchors.get(&(lower.clone(), tile_x, tile_y)).copied();
+            let label = catalog
+                .get(&lower)
+                .and_then(|anchors| {
+                    anchors
+                        .iter()
+                        .rev()
+                        .find(|&&(x, y, _)| x == tile_x && y == tile_y)
+                })
+                .map(|entry| entry.2);
+            let mut style = None;
+            let (kind, name) = if let Some(key) = arena {
+                style = Some(key.to_owned());
+                if key == "boss_arena" {
+                    (Kind::BossArena, label.unwrap_or("Boss Arena").to_owned())
+                } else {
+                    (Kind::Landmark, label.unwrap_or("Stairs").to_owned())
+                }
+            } else if let Some(label) = label {
+                let label_lower = label.to_ascii_lowercase();
+                let kind = if label_lower.contains("waypoint") {
+                    Kind::Waypoint
+                } else if has(&["arena", "boss", "stronghold"]) || label_lower.contains("boss") {
+                    Kind::BossArena
+                } else if lower.contains("transition") {
+                    Kind::Exit
+                } else if area_code.starts_with("Map") || area_code.starts_with("Sanctum") {
+                    Kind::Landmark
+                } else {
+                    Kind::Quest
+                };
+                (kind, label.to_owned())
+            } else if [tile_x, tile_y] == [1, 1]
+                && lower.starts_with(
+                    "metadata/terrain/leagues/incursion/tiles/features/waygates/waygatedevice",
+                )
+            {
+                style = Some("vaal_ruins".to_owned());
+                (Kind::Landmark, "Vaal Ruins".to_owned())
+            } else if [tile_x, tile_y] == [1, 1]
+                && lower.starts_with("metadata/terrain/leagues/expedition/tiles/campaignrunes/")
+            {
+                style = Some("runestone".to_owned());
+                (Kind::Quest, "Runestones".to_owned())
+            } else if tile_x == 0 && tile_y == 0 && has(&["stairsup", "stairsdown", "stairway"]) {
+                style = Some("stairs".to_owned());
+                (Kind::Landmark, "Stairs".to_owned())
+            } else if !catalog.contains_key(&lower)
+                && tile_x == 0
+                && tile_y == 0
+                && has(&[
+                    "bossarena",
+                    "boss_arena",
+                    "bossroom",
+                    "boss_room",
+                    "bossfight",
+                ])
+            {
+                (Kind::BossArena, readable(stem))
+            } else if tile_x == 0 && tile_y == 0 && has(&["quest", "obeliskofrust", "rustobelisk"])
+            {
+                (Kind::Quest, readable(stem))
+            } else {
+                continue;
+            };
+            let position = grid.at([
+                (index % cols) * TILE_CELLS + 11,
+                (index / cols) * TILE_CELLS + 11,
+            ]);
+            points.push(Point {
+                id: index | (1 << 31),
+                position,
+                kind,
+                name,
+                style: style.unwrap_or_else(|| kind.style().to_owned()),
+                sockets: None,
+                motion: None,
+            });
+        }
+        points
+    }
+
+    fn entity_point(
+        &self,
+        id: u32,
+        entity: usize,
+        grid: &Grid,
+        sleeping: bool,
+        tracked_render: Option<usize>,
+    ) -> Option<Point> {
+        let details = self.mem.pointer(entity + ENTITY_DETAILS)?;
+        let path = self.mem.wstring(details + 8)?;
+        let lower = path.to_ascii_lowercase();
+        if !lower.starts_with("metadata/")
+            || tracked_render.is_none() && lower.starts_with("metadata/characters/")
+        {
+            return None;
+        }
+        let names = [
+            "Render",
+            "MinimapIcon",
+            "ObjectMagicProperties",
+            "Positioned",
+            "Player",
+            "NPC",
+            "Chest",
+            "Shrine",
+            "Life",
+            "Targetable",
+            "StateMachine",
+            "Animated",
+            "Stats",
+            "TriggerableBlockage",
+        ];
+        let components = self.components(entity, &names)?;
+        let [
+            Some(render),
+            icon,
+            rarity_component,
+            positioned,
+            player,
+            npc,
+            chest,
+            shrine,
+            life,
+            targetable,
+            state,
+            animated,
+            stats,
+            blockage,
+        ] = components
+        else {
+            return None;
+        };
+        if player.is_some() || lower.starts_with("metadata/characters/") {
+            if tracked_render.is_some_and(|local| local != render) && !sleeping {
+                return Some(Point {
+                    id: id as usize,
+                    position: self.position(render)?,
+                    kind: Kind::Other,
+                    name: String::new(),
+                    style: "coop".to_owned(),
+                    sockets: None,
+                    motion: Some((entity, render)),
+                });
+            }
+            return None;
+        }
+        if !sleeping
+            && lower.contains("door")
+            && blockage.is_some_and(|addr| self.mem.array::<1>(addr + 0x30) == Some([0]))
+        {
+            let position = self
+                .position(render)
+                .filter(|&position| grid.contains(position))?;
+            return Some(Point {
+                id: id as usize,
+                position,
+                kind: Kind::Other,
+                name: String::new(),
+                style: "open_door".to_owned(),
+                sockets: None,
+                motion: None,
+            });
+        }
+        let rarity = rarity_component
+            .and_then(|addr| self.mem.u32(addr + 0x144))
+            .filter(|&rarity| rarity <= 3);
+        let friendly = positioned
+            .and_then(|addr| self.mem.array::<1>(addr + 0x1e0))
+            .is_some_and(|[reaction]| reaction & 0x7f == 1);
+        let icon_name = icon
+            .and_then(|addr| self.mem.pointer(addr + 0x20))
+            .and_then(|row| self.mem.pointer(row))
+            .and_then(|name| self.mem.utf16(name, 96))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let model = if lower.contains("expeditionmarker") {
+            animated
+                .and_then(|addr| self.model_path(addr))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mod_names = if lower.contains("expedition") && !lower.contains("expeditionmarker") {
+            rarity_component.map_or_else(Vec::new, |addr| self.mod_names(addr))
+        } else {
+            Vec::new()
+        };
+        if chest.is_some_and(|addr| self.mem.array::<1>(addr + CHEST_OPENED) == Some([1]))
+            || shrine.is_some_and(|addr| self.mem.array::<1>(addr + 0x24) == Some([1]))
+        {
+            let position = self.position(render)?;
+            return Some(Point {
+                id: id as usize,
+                position,
+                kind: Kind::Other,
+                name: String::new(),
+                style: "used".to_owned(),
+                sockets: None,
+                motion: None,
+            });
+        }
+        let monster = lower.contains("/monsters/")
+            && !lower.contains("/npc/")
+            && npc.is_none()
+            && positioned.is_some()
+            && (life.is_some() || rarity.is_some());
+        let stats = if monster {
+            stats
+                .and_then(|addr| self.mem.pointer(addr + 0x1c8))
+                .and_then(|addr| self.mem.vector(addr + 0xf8, 8, 4096))
+                .and_then(|(start, count)| {
+                    let mut data = vec![0; count * 8];
+                    self.mem.read(start, &mut data).then_some(data)
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let stat = |id: i32| {
+            stats
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .find(|entry| dword(*entry, 0) as i32 == id)
+                .map(|entry| dword(entry, 4) as i32)
+        };
+        if monster
+            && (sleeping
+                || lower.contains("daemon")
+                || lower.contains("monster-mod")
+                || stat(2423)
+                    .map_or_else(|| life.is_some_and(|addr| self.dead(addr)), |dead| dead > 0))
+        {
+            return None;
+        }
+        let named = crate::poi::mechanic(&lower, &icon_name, &model, &mod_names);
+        let boss = monster
+            && !friendly
+            && (lower.contains("boss")
+                || lower.contains("/pinnacle/")
+                || icon_name.contains("boss"));
+        let mut special = named;
+        let kind = if lower.contains("waypoint") {
+            Kind::Waypoint
+        } else if lower.contains("checkpoint") {
+            Kind::Checkpoint
+        } else if lower.contains("quest")
+            || lower.contains("rustobelisk")
+            || lower.contains("obeliskofrust")
+            || lower.contains("treeofsouls")
+        {
+            Kind::Quest
+        } else if lower.contains("areatransition") || lower.contains("area_transition") {
+            Kind::Exit
+        } else if boss && special.is_none() {
+            if targetable
+                .is_some_and(|addr| self.mem.array::<1>(addr + TARGETABLE_FLAG) == Some([0]))
+                && (lower.contains("pinnacle") || icon_name.contains("pinnacle"))
+            {
+                special = Some(("pinnacle_inactive", "Pinnacle boss (inactive)"));
+            }
+            Kind::Boss
+        } else if special.is_some() {
+            if special.is_some_and(|(style, _)| style == "delirium_boss") {
+                Kind::Boss
+            } else {
+                Kind::Other
+            }
+        } else if npc.is_some() || lower.contains("/npc/") {
+            special = Some(if lower.contains("hooded") || lower.contains("quest") {
+                ("special_npc", "")
+            } else {
+                ("npc", "")
+            });
+            Kind::Other
+        } else if chest.is_some() {
+            special = Some(if lower.contains("strongbox") {
+                ("strongbox", "Strongbox")
+            } else if lower.contains("breach") {
+                ("breach_chest", "Breach Chest")
+            } else if lower.contains("expedition") && lower.contains("leaguefaction") {
+                ("expedition_logbook", "Logbook")
+            } else if lower.contains("expedition") {
+                ("expedition_chest", "Expedition Chest")
+            } else if rarity == Some(2) {
+                ("rare_chest", "Rare Chest")
+            } else if rarity == Some(1) {
+                ("magic_chest", "Magic Chest")
+            } else {
+                ("chest", "Chest")
+            });
+            Kind::Other
+        } else if shrine.is_some() {
+            special = Some(("shrine", "Shrine"));
+            Kind::Other
+        } else if monster {
+            special = Some(if friendly {
+                ("friendly", "")
+            } else if stat(871) == Some(1) || icon_name.contains("hiddenmonster") {
+                ("hidden_monster", "")
+            } else {
+                (
+                    ["normal", "magic", "rare", "unique"][rarity.unwrap_or(0) as usize],
+                    "",
+                )
+            });
+            Kind::Other
+        } else if icon.is_some() {
+            Kind::Other
+        } else {
+            return None;
+        };
+        let position = self.position(render)?;
+        if !grid.contains(position) {
+            return None;
+        }
+        let name = match kind {
+            Kind::Waypoint => "Waypoint".to_owned(),
+            Kind::Checkpoint => "Checkpoint".to_owned(),
+            Kind::Exit => "Area exit".to_owned(),
+            Kind::Quest if lower.contains("treeofsoulsroots") => "Tree of Souls".to_owned(),
+            _ => readable(path.rsplit('/').next()?),
+        };
+        let (style, name) = if let Some((style, label)) = special {
+            (
+                style.to_owned(),
+                if label.is_empty() {
+                    name
+                } else {
+                    label.to_owned()
+                },
+            )
+        } else {
+            (kind.style().to_owned(), name)
+        };
+        let sockets = (style == "runestone_encounter")
+            .then(|| state.and_then(|addr| self.socket_count(addr, entity)))
+            .flatten();
+        Some(Point {
+            id: id as usize,
+            position,
+            kind,
+            name,
+            style,
+            sockets,
+            motion: monster.then_some((entity, render)),
+        })
+    }
+
+    fn dead(&self, life: usize) -> bool {
+        self.mem
+            .array::<8>(life + 0x1dc)
+            .is_some_and(|v| dword(&v, 0) > 0 && dword(&v, 4) as i32 <= 0)
+    }
+
+    fn model_path(&self, animated: usize) -> Option<String> {
+        let info = self.mem.pointer(animated + 0x358)?;
+        let file = self.mem.pointer(info + 0x18)?;
+        Some(self.mem.wstring(file + 8)?.to_ascii_lowercase())
+    }
+
+    fn mod_names(&self, component: usize) -> Vec<String> {
+        [0x150, 0x168, 0x180, 0x198, 0x1b0]
+            .into_iter()
+            .filter_map(|offset| self.mem.vector(component + offset, 0x40, 256))
+            .flat_map(|(base, count)| (0..count).map(move |i| base + i * 0x40 + 0x28))
+            .filter_map(|slot| {
+                self.mem
+                    .pointer(slot)
+                    .and_then(|row| self.mem.pointer(row))
+                    .and_then(|name| self.mem.utf16(name, 96))
+            })
+            .map(|name| name.to_ascii_lowercase())
+            .collect()
+    }
+
+    fn socket_count(&self, state: usize, entity: usize) -> Option<u32> {
+        if let Some((first, count)) = self.mem.vector(state + 0x20, 8, 128) {
+            for index in 0..count {
+                let station = self
+                    .mem
+                    .pointer(first + index * 8)
+                    .and_then(|node| self.mem.pointer(node))
+                    .and_then(|sub| sub.checked_sub(0x98));
+                if let Some(station) = station
+                    && self.mem.pointer(station + 0x10) == Some(entity)
+                    && let Some(count) = self.mem.u32(station + 0x38).filter(|n| *n <= 32)
+                {
+                    return Some(count);
+                }
+            }
+        }
+        let (values, count) = self.mem.vector(state + 0x160, 8, 256)?;
+        let info = self.mem.pointer(state + 0x158)?;
+        let names = self.mem.pointer(info + 0x10)?;
+        (0..count).find_map(|index| {
+            let name = self.mem.array::<32>(names + index * 0xc0)?;
+            (name.starts_with(b"sockets\0") && word(&name, 16) == 7)
+                .then(|| self.mem.u32(values + index * 8).filter(|n| *n <= 32))
+                .flatten()
+        })
+    }
+
+    fn components<const N: usize>(
+        &self,
+        entity: usize,
+        names: &[&str; N],
+    ) -> Option<[Option<usize>; N]> {
+        let details = self.mem.pointer(entity + ENTITY_DETAILS)?;
+        let lookup = self.mem.pointer(details + COMPONENT_LOOKUP)?;
+        let (slots, count) = self.mem.vector(entity + ENTITY_COMPONENTS, 8, 128)?;
+        let (entries, entry_count) = self.mem.vector(lookup + COMPONENT_NAMES, 16, 256)?;
+        let mut records = vec![0; entry_count * 16];
+        if !self.mem.read(entries, &mut records) {
+            return None;
+        }
+        let mut result = [None; N];
+        for record in records.as_chunks::<16>().0 {
+            let i = dword(record, 8) as usize;
+            if i >= count {
+                continue;
+            }
+            let Some(name) = self.mem.array::<32>(word(record, 0)) else {
+                continue;
+            };
+            let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
+            if let Some(target) = names
+                .iter()
+                .position(|expected| expected.as_bytes() == name)
+            {
+                let component = self.mem.pointer(slots + i * 8);
+                result[target] =
+                    component.filter(|&address| self.mem.pointer(address + 8) == Some(entity));
+            }
+        }
+        Some(result)
+    }
+}
+
+fn tile_anchor(tile: &[u8; TILE_STRIDE]) -> (u8, u8) {
+    if tile[0x36] & 1 == 0 {
+        (tile[0x34], tile[0x35])
+    } else {
+        (tile[0x35], tile[0x34])
+    }
+}
+
+pub fn float(data: &[u8], offset: usize) -> f32 {
+    f32::from_bits(dword(data, offset))
+}
+
+fn readable(name: &str) -> String {
+    let mut text = String::new();
+    let mut previous = ' ';
+    for ch in name.chars().take(60) {
+        if ch == '_' || ch == '-' {
+            text.push(' ');
+        } else {
+            if previous.is_ascii_lowercase() && ch.is_ascii_uppercase() {
+                text.push(' ');
+            }
+            text.push(ch);
+        }
+        previous = ch;
+    }
+    text
+}
+
+fn subtile_height(data: &[u8], index: usize) -> i8 {
+    let (count, shift) = match data.len() {
+        1 => return data[0] as i8,
+        0x45 => (2, 1),
+        0x89 => (4, 2),
+        0x119 => (16, 4),
+        _ => return data.get(index).copied().unwrap_or(0) as i8,
+    };
+    let per_byte = 8 / shift;
+    let palette_index =
+        (data[count + index / per_byte] >> (index % per_byte * shift)) & (count as u8 - 1);
+    data[palette_index as usize] as i8
+}
+
+fn signature(image: &[u8], signature: &str, first: usize, second: usize) -> Option<(usize, usize)> {
+    let pe = dword(image.get(0x3c..0x40)?, 0) as usize;
+    let header = image.get(pe..pe.checked_add(24)?)?;
+    if &header[..6] != b"PE\0\0\x64\x86" {
+        return None;
+    }
+    let count = u16::from_le_bytes(header[6..8].try_into().ok()?) as usize;
+    let table = pe + 24 + u16::from_le_bytes(header[20..22].try_into().ok()?) as usize;
+    let pattern: Vec<_> = signature
+        .split_whitespace()
+        .map(|part| u8::from_str_radix(part, 16).ok())
+        .collect();
+    let mut found = None;
+    let prefix: Vec<_> = pattern.iter().map_while(|&byte| byte).collect();
+    for section in image
+        .get(table..table.checked_add(count * 40)?)?
+        .as_chunks::<40>()
+        .0
+    {
+        if dword(section, 36) & 0x2000_0000 == 0 {
+            continue;
+        }
+        let raw = dword(section, 20) as usize;
+        let size = dword(section, 16) as usize;
+        let virtual_address = dword(section, 12) as usize;
+        for (offset, bytes) in image
+            .get(raw..raw.checked_add(size)?)?
+            .windows(pattern.len())
+            .enumerate()
+        {
+            if !bytes.starts_with(&prefix)
+                || !pattern
+                    .iter()
+                    .zip(bytes)
+                    .all(|(expected, &byte)| expected.is_none_or(|value| value == byte))
+            {
+                continue;
+            }
+            let target_at = |operand: usize| {
+                (virtual_address + offset + operand + 4)
+                    .checked_add_signed(dword(bytes, operand) as i32 as isize)
+            };
+            let target = (target_at(first)?, target_at(second)?);
+            if found.replace(target).is_some() {
+                return None;
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn moving_point_can_update_between_scans_and_rejects_reused_entities() {
+        use super::*;
+
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: 0,
+            rotation: None,
+        };
+        let mut entity = [0_u8; ENTITY_ID + 4];
+        let mut render = [0_u8; RENDER_HEIGHT + 4];
+        let grid = Grid {
+            width: 100,
+            height: 100,
+            walkable: Vec::new(),
+            tile_heights: Vec::new(),
+            sub_heights: Vec::new(),
+        };
+        entity[ENTITY_ID..][..4].copy_from_slice(&17_u32.to_le_bytes());
+        let mut point = Point {
+            id: 17,
+            position: Position {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            kind: Kind::Other,
+            name: String::new(),
+            style: "normal".into(),
+            sockets: None,
+            motion: Some((entity.as_ptr() as usize, render.as_ptr() as usize)),
+        };
+        for x in [14.0, 28.0] {
+            render[RENDER_POSITION..][..4].copy_from_slice(&(x * GRID_TO_WORLD).to_le_bytes());
+            std::hint::black_box(&render);
+            assert!(game.refresh_position(&mut point, &grid));
+            assert!((point.position.x - x).abs() < 0.001);
+            assert!(!game.refresh_position(&mut point, &grid));
+        }
+        entity[ENTITY_ID..][..4].copy_from_slice(&18_u32.to_le_bytes());
+        render[RENDER_POSITION..][..4].copy_from_slice(&(42.0 * GRID_TO_WORLD).to_le_bytes());
+        std::hint::black_box((&entity, &render));
+        assert!(!game.refresh_position(&mut point, &grid));
+        assert!((point.position.x - 28.0).abs() < 0.001);
+    }
+    use super::*;
+
+    #[test]
+    fn a_loading_screen_invalidates_cached_area_data_before_the_area_changes() {
+        let mut area = [0_u8; AREA_HASH + 4];
+        let hash = 17_u32;
+        area[AREA_HASH..].copy_from_slice(&hash.to_le_bytes());
+        let mut state = [0_usize; IN_GAME_AREA / 8 + 1];
+        state[IN_GAME_AREA / 8] = area.as_ptr() as usize;
+        let mut visible = [state.as_ptr() as usize];
+        let escape = [0_usize];
+        let loading = [0_usize];
+        let mut root = [0_usize; IN_GAME_SLOT / 8 + 1];
+        root[IN_GAME_SLOT / 8] = state.as_ptr() as usize;
+        root[ESCAPE_STATE_SLOT / 8] = escape.as_ptr() as usize;
+        root[STATE_VECTOR / 8..][..3].copy_from_slice(&[
+            visible.as_ptr() as usize,
+            visible.as_ptr() as usize + 8,
+            visible.as_ptr() as usize + 8,
+        ]);
+        let slot = root.as_ptr() as usize;
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: &slot as *const usize as usize,
+            rotation: None,
+        };
+        let session = Session {
+            state: state.as_ptr() as usize,
+            area: area.as_ptr() as usize,
+            hash,
+            render: 0,
+        };
+        std::hint::black_box((&slot, &root, &state, &area));
+        for (active, expected) in [
+            (session.state, true),
+            (loading.as_ptr() as usize, false),
+            (escape.as_ptr() as usize, true),
+        ] {
+            visible[0] = active;
+            std::hint::black_box(&visible);
+            assert_eq!(game.is_current(session), expected);
+        }
+    }
+
+    #[test]
+    fn a_hidden_map_container_overrides_a_cached_view() {
+        use crate::{map_ui::View, settings::Settings};
+
+        let mut maps = [0_usize; UI_FLAGS / 8 + 1];
+        maps[1] = maps.as_ptr() as usize;
+        let mut children = [0_usize; MAP_VIEWPORTS + 1];
+        children[MAP_VIEWPORTS] = maps.as_ptr() as usize;
+        let mut ui = [0_usize; UI_CHILDREN / 8 + 3];
+        ui[UI_CHILDREN / 8..].copy_from_slice(&[
+            children.as_ptr() as usize,
+            children.as_ptr_range().end as usize,
+            children.as_ptr_range().end as usize,
+        ]);
+        let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
+        state[IN_GAME_UI / 8] = ui.as_ptr() as usize;
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: 0,
+            rotation: None,
+        };
+        let session = Session {
+            state: state.as_ptr() as usize,
+            area: 0,
+            hash: 0,
+            render: 0,
+        };
+        let cached = Some(View {
+            clip: [0, 0, 1920, 1080],
+            center: [960.0, 540.0],
+            scale: 1.0,
+            large: true,
+            icon_scale: 1.0,
+        });
+        let settings = Settings::default();
+        std::hint::black_box((&state, &ui, &children));
+        for (flags, expected) in [(0x800, cached), (0, None), (0x800, cached)] {
+            maps[UI_FLAGS / 8] = flags;
+            std::hint::black_box(&maps);
+            assert_eq!(
+                game.map_view(session, 1920, 1080, &settings, cached),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn hub_filter_uses_town_flag_and_does_not_hide_maps() {
+        assert!(is_hub("G1_town", true));
+        assert!(is_hub("HideoutForest", false));
+        assert!(!is_hub("MapHideoutForest", false));
+        assert!(!is_hub("G1_4", false));
+    }
+
+    #[test]
+    fn compressed_elevations_preserve_signed_palette_values() {
+        let mut values = [0; 0x45];
+        values[0] = 246;
+        values[1] = 12;
+        values[2] = 0b0000_0010;
+        assert_eq!(subtile_height(&values, 0), -10);
+        assert_eq!(subtile_height(&values, 1), 12);
+        assert_eq!(subtile_height(&values, 528), -10);
+    }
+}
