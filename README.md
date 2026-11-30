@@ -17,6 +17,7 @@ The executable includes the default icon atlas and settings. TrueSight Of Exile 
 - Built-in icon atlas and support for custom icons.
 - Route presets with JSON import and export.
 - Native settings window built with GPUI Kit and system tray controls.
+- Atlas Revealer labels endgame Atlas nodes, searches their content, and draws routes from accessible maps.
 
 ## Report a bug
 
@@ -44,6 +45,12 @@ When the radar is active, `F10` opens settings over the game. To change the hotk
 
 If the profile changes on disk, the editor retains its changes until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.
 
+### Atlas Revealer
+
+Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** tab in the game's world map. Type comma-separated terms to search map names and contents. In **Map categories**, enable routing, set the hop limit, and reorder categories to change which one supplies a map's label and route colors.
+
+**Uncharted Waters** can mark ships in fog and show the connections in a ship's region when hovered. In **Ritual**, enable Rite predictions and edit reward weights. **Head of the King** opens when Ritual line mode is active. Select one or more chains there to highlight them on the Atlas.
+
 ## PoE2 diagnostics
 
 To check TrueSight Of Exile after a game patch, load a character into an area outside town and run the diagnostic commands in PowerShell. The application prints the results and exits.
@@ -55,6 +62,8 @@ To check TrueSight Of Exile after a game patch, load a character into an area ou
 ```
 
 The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
+
+With the Endgame Atlas open, run `.\dist\truesightofexile.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch.
 
 Run the tests and check formatting.
 
@@ -68,3 +77,5 @@ To test the settings window without the game, use a separate profile under `targ
 ## Third-party materials
 
 See the [third-party license notices](THIRD_PARTY_LICENSES.txt).
+
+Atlas Revealer follows the behavior of GameHelper2 Atlas2 v2.9.0. The Rust implementation uses original overlay glyphs and references the game layouts documented in the two upstream projects. [Atlas2 v2.9.0](https://github.com/Gordin/GameHelper2/releases/tag/v2.9.0) · [GameHelper2](https://github.com/Gordin/GameHelper2) · [yokkenUA/Atlas](https://github.com/yokkenUA/Atlas)

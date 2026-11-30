@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod atlas;
+mod atlas_revealer;
 mod branding;
 mod connection;
 mod game;
@@ -29,9 +30,12 @@ use std::{
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    let diagnostic = args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "--probe" | "--tiles" | "--default-config"));
+    let diagnostic = args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--probe" | "--tiles" | "--default-config" | "--atlas-probe"
+        )
+    });
     if diagnostic {
         use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
         unsafe {
@@ -60,7 +64,8 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     };
     let config = std::path::absolute(config)?;
     let dump_tiles = args.iter().any(|arg| arg == "--tiles");
-    let diagnostic = dump_tiles || args.iter().any(|arg| arg == "--probe");
+    let atlas_probe = args.iter().any(|arg| arg == "--atlas-probe");
+    let diagnostic = dump_tiles || atlas_probe || args.iter().any(|arg| arg == "--probe");
     let _instance = if diagnostic {
         None
     } else {
@@ -77,6 +82,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let game = Game::attach(window)?;
         let bounds = overlay::game_bounds(window).ok_or("Game window has no client area")?;
         let session = game.session().ok_or("No supported in-game state found")?;
+        if atlas_probe {
+            return atlas_revealer::probe(&game, session, bounds);
+        }
         let area = game.area(session).ok_or("World area unavailable")?;
         println!(
             "Area {} ({}) hub={}, radar_hidden={}",
@@ -151,6 +159,8 @@ fn run_radar(
     let mut last_frame = None;
     let mut last_view = None;
     let mut last_check = None;
+    let mut atlas_scene = atlas_revealer::Scene::default();
+    let mut atlas_frame = None;
     loop {
         let now = Instant::now();
         let Some(overlay::Actions {
@@ -204,6 +214,7 @@ fn run_radar(
             }
             settings = profile;
             last_frame = None;
+            atlas_scene.invalidate_picture();
         }
         let (radar_paused, _) = editor.radar_visibility();
         if tray_presentation != (settings.language, radar_paused) {
@@ -228,20 +239,27 @@ fn run_radar(
             last_refresh = None;
             last_frame = None;
             last_view = None;
+            atlas_scene.clear();
+            atlas_frame = None;
+            editor.set_ritual(None);
         }
         if edit {
             editor.show_standalone();
         }
+        let ritual_focused = settings.atlas_revealer.enabled && editor.ritual_focused();
         if toggle_settings
             && let Some((window, _)) = attached
-            && (overlay::active(window) || editor.focused_overlay())
+            && (overlay::active(window) || editor.focused_overlay() || ritual_focused)
             && let Some(bounds) = overlay::game_bounds(window)
         {
             editor.toggle_overlay(window, bounds);
         }
         let game_focused = current_window.is_some_and(overlay::active);
         editor.sync_visibility();
-        let active = game_focused || editor.focused_overlay();
+        let active = game_focused || editor.focused_overlay() || ritual_focused;
+        if settings.atlas_revealer.enabled {
+            editor.sync_ritual_visibility(active);
+        }
         if let Some(available) = overlay.set_input_active(
             active,
             if editor.capturing_hotkey() || editor.preset_dialog_active() {
@@ -260,8 +278,46 @@ fn run_radar(
         if !active {
             overlay.hide();
             last_frame = None;
+            atlas_frame = None;
+            atlas_scene.invalidate_picture();
             std::thread::sleep(Duration::from_millis(80));
             continue;
+        }
+
+        if settings.atlas_revealer.enabled
+            && let Some(bounds) = overlay::game_bounds(window)
+            && let Some(session) = game.session()
+            && let Some(frame) = atlas_scene.frame(
+                game,
+                session,
+                bounds,
+                &settings.atlas_revealer,
+                settings.language,
+                now,
+                &editor,
+            )
+        {
+            if let atlas_revealer::FrameUpdate::Draw(frame) = frame
+                && atlas_frame
+                    .as_ref()
+                    .is_none_or(|(previous_bounds, previous)| {
+                        *previous_bounds != bounds || previous != &frame
+                    })
+            {
+                overlay.draw_atlas(bounds, &frame)?;
+                atlas_frame = Some((bounds, frame));
+            }
+            editor.place_ritual(bounds);
+            last_frame = None;
+            std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
+            continue;
+        }
+        if atlas_frame.take().is_some() {
+            atlas_scene.clear();
+            overlay.hide();
+            editor.set_ritual(None);
+        } else if settings.atlas_revealer.enabled {
+            editor.set_ritual(None);
         }
 
         let refresh = last_refresh.is_none_or(|at| now - at >= Duration::from_millis(350));

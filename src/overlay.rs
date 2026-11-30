@@ -27,6 +27,8 @@ use crate::{
 const TRANSPARENT_PIXEL: u32 = rgb(1, 0, 1);
 const CONTOUR_CORE: u32 = rgb(147, 169, 184);
 
+mod atlas_surface;
+
 const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
     red as u32 | (green as u32) << 8 | (blue as u32) << 16
 }
@@ -299,6 +301,25 @@ impl Overlay {
     }
 
     pub fn draw(&mut self, bounds: Bounds, frame: Frame<'_>) -> io::Result<()> {
+        self.present(bounds, |surface| {
+            surface.draw(frame);
+            Ok(())
+        })
+    }
+
+    pub fn draw_atlas(
+        &mut self,
+        bounds: Bounds,
+        frame: &crate::atlas_revealer::Frame,
+    ) -> io::Result<()> {
+        self.present(bounds, |surface| surface.draw_atlas(frame))
+    }
+
+    fn present(
+        &mut self,
+        bounds: Bounds,
+        draw: impl FnOnce(&Surface) -> io::Result<()>,
+    ) -> io::Result<()> {
         if self
             .surface
             .as_ref()
@@ -307,7 +328,7 @@ impl Overlay {
             self.surface = Some(Surface::new(bounds.width, bounds.height)?);
         }
         let surface = self.surface.as_ref().unwrap();
-        surface.draw(frame);
+        draw(surface)?;
         let position = POINT {
             x: bounds.x,
             y: bounds.y,
@@ -451,6 +472,7 @@ struct Surface {
     pixels: *mut u8,
     font_resource: HANDLE,
     font: HFONT,
+    atlas_text: std::cell::RefCell<Option<Box<Surface>>>,
 }
 
 impl Surface {
@@ -525,6 +547,7 @@ impl Surface {
                 pixels: pixels.cast(),
                 font_resource,
                 font,
+                atlas_text: Default::default(),
             })
         }
     }

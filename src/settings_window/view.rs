@@ -3,6 +3,7 @@ use gpui_kit::base::{Disableable, Selectable};
 use gpui_kit::component::{
     Icon, Sizable, TITLE_BAR_HEIGHT, TitleBar,
     button::{Button, ButtonVariants},
+    color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     input::{Input, InputEvent, InputState},
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
@@ -25,6 +26,9 @@ use crate::{
     settings::{Language, Settings, Style},
 };
 
+mod atlas_settings;
+mod ritual_settings;
+
 pub struct View {
     editor: Editor,
     header_logo: Arc<Image>,
@@ -45,6 +49,11 @@ pub struct View {
     preset_name_error: bool,
     visibility_undo: Vec<(String, Value, Value)>,
     invalid_fields: std::collections::HashSet<String>,
+    atlas_group: Option<usize>,
+    atlas_colors: HashMap<String, Entity<ColorPickerState>>,
+    atlas_sliders: HashMap<String, Entity<SliderState>>,
+    atlas_reward_weights: bool,
+    ritual_popup: bool,
 }
 
 impl View {
@@ -61,6 +70,11 @@ impl View {
         match path {
             "search" | "target-search" => lang.text("Поиск по названию", "Search by name"),
             "preset-name" => lang.text("Имя личного пресета", "Personal preset name"),
+            "atlas-new-group" => lang.text("Новая категория", "New category"),
+            "/atlas_revealer/search" => lang.text(
+                "Поиск по картам и содержимому через запятую",
+                "Search maps and content, comma separated",
+            ),
             "/large_clip" => lang.text("По умолчанию", "Default"),
             _ => "",
         }
@@ -102,7 +116,19 @@ impl View {
             preset_name_error: false,
             visibility_undo: Vec::new(),
             invalid_fields: Default::default(),
+            atlas_group: None,
+            atlas_colors: HashMap::new(),
+            atlas_sliders: HashMap::new(),
+            atlas_reward_weights: false,
+            ritual_popup: false,
         }
+    }
+
+    pub(super) fn ritual_popup(editor: Editor, settings: &Settings) -> Self {
+        let path = editor.path().to_owned();
+        let mut view = Self::new(editor, settings, path);
+        view.ritual_popup = true;
+        view
     }
 
     fn hotkey_control(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -204,6 +230,8 @@ impl View {
             self.preset_name_error = false;
             self.visibility_undo.clear();
             self.invalid_fields.clear();
+            self.atlas_colors.clear();
+            self.atlas_sliders.clear();
             self.data = json!(settings);
             if self.data["styles"].get(&self.selected).is_none() {
                 self.selected = "boss".into();
@@ -231,7 +259,10 @@ impl View {
 
     fn edit(&mut self, path: &str, value: Value, cx: &mut Context<Self>) {
         let mut candidate = self.data.clone();
-        *candidate.pointer_mut(path).unwrap() = value;
+        let Some(field) = candidate.pointer_mut(path) else {
+            return;
+        };
+        *field = value;
         match Settings::from_value(candidate) {
             Ok(mut settings) => {
                 self.invalid_fields.remove(path);
@@ -582,7 +613,7 @@ impl View {
                 }
                 if matches!(
                     input_path.as_str(),
-                    "search" | "target-search" | "preset-name"
+                    "search" | "target-search" | "preset-name" | "atlas-new-group"
                 ) {
                     cx.notify();
                     return;
@@ -698,6 +729,11 @@ impl View {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if path.starts_with("/atlas_revealer/") {
+            if let Some(control) = self.atlas_control(path, label, window, cx) {
+                return control;
+            }
+        }
         let key: SharedString = path.to_owned().into();
         let title: SharedString = label.to_owned().into();
         if let Some(checked) = self.data.pointer(path).and_then(Value::as_bool) {
@@ -1572,6 +1608,26 @@ impl View {
 
 impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ritual_popup {
+            return div()
+                .size_full()
+                .font_family("Geologica")
+                .flex()
+                .flex_col()
+                .bg(rgb(0x313338))
+                .text_color(rgb(0xf2f3f5))
+                .child(TitleBar::new().bg(rgb(0x1e1f22)).child("Head of the King"))
+                .child(
+                    div()
+                        .id("ritual-planner-scroll")
+                        .p_3()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .child(self.ritual_results(cx)),
+                )
+                .into_any_element();
+        }
         let lang = self.language();
         let (status, profile) = self.editor.presentation();
         let (radar_hidden, radar_in_hub) = self.editor.radar_visibility();
@@ -1587,39 +1643,33 @@ impl Render for View {
             ConnectionStatus::Connecting => (lang.text("Подключение…", "Connecting…"), 0xf0b232),
             ConnectionStatus::Disconnected => (lang.text("Отключено", "Disconnected"), 0x80848e),
         };
-        let menu = div().flex().flex_col().gap_1().children(
-            PAGES
-                .iter()
-                .zip([
-                    IconName::Map,
-                    IconName::Settings,
-                    IconName::Star,
-                    IconName::ArrowRight,
-                ])
-                .enumerate()
-                .map(|(page, (&(ru, en), icon))| {
-                    Button::new(("settings-section", page))
-                        .ghost()
-                        .accessibility_label(lang.text(ru, en))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .items_center()
-                                .gap_2()
-                                .child(Icon::new(icon).size_4().flex_shrink_0())
-                                .child(lang.text(ru, en)),
-                        )
-                        .selected(active_section == page)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.page = page;
-                            view.route_targets = false;
-                            view.confirm_preset_delete = false;
-                            view.picker = None;
-                            cx.notify();
-                        }))
-                }),
-        );
+        let menu = |pages: std::ops::Range<usize>| {
+            div().flex().flex_col().gap_1().children(pages.map(|page| {
+                let (ru, en, icon) = PAGES[page];
+                Button::new(("settings-section", page))
+                    .ghost()
+                    .accessibility_label(lang.text(ru, en))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .items_center()
+                            .gap_2()
+                            .child(Icon::new(icon).size_4().flex_shrink_0())
+                            .child(lang.text(ru, en)),
+                    )
+                    .selected(active_section == page)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.page = page;
+                        view.route_targets = false;
+                        view.confirm_preset_delete = false;
+                        view.picker = None;
+                        cx.notify();
+                    }))
+            }))
+        };
+        let radar_menu = menu(0..4);
+        let atlas_menu = menu(4..PAGES.len());
         let fill_icons = self.page == 2 && self.picker.is_none();
         let content = if let Some(page) = self.picker {
             self.picker(page, cx)
@@ -1656,7 +1706,7 @@ impl Render for View {
                     .child(self.calibration_card(true, window, cx))
                     .child(self.calibration_card(false, window, cx)),
                 2 => column.child(self.icons(window, cx)),
-                _ => column
+                3 => column
                     .child(self.preset_controls(window, cx))
                     .child(self.card(
                         lang.text("Режимы маршрута", "Route modes"),
@@ -1670,6 +1720,7 @@ impl Render for View {
                         window,
                         cx,
                     )),
+                _ => column.child(self.atlas_page(window, cx)),
             };
             column.into_any_element()
         };
@@ -1763,7 +1814,16 @@ impl Render for View {
                                     .text_color(rgb(0xb5bac1))
                                     .child(lang.text("Настройки радара", "Radar settings")),
                             )
-                            .child(menu)
+                            .child(radar_menu)
+                            .child(
+                                div()
+                                    .px_2()
+                                    .pt_2()
+                                    .text_sm()
+                                    .text_color(rgb(0xb5bac1))
+                                    .child(lang.text("Настройки Атласа", "Atlas settings")),
+                            )
+                            .child(atlas_menu)
                             .child(div().flex_1())
                             .child(div().px_2().text_sm().text_color(rgb(0xb5bac1)).child(
                                 if self.editor.capturing_hotkey() {
@@ -1839,14 +1899,18 @@ impl Render for View {
                             ),
                     ),
             )
+            .into_any_element()
     }
 }
 
-const PAGES: [(&str, &str); 4] = [
-    ("Карта и видимость", "Map and visibility"),
-    ("Калибровка", "Calibration"),
-    ("Иконки", "Icons"),
-    ("Маршруты", "Routes"),
+const PAGES: [(&str, &str, IconName); 7] = [
+    ("Карта и видимость", "Map and visibility", IconName::Map),
+    ("Калибровка", "Calibration", IconName::Settings),
+    ("Иконки", "Icons", IconName::Star),
+    ("Маршруты", "Routes", IconName::ArrowRight),
+    ("Atlas Revealer", "Atlas Revealer", IconName::Map),
+    ("Категории карт", "Map categories", IconName::ArrowRight),
+    ("Ритуал", "Ritual", IconName::Star),
 ];
 
 pub type Fields = &'static [(&'static str, &'static str, &'static str)];

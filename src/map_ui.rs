@@ -23,12 +23,27 @@ impl Game {
         settings: &Settings,
         previous: Option<View>,
     ) -> Option<View> {
-        let maps = self
+        let desktop = self
             .mem
             .pointer(session.state + IN_GAME_UI)
-            .or_else(|| self.mem.pointer(session.state + IN_GAME_CONTROLLER_UI))
-            .and_then(|ui| self.child(ui, MAP_VIEWPORTS));
-        let Some(maps) = maps else {
+            .and_then(|ui| self.child(ui, MAP_VIEWPORTS))
+            .map(|maps| (maps, [self.child(maps, 0), self.child(maps, 1)]));
+        let layout = desktop.or_else(|| {
+            let ui = self.mem.pointer(session.state + IN_GAME_CONTROLLER_UI)?;
+            // The controller HUD can insert two widgets before the map container.
+            [0, 2].into_iter().find_map(|index| {
+                let maps = self.child(ui, index)?;
+                let flags = self.mem.u32(maps + UI_FLAGS)?;
+                if flags & !0x800 != 0x5026f5 {
+                    return None;
+                }
+                Some((
+                    maps,
+                    [Some(self.child(maps, 1)?), Some(self.child(maps, 2)?)],
+                ))
+            })
+        });
+        let Some((maps, views)) = layout else {
             return previous;
         };
         // A hidden map container overrides any previously calibrated view.
@@ -36,7 +51,7 @@ impl Game {
             return None;
         }
         self.project_map(
-            maps,
+            views,
             width,
             height,
             settings,
@@ -47,14 +62,14 @@ impl Game {
 
     fn project_map(
         &self,
-        maps: usize,
+        [large, small]: [Option<usize>; 2],
         width: i32,
         height: i32,
         settings: &Settings,
         last_large: bool,
     ) -> Option<View> {
-        let large = self.child(maps, 0)?;
-        let small = self.child(maps, 1)?;
+        let large = large?;
+        let small = small?;
         let large_visible = self.ui_visibility(large) == Some(true)
             || (self.ui_visibility(small) != Some(true) && last_large);
         let map = if large_visible { large } else { small };
@@ -122,13 +137,13 @@ impl Game {
         })
     }
 
-    fn child(&self, element: usize, index: usize) -> Option<usize> {
+    pub(crate) fn child(&self, element: usize, index: usize) -> Option<usize> {
         let (first, count) = self.mem.vector(element + UI_CHILDREN, 8, 4096)?;
         let child = (index < count).then(|| self.mem.pointer(first + index * 8))??;
         (self.mem.pointer(child + 8) == Some(child)).then_some(child)
     }
 
-    fn ui_visibility(&self, mut element: usize) -> Option<bool> {
+    pub(crate) fn ui_visibility(&self, mut element: usize) -> Option<bool> {
         for _ in 0..24 {
             if self.mem.u32(element + UI_FLAGS)? & 0x800 == 0 {
                 return Some(false);
@@ -141,7 +156,12 @@ impl Game {
         None
     }
 
-    fn ui_rect(&self, mut element: usize, sx: f32, sy: f32) -> Option<([f32; 2], [f32; 2])> {
+    pub(crate) fn ui_rect(
+        &self,
+        mut element: usize,
+        sx: f32,
+        sy: f32,
+    ) -> Option<([f32; 2], [f32; 2])> {
         let mut result = [0.0; 2];
         let mut size = [0.0; 2];
         let mut modify = false;

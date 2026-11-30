@@ -1,0 +1,360 @@
+use crate::{
+    game::{Game, Session, float},
+    memory::{dword, word},
+    offsets::{
+        IN_GAME_CONTROLLER_UI, IN_GAME_UI, UI_CHILDREN, UI_FLAGS, UI_MODIFIER, UI_MULTIPLIER,
+        UI_PARENT, UI_POSITION, UI_SCALE_INDEX, UI_SIZE,
+    },
+    overlay::Bounds,
+};
+
+pub type Grid = [i32; 2];
+pub type Rect = ([f32; 2], [f32; 2]);
+
+const DESKTOP_WORLD_PATH: &[usize] = &[21];
+const CONTROLLER_WORLD_PATH: &[usize] = &[17, 2, 3, 0];
+const CONTROLLER_ALTERNATE_WORLD_PATH: &[usize] = &[16, 2, 3, 0];
+const PANEL_EDGES: usize = 0x590;
+const PANEL_LINE_MODE: usize = 0x61f;
+const NODE_MAP_DATA: usize = 0x2f0;
+const NODE_WORLD_AREA: usize = 0x300;
+const NODE_BIOME: usize = 0x32e;
+const NODE_STATUS: usize = 0x32f;
+const NODE_GRID: usize = 0x320;
+const NODE_MODS: usize = 0x360;
+const NODE_BADGES: usize = 0x378;
+const SHIP_ROW: usize = 0x308;
+const SHIP_GRID: usize = 0x318;
+const SHIP_KIND: usize = 0x320;
+const VISIBLE: u32 = 0x800;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Panel {
+    pub address: usize,
+    pub world_ui: usize,
+    children: usize,
+    pub count: usize,
+}
+
+impl Panel {
+    pub fn find(game: &Game, session: Session) -> Option<Self> {
+        for (offset, world_path) in [
+            (IN_GAME_UI, DESKTOP_WORLD_PATH),
+            (IN_GAME_CONTROLLER_UI, CONTROLLER_WORLD_PATH),
+            (IN_GAME_CONTROLLER_UI, CONTROLLER_ALTERNATE_WORLD_PATH),
+        ] {
+            let Some(root) = game.mem.pointer(session.state + offset) else {
+                continue;
+            };
+            let Some(world_ui) = world_path
+                .iter()
+                .try_fold(root, |element, &index| game.child(element, index))
+            else {
+                continue;
+            };
+            let address = game.child(world_ui, 0).and_then(|map| game.child(map, 6));
+            let Some(address) = address.filter(|&panel| game.ui_visibility(panel) == Some(true))
+            else {
+                continue;
+            };
+            let Some((children, count)) = game.mem.vector(address + UI_CHILDREN, 8, 10_000) else {
+                continue;
+            };
+            if count > 0 {
+                return Some(Self {
+                    address,
+                    world_ui,
+                    children,
+                    count,
+                });
+            }
+        }
+        None
+    }
+
+    pub fn ritual(self, game: &Game) -> bool {
+        game.mem
+            .array::<1>(self.address + PANEL_LINE_MODE)
+            .is_some_and(|[mode]| mode != 0)
+    }
+
+    pub fn right_panel_visible(game: &Game, session: Session) -> bool {
+        game.mem
+            .pointer(session.state + IN_GAME_UI)
+            .and_then(|root| game.mem.pointer(root + 0x6d8))
+            .is_some_and(|panel| game.ui_visibility(panel) == Some(true))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Widget {
+    pub address: usize,
+    pub index: usize,
+}
+
+impl Widget {
+    pub fn rect(self, game: &Game, bounds: Bounds) -> Option<Rect> {
+        game.ui_rect(
+            self.address,
+            bounds.width as f32 / 2560.0,
+            bounds.height as f32 / 1600.0,
+        )
+    }
+}
+
+pub struct Projection {
+    panel: Panel,
+    bounds: Bounds,
+    base: [f32; 2],
+    shift: [f32; 2],
+    scale: [f32; 2],
+}
+
+impl Projection {
+    pub fn new(game: &Game, panel: Panel, bounds: Bounds) -> Option<Self> {
+        let scale = [bounds.width as f32 / 2560.0, bounds.height as f32 / 1600.0];
+        let (base, _) = game.ui_rect(panel.address, scale[0], scale[1])?;
+        let data = game.mem.array::<{ UI_SIZE + 8 }>(panel.address)?;
+        let factors = ui_scale(&data, scale);
+        let shift =
+            std::array::from_fn(|axis| float(&data, UI_MODIFIER + axis * 4) * factors[axis]);
+        Some(Self {
+            panel,
+            bounds,
+            base,
+            shift,
+            scale,
+        })
+    }
+
+    pub fn rect(&self, game: &Game, widget: Widget) -> Option<Rect> {
+        let data = game.mem.array::<{ UI_SIZE + 8 }>(widget.address)?;
+        if word(&data, 8) != widget.address {
+            return None;
+        }
+        if word(&data, UI_PARENT) != self.panel.address {
+            return widget.rect(game, self.bounds);
+        }
+        let factors = ui_scale(&data, self.scale);
+        let modify = dword(&data, UI_FLAGS) & 0x400 != 0;
+        let position = std::array::from_fn(|axis| {
+            self.base[axis]
+                + float(&data, UI_POSITION + axis * 4) * factors[axis]
+                + if modify { self.shift[axis] } else { 0.0 }
+        });
+        let size = std::array::from_fn(|axis| float(&data, UI_SIZE + axis * 4) * factors[axis]);
+        position
+            .into_iter()
+            .chain(size)
+            .all(f32::is_finite)
+            .then_some((position, size))
+    }
+}
+
+fn ui_scale(data: &[u8], [sx, sy]: [f32; 2]) -> [f32; 2] {
+    let local = float(data, UI_MULTIPLIER);
+    match data[UI_SCALE_INDEX] {
+        1 => [sx * local; 2],
+        2 => [sy * local; 2],
+        3 => [sx * local, sy * local],
+        _ => [local; 2],
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Locked,
+    Accessible,
+    Completed,
+}
+
+impl From<u8> for State {
+    fn from(flags: u8) -> Self {
+        if flags & 2 != 0 {
+            Self::Completed
+        } else if flags & 1 != 0 {
+            Self::Accessible
+        } else {
+            Self::Locked
+        }
+    }
+}
+
+pub struct Node {
+    pub widget: Widget,
+    pub grid: Grid,
+    pub id: String,
+    pub name: String,
+    pub biome: u8,
+    pub state: State,
+    pub badges: Vec<u8>,
+    pub badge_widgets: Vec<u32>,
+    pub content_labels: Vec<String>,
+    pub tokens: Vec<[u32; 2]>,
+}
+
+pub struct Ship {
+    pub widget: Widget,
+    pub grid: Grid,
+    pub visible: bool,
+}
+
+pub struct Snapshot {
+    pub nodes: Vec<Node>,
+    pub edges: Vec<[Grid; 2]>,
+    pub ships: Vec<Ship>,
+}
+
+impl Snapshot {
+    pub fn read(game: &Game, panel: Panel) -> Option<Self> {
+        let mut snapshot = Self {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            ships: Vec::new(),
+        };
+        let mut addresses = vec![0; panel.count * 8];
+        if !game.mem.read(panel.children, &mut addresses) {
+            return None;
+        }
+        for index in 0..panel.count {
+            let address = word(&addresses, index * 8);
+            if !crate::memory::pointer(address) {
+                continue;
+            }
+            let widget = Widget { address, index };
+            let Some(header) = game.mem.array::<{ UI_FLAGS + 4 }>(address) else {
+                continue;
+            };
+            if word(&header, 8) != address {
+                continue;
+            }
+            let flags = dword(&header, UI_FLAGS);
+            if matches!(flags & !VISIBLE, 0x5426f3 | 0x4426f3) {
+                if let Some(node) = read_node(game, widget) {
+                    snapshot.nodes.push(node);
+                }
+            } else if game.mem.u32(address + SHIP_KIND) == Some(2)
+                && game.mem.pointer(address + SHIP_ROW).is_some()
+                && let Some(position) = game.mem.array::<8>(address + SHIP_GRID)
+            {
+                snapshot.ships.push(Ship {
+                    widget,
+                    grid: grid(&position, 0),
+                    visible: flags & VISIBLE != 0,
+                });
+            }
+        }
+        if snapshot.nodes.is_empty() {
+            return None;
+        }
+        if let Some((start, count)) = game.mem.vector(panel.address + PANEL_EDGES, 20, 40_000) {
+            let mut edges = vec![0; count * 20];
+            if game.mem.read(start, &mut edges) {
+                for edge in edges.chunks_exact(20) {
+                    let from = grid(edge, 4);
+                    let to = grid(edge, 12);
+                    if to != [0, 0] && from != to {
+                        snapshot.edges.push([from.min(to), from.max(to)]);
+                    }
+                }
+                snapshot.edges.sort_unstable();
+                snapshot.edges.dedup();
+            }
+        }
+        Some(snapshot)
+    }
+}
+
+fn read_node(game: &Game, widget: Widget) -> Option<Node> {
+    let address = widget.address;
+    let data = game
+        .mem
+        .array::<{ NODE_BADGES + 16 - NODE_MAP_DATA }>(address + NODE_MAP_DATA)?;
+    let at = |offset| offset - NODE_MAP_DATA;
+    let id = game
+        .mem
+        .pointer(word(&data, at(NODE_MAP_DATA)))
+        .and_then(|header| game.mem.pointer(header))
+        .and_then(|text| game.mem.utf16(text, 128))
+        .unwrap_or_default();
+    let name = word(&data, at(NODE_WORLD_AREA))
+        .checked_add(8)
+        .and_then(|row| game.mem.pointer(row))
+        .and_then(|text| game.mem.utf16(text, 128))
+        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .unwrap_or_else(|| id.clone());
+    let begin = word(&data, at(NODE_BADGES));
+    let end = word(&data, at(NODE_BADGES) + 8);
+    let mut badges = Vec::new();
+    if let Some(len @ 1..=64) = end.checked_sub(begin) {
+        badges.resize(len, 0);
+        if !game.mem.read(begin, &mut badges) {
+            badges.clear();
+        }
+    }
+    let mut tokens = Vec::new();
+    let begin = word(&data, at(NODE_MODS));
+    let end = word(&data, at(NODE_MODS) + 8);
+    if let Some(len @ 8..=256) = end.checked_sub(begin).filter(|len| len.is_multiple_of(8)) {
+        let mut raw = [0; 256];
+        if game.mem.read(begin, &mut raw[..len]) {
+            tokens.extend(
+                raw[..len]
+                    .chunks_exact(8)
+                    .map(|pair| [dword(pair, 0), dword(pair, 4)]),
+            );
+        }
+    }
+    let mut badge_widgets = Vec::new();
+    let mut content_labels = Vec::new();
+    if let Some((first, count)) = game
+        .child(address, 0)
+        .and_then(|layer| game.child(layer, 0))
+        .and_then(|content| game.mem.vector(content + UI_CHILDREN, 8, 64))
+    {
+        for index in 0..count {
+            let Some(widget) = game.mem.pointer(first + index * 8) else {
+                continue;
+            };
+            if let Some(id) = game.mem.u32(widget + 0x170) {
+                badge_widgets.push(id);
+            }
+            if let Some(text) = game
+                .mem
+                .pointer(widget + 0x278)
+                .and_then(|text| game.mem.utf16(text, 128))
+                .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+            {
+                content_labels.push(text);
+            }
+        }
+    }
+    Some(Node {
+        widget,
+        grid: grid(&data, at(NODE_GRID)),
+        id,
+        name,
+        biome: data[at(NODE_BIOME)],
+        state: State::from(data[at(NODE_STATUS)]),
+        badges,
+        badge_widgets,
+        content_labels,
+        tokens,
+    })
+}
+
+pub fn grid(data: &[u8], offset: usize) -> Grid {
+    [dword(data, offset) as i32, dword(data, offset + 4) as i32]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completed_bit_takes_priority_over_accessible_bit() {
+        assert_eq!(State::from(0b11), State::Completed);
+        assert_eq!(State::from(0b01), State::Accessible);
+        assert_eq!(State::from(0b100), State::Locked);
+    }
+}

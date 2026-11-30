@@ -1,4 +1,5 @@
 use crate::{
+    atlas_revealer::ritual::Planner,
     connection::ConnectionStatus,
     memory::wide,
     settings::{Language, Settings},
@@ -9,6 +10,7 @@ use gpui_kit::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
+    collections::BTreeMap,
     io, mem,
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
@@ -147,6 +149,11 @@ struct State {
     overlay_game: usize,
     desktop: Option<(i32, i32)>,
     revision: u64,
+    ritual: Option<Arc<Planner>>,
+    ritual_paths: BTreeMap<Vec<[i32; 2]>, usize>,
+    current: Option<Settings>,
+    ritual_hwnd: usize,
+    ritual_anchor: Option<crate::overlay::Bounds>,
 }
 
 pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io::Result<()> {
@@ -230,6 +237,11 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                         overlay_game: 0,
                         desktop: None,
                         revision: 0,
+                        ritual: None,
+                        ritual_paths: BTreeMap::new(),
+                        current: Some(settings.clone()),
+                        ritual_hwnd: 0,
+                        ritual_anchor: None,
                     })),
                 };
                 let close = editor.clone();
@@ -253,6 +265,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                 window
                     .spawn(cx, async move |cx| {
                         let mut revision = 0;
+                        let mut ritual_window = None;
                         loop {
                             cx.background_executor()
                                 .timer(Duration::from_millis(50))
@@ -285,7 +298,8 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                                 revision = next;
                                 if cx
                                     .update(|window, cx| {
-                                        view_poll.update(cx, |view, cx| view.sync(window, cx))
+                                        view_poll.update(cx, |view, cx| view.sync(window, cx));
+                                        editor.update_ritual_window(&mut ritual_window, cx);
                                     })
                                     .is_err()
                                 {
@@ -305,6 +319,157 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
 }
 
 impl Editor {
+    fn update_ritual_window(&self, opened: &mut Option<AnyWindowHandle>, cx: &mut App) {
+        let (show, anchor, settings) = {
+            let shared = self.shared.lock().unwrap();
+            (
+                shared.ritual.is_some()
+                    && shared
+                        .current
+                        .as_ref()
+                        .is_some_and(|settings| settings.atlas_revealer.ritual_planner),
+                shared.ritual_anchor,
+                opened.is_none().then(|| shared.current.clone()).flatten(),
+            )
+        };
+        if !show {
+            if let Some(window) = opened.take() {
+                self.shared.lock().unwrap().ritual_hwnd = 0;
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+            return;
+        }
+        if let Some(window) = opened {
+            let _ = window.update(cx, |_, window, _| window.refresh());
+            return;
+        }
+        let Some(settings) = settings else {
+            return;
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(660.), px(490.)),
+                cx,
+            ))),
+            window_min_size: Some(size(px(430.), px(260.))),
+            is_minimizable: false,
+            focus: false,
+            show: false,
+            kind: WindowKind::Floating,
+            ..TitleBar::window_options()
+        };
+        let editor = self.clone();
+        if let Ok((window, _)) = gpui_kit::open_window(options, cx, |window, cx| {
+            window.set_window_title("Head of the King");
+            if let Ok(handle) = HasWindowHandle::window_handle(window)
+                && let RawWindowHandle::Win32(native) = handle.as_raw()
+            {
+                let hwnd = native.hwnd.get() as HWND;
+                editor.shared.lock().unwrap().ritual_hwnd = hwnd as usize;
+                unsafe {
+                    let placement = anchor.map_or((0, 0, SWP_NOMOVE), |anchor| {
+                        (anchor.x + 36, anchor.y + 108, 0)
+                    });
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        placement.0,
+                        placement.1,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW | placement.2,
+                    );
+                }
+            }
+            let close = editor.clone();
+            window.on_window_should_close(cx, move |_, _| {
+                close.change_ritual_settings(|settings| settings.ritual_planner = false);
+                false
+            });
+            cx.new(|_| View::ritual_popup(editor.clone(), &settings))
+        }) {
+            *opened = Some(window);
+        }
+    }
+
+    fn ritual_profile(&self) -> Option<Settings> {
+        self.shared.lock().unwrap().current.clone()
+    }
+
+    fn change_ritual_settings(
+        &self,
+        change: impl FnOnce(&mut crate::atlas_revealer::settings::AtlasSettings),
+    ) {
+        let mut shared = self.shared.lock().unwrap();
+        let Some(mut settings) = shared.current.clone() else {
+            return;
+        };
+        change(&mut settings.atlas_revealer);
+        shared.reloaded = Some(settings.clone());
+        stage_settings(&mut shared, settings);
+    }
+
+    pub fn ritual_focused(&self) -> bool {
+        let hwnd = self.shared.lock().unwrap().ritual_hwnd as HWND;
+        !hwnd.is_null() && unsafe { GetForegroundWindow() == hwnd }
+    }
+
+    pub fn sync_ritual_visibility(&self, active: bool) {
+        let hwnd = self.shared.lock().unwrap().ritual_hwnd as HWND;
+        if !hwnd.is_null() && (unsafe { IsWindowVisible(hwnd) } != 0) != active {
+            unsafe {
+                ShowWindow(hwnd, if active { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
+        }
+    }
+
+    pub fn place_ritual(&self, bounds: crate::overlay::Bounds) {
+        self.shared.lock().unwrap().ritual_anchor = Some(bounds);
+    }
+
+    pub fn set_ritual(&self, planner: Option<Arc<Planner>>) {
+        let mut shared = self.shared.lock().unwrap();
+        if (shared.ritual.is_none() && planner.is_none())
+            || matches!((&shared.ritual, &planner), (Some(old), Some(new)) if Arc::ptr_eq(old, new))
+        {
+            return;
+        }
+        let old = std::mem::take(&mut shared.ritual_paths);
+        if let Some(new) = &planner {
+            for chain in &new.paths {
+                if let Some((_, &color)) = old.iter().find(|(path, _)| path.ends_with(&chain.grid))
+                {
+                    shared.ritual_paths.insert(chain.grid.clone(), color);
+                }
+            }
+        }
+        shared.ritual = planner;
+        shared.revision += 1;
+    }
+
+    pub fn ritual(&self) -> (Option<Arc<Planner>>, BTreeMap<Vec<[i32; 2]>, usize>) {
+        let shared = self.shared.lock().unwrap();
+        (shared.ritual.clone(), shared.ritual_paths.clone())
+    }
+
+    pub fn toggle_ritual_path(&self, path: &[[i32; 2]]) {
+        let mut shared = self.shared.lock().unwrap();
+        if shared.ritual_paths.remove(path).is_none()
+            && shared
+                .ritual
+                .as_ref()
+                .is_some_and(|planner| planner.paths.iter().any(|chain| chain.grid == path))
+        {
+            let count = crate::atlas_revealer::ritual::COLORS.len();
+            let color = (0..count)
+                .find(|color| !shared.ritual_paths.values().any(|used| used == color))
+                .unwrap_or_else(|| shared.ritual_paths.len() % count);
+            shared.ritual_paths.insert(path.to_vec(), color);
+        }
+        shared.revision += 1;
+    }
+
     pub fn preset_dialog_active(&self) -> bool {
         self.shared.lock().unwrap().preset_dialog
     }
@@ -337,14 +502,7 @@ impl Editor {
         if state.reloaded.is_some() {
             return false;
         }
-        state.pending = Some(settings.clone());
-        state.language = settings.language;
-        state.dirty = Some((Instant::now() + Duration::from_millis(180), settings));
-        state.profile_status = state
-            .language
-            .text("Изменения применены", "Changes applied")
-            .into();
-        state.revision += 1;
+        stage_settings(&mut state, settings);
         true
     }
 
@@ -430,6 +588,7 @@ impl Editor {
         state.pending = None;
         state.dirty = None;
         state.reloaded = Some(settings.clone());
+        state.current = Some(settings.clone());
         state.revision += 1;
         Ok(Some(settings))
     }
@@ -558,6 +717,7 @@ impl Editor {
             && !foreground.is_null()
             && foreground != game
             && foreground != self.hwnd()
+            && foreground as usize != state.ritual_hwnd
             && !state.preset_dialog;
         drop(state);
         if close {
@@ -606,6 +766,18 @@ impl Editor {
             ShowWindow(self.hwnd(), SW_HIDE);
         }
     }
+}
+
+fn stage_settings(state: &mut State, settings: Settings) {
+    state.pending = Some(settings.clone());
+    state.current = Some(settings.clone());
+    state.language = settings.language;
+    state.dirty = Some((Instant::now() + Duration::from_millis(180), settings));
+    state.profile_status = state
+        .language
+        .text("Изменения применены", "Changes applied")
+        .into();
+    state.revision += 1;
 }
 
 fn icon_name(key: &str) -> String {
@@ -825,6 +997,11 @@ mod tests {
                 overlay_game: 0,
                 desktop: None,
                 revision: 0,
+                ritual: None,
+                ritual_paths: Default::default(),
+                current: None,
+                ritual_hwnd: 0,
+                ritual_anchor: None,
             })),
         }
     }
@@ -843,6 +1020,33 @@ mod tests {
             assert!(icon_matches(key, key));
         }
         assert!(!icon_matches("checkpoint", "exit"));
+    }
+
+    #[test]
+    fn ritual_selection_follows_the_remaining_chain_and_clears_on_exit() {
+        use crate::atlas_revealer::ritual::{Chain, Planner};
+
+        let editor = editor(std::path::PathBuf::from("radar.json"), None);
+        let path = [[1, 1], [2, 2], [3, 3]];
+        let planner = |path: &[[i32; 2]]| {
+            Arc::new(Planner {
+                ready: true,
+                paths: vec![Chain {
+                    grid: path.to_vec(),
+                    label: String::new(),
+                    rewards: vec![[None, None]; path.len() - 1],
+                }],
+                ..Planner::default()
+            })
+        };
+        editor.set_ritual(Some(planner(&path)));
+        editor.toggle_ritual_path(&path);
+        let initial_color = editor.ritual().1[path.as_slice()];
+        editor.set_ritual(Some(planner(&path[1..])));
+        assert_eq!(editor.ritual().1.get(&path[1..]), Some(&initial_color));
+        assert!(!editor.ritual().1.contains_key(path.as_slice()));
+        editor.set_ritual(None);
+        assert!(editor.ritual().1.is_empty());
     }
 
     #[test]

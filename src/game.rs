@@ -1157,6 +1157,177 @@ mod tests {
     }
 
     #[test]
+    fn radar_projects_the_controller_large_map_and_minimap() {
+        let mut game_ui = [0_usize; UI_CHILDREN / 8 + 3];
+        let mut maps = [0_usize; UI_FLAGS / 8 + 1];
+        let mut large = [0_usize; MAP_ZOOM / 8 + 1];
+        let mut small = large;
+        for widget in [&mut large, &mut small] {
+            widget[1] = widget.as_ptr() as usize;
+            widget[MAP_ZOOM / 8] = 0.5_f32.to_bits() as usize;
+            widget[UI_MULTIPLIER / 8] = 1_f32.to_bits() as usize;
+        }
+        small[UI_SIZE / 8] = 320_f32.to_bits() as usize | ((240_f32.to_bits() as usize) << 32);
+        let views = [0, large.as_ptr() as usize, small.as_ptr() as usize];
+        let set_children = |widget: &mut [usize], children: &[usize]| {
+            let range = children.as_ptr_range();
+            widget[UI_CHILDREN / 8..][..3].copy_from_slice(&[
+                range.start as usize,
+                range.end as usize,
+                range.end as usize,
+            ]);
+        };
+        maps[1] = maps.as_ptr() as usize;
+        maps[UI_FLAGS / 8] = 0x502ef5;
+        set_children(&mut maps, &views);
+        let mut other = [0_usize; UI_FLAGS / 8 + 1];
+        other[1] = other.as_ptr() as usize;
+        other[UI_FLAGS / 8] = 0x502ef1;
+        let map_address = maps.as_ptr() as usize;
+        let other_address = other.as_ptr() as usize;
+        let root_layouts = [[map_address, 0, 0], [other_address, 0, map_address]];
+        let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
+        state[IN_GAME_CONTROLLER_UI / 8] = game_ui.as_ptr() as usize;
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: 0,
+            rotation: None,
+        };
+        let session = Session {
+            state: state.as_ptr() as usize,
+            area: 0,
+            hash: 0,
+            render: 0,
+        };
+        let settings = Settings::default();
+        for (root_children, show_large) in root_layouts
+            .iter()
+            .flat_map(|children| [true, false].map(|large| (children, large)))
+        {
+            set_children(&mut game_ui, root_children);
+            large[UI_FLAGS / 8] = if show_large { 0x800 } else { 0 };
+            small[UI_FLAGS / 8] = if show_large { 0 } else { 0x800 };
+            std::hint::black_box((
+                &game_ui,
+                &maps,
+                &large,
+                &small,
+                &other,
+                &views,
+                &root_children,
+                &state,
+            ));
+            let view = game.map_view(session, 2560, 1440, &settings, None).unwrap();
+            assert_eq!(view.large, show_large);
+            assert_eq!(
+                view.clip,
+                if show_large {
+                    [0, 0, 2560, 1440]
+                } else {
+                    [0, 0, 320, 240]
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn atlas_panel_follows_the_controller_world_path() {
+        use crate::atlas_revealer::Panel;
+
+        type Element = [usize; UI_FLAGS / 8 + 1];
+        fn link(element: &mut Element, index: usize, child: usize, children: &mut [usize]) {
+            children[index] = child;
+            let range = children.as_ptr_range();
+            let address = element.as_ptr() as usize;
+            element[1] = address;
+            element[UI_CHILDREN / 8..][..3].copy_from_slice(&[
+                range.start as usize,
+                range.end as usize,
+                range.end as usize,
+            ]);
+        }
+
+        let mut atlas: Element = [0; UI_FLAGS / 8 + 1];
+        atlas[UI_FLAGS / 8] = 0x800;
+        let mut map = atlas;
+        let mut world = atlas;
+        let mut atlas_tab = atlas;
+        let mut tabs = atlas;
+        let mut menu = atlas;
+        let mut controller = atlas;
+        let desktop = atlas;
+        let mut atlas_children = [0; 1];
+        let mut map_children = [0; 7];
+        let mut world_children = [0; 1];
+        let mut atlas_tab_children = [0; 1];
+        let mut tabs_children = [0; 4];
+        let mut menu_children = [0; 3];
+        let mut controller_children = [0; 18];
+        link(&mut atlas, 0, 0, &mut atlas_children);
+        link(&mut map, 6, atlas.as_ptr() as usize, &mut map_children);
+        link(&mut world, 0, map.as_ptr() as usize, &mut world_children);
+        link(
+            &mut atlas_tab,
+            0,
+            world.as_ptr() as usize,
+            &mut atlas_tab_children,
+        );
+        link(
+            &mut tabs,
+            3,
+            atlas_tab.as_ptr() as usize,
+            &mut tabs_children,
+        );
+        link(&mut menu, 2, tabs.as_ptr() as usize, &mut menu_children);
+        link(
+            &mut controller,
+            17,
+            menu.as_ptr() as usize,
+            &mut controller_children,
+        );
+        let mut state = [0; IN_GAME_CONTROLLER_UI / 8 + 1];
+        state[IN_GAME_UI / 8] = desktop.as_ptr() as usize;
+        state[IN_GAME_CONTROLLER_UI / 8] = controller.as_ptr() as usize;
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: 0,
+            rotation: None,
+        };
+        let session = Session {
+            state: state.as_ptr() as usize,
+            area: 0,
+            hash: 0,
+            render: 0,
+        };
+        std::hint::black_box((
+            &atlas,
+            &map,
+            &world,
+            &atlas_tab,
+            &tabs,
+            &menu,
+            &controller,
+            &desktop,
+            &state,
+        ));
+        for _ in 0..2 {
+            std::hint::black_box((
+                &atlas_children,
+                &map_children,
+                &world_children,
+                &atlas_tab_children,
+                &tabs_children,
+                &menu_children,
+                &controller_children,
+            ));
+            let panel = Panel::find(&game, session).unwrap();
+            assert_eq!(panel.address, atlas.as_ptr() as usize);
+            assert_eq!(panel.world_ui, world.as_ptr() as usize);
+            controller_children.swap(16, 17);
+        }
+    }
+
+    #[test]
     fn hub_filter_uses_town_flag_and_does_not_hide_maps() {
         assert!(is_hub("G1_town", true));
         assert!(is_hub("HideoutForest", false));

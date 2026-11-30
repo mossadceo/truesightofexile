@@ -26,6 +26,8 @@ pub struct Settings {
     pub language: Language,
     pub auto_connect: bool,
     pub atlas: String,
+    #[serde(default)]
+    pub atlas_revealer: crate::atlas_revealer::settings::AtlasSettings,
     pub hide_hubs: bool,
     pub hide_sleeping: bool,
     pub auto_coop: bool,
@@ -206,8 +208,22 @@ impl Settings {
         }
         let mut merged = serde_json::to_value(Self::default())?;
         merged.as_object_mut().unwrap().remove("route_presets");
+        merged.as_object_mut().unwrap().remove("atlas_revealer");
         merge(&mut merged, input);
         let mut settings = Self::from_value(merged)?;
+        let weights = &mut settings.atlas_revealer.ritual_weights;
+        let defaults = crate::atlas_revealer::ritual::default_weights();
+        let mut previous_defaults = defaults.clone();
+        for (reward, score) in [
+            ("Omen of Dextral Erasure", 2444),
+            ("Omen of Dextral Crystallisation", 199),
+            ("Omen of Sinistral Crystallisation", 3044),
+        ] {
+            previous_defaults.insert(reward.into(), score);
+        }
+        if *weights == previous_defaults {
+            *weights = defaults;
+        }
         match settings.route_presets.active {
             Preset::Personal(_) => settings.remember_route_preset(),
             preset => settings.apply_route_preset(preset),
@@ -242,6 +258,30 @@ impl Settings {
                     "Uniform icon size must be between 1 and 255.",
                 )
                 .into());
+        }
+        if !custom.atlas_revealer.valid() {
+            return Err(lang
+                .text("Некорректные настройки Атласа.", "Invalid Atlas settings.")
+                .into());
+        }
+        let rewards = crate::atlas_revealer::ritual::reward_names();
+        let filter = &mut custom.atlas_revealer.ritual_reward_filter;
+        *filter = rewards
+            .iter()
+            .copied()
+            .filter(|name| {
+                filter
+                    .iter()
+                    .any(|value| value.trim().eq_ignore_ascii_case(name))
+            })
+            .map(str::to_owned)
+            .collect();
+        for name in rewards.into_iter().skip(1) {
+            custom
+                .atlas_revealer
+                .ritual_weights
+                .entry(name.into())
+                .or_insert(0);
         }
         for map in [&custom.large, &custom.mini] {
             if !(0.01..=3.0).contains(&map.scale)
@@ -310,6 +350,47 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn ritual_filter_normalizes_saved_labels_for_the_planner_and_picker() {
+        let settings = Settings::from_profile(json!({
+            "atlas_revealer": {
+                "ritual_reward_filter": [" mageblood ", "[2 MODS]", "Mageblood", " "]
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            settings.atlas_revealer.ritual_reward_filter,
+            ["[2 mods]", "Mageblood"]
+        );
+    }
+
+    #[test]
+    fn previous_stock_ritual_scores_are_updated_and_custom_scores_are_preserved() {
+        let defaults = crate::atlas_revealer::ritual::default_weights();
+        let mut saved = defaults.clone();
+        saved.insert("Omen of Dextral Erasure".into(), 2444);
+        saved.insert("Omen of Dextral Crystallisation".into(), 199);
+        saved.insert("Omen of Sinistral Crystallisation".into(), 3044);
+        let load = |weights: &BTreeMap<String, i32>| {
+            Settings::from_profile(json!({"atlas_revealer": {"ritual_weights": weights}}))
+                .unwrap()
+                .atlas_revealer
+                .ritual_weights
+        };
+        assert_eq!(load(&saved), defaults);
+        saved.insert("Mageblood".into(), 500);
+        assert_eq!(load(&saved), saved);
+    }
+
+    #[test]
+    fn older_profiles_get_a_disabled_atlas_without_changing_radar_defaults() {
+        let settings = Settings::from_profile(json!({"hide_hubs": false})).unwrap();
+        assert!(!settings.hide_hubs);
+        assert!(!settings.atlas_revealer.enabled);
+        assert_eq!(settings.atlas_revealer.groups.len(), 16);
+        assert_eq!(settings.atlas_revealer.ritual_weights["Mageblood"], 197615);
+    }
+
+    #[test]
     fn previous_default_route_interval_uses_the_faster_schedule() {
         let profile = Settings::from_profile(json!({ "routes": { "interval_ms": 250 } })).unwrap();
         assert_eq!(profile.routes.interval_ms, 80);
@@ -344,6 +425,12 @@ mod tests {
         assert_eq!(profile.route_presets.active, Preset::Personal(0));
         let mut saved = serde_json::to_value(profile).unwrap();
         saved.as_object_mut().unwrap().remove("route_presets");
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("atlas_revealer"),
+            Some(json!(
+                crate::atlas_revealer::settings::AtlasSettings::default()
+            ))
+        );
         assert_eq!(saved, exported);
     }
 
