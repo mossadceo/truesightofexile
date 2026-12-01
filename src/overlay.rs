@@ -458,8 +458,9 @@ pub struct Frame<'a> {
     pub reached: &'a std::collections::HashSet<usize>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Route {
+    pub id: usize,
     pub path: Vec<Position>,
     pub color: [u8; 3],
 }

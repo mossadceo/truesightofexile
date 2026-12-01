@@ -26,6 +26,7 @@
   "large_clip": null,
   "contour_in_clip": false,
   "poi_in_clip": true,
+  "show_routes": true,
   "routes": {
     "selected": false,
     "multiple": false,

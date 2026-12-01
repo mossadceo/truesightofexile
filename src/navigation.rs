@@ -1,6 +1,7 @@
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap, HashSet},
+    time::Instant,
 };
 
 use crate::game::{Grid, Position};
@@ -9,9 +10,34 @@ use crate::game::{Grid, Position};
 pub struct RouteSearch {
     queue: BinaryHeap<(Reverse<u32>, u32, u32)>,
     best: HashMap<u32, (u32, u32)>,
+    pub deadline: Option<Instant>,
+    pub limited: bool,
 }
 
 const SNAP_RADIUS: usize = crate::offsets::TILE_CELLS * 2;
+
+pub fn rejoin_index(path: &[[usize; 2]], player: Position, reuse: usize) -> usize {
+    let distance_to_segment = |pair: &[[usize; 2]]| {
+        let [x, y] = pair[0].map(|value| value as f32);
+        let [end_x, end_y] = pair[1].map(|value| value as f32);
+        let (dx, dy) = (end_x - x, end_y - y);
+        let length = dx * dx + dy * dy;
+        let t = if length > 0.0 {
+            (((player.x - x) * dx + (player.y - y) * dy) / length).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (player.x - x - t * dx).powi(2) + (player.y - y - t * dy).powi(2)
+    };
+    path.windows(2)
+        .enumerate()
+        .min_by(|(a, first), (b, second)| {
+            distance_to_segment(first)
+                .total_cmp(&distance_to_segment(second))
+                .then_with(|| b.cmp(a))
+        })
+        .map_or(reuse, |(index, _)| reuse.max(index + 1))
+}
 
 impl Grid {
     fn walk(&self, x: usize, y: usize) -> bool {
@@ -53,10 +79,11 @@ impl Grid {
         smooth: bool,
         search: &mut RouteSearch,
     ) -> Vec<[usize; 2]> {
-        let Some(start) = self.nearest_walkable(start, doors) else {
+        search.limited = false;
+        let Some(start) = self.nearest_walkable(start, doors, true) else {
             return Vec::new();
         };
-        let Some(nearest) = self.nearest_walkable(target, doors) else {
+        let Some(nearest) = self.nearest_walkable(target, doors, false) else {
             return Vec::new();
         };
         if smooth && self.line(start, nearest, doors) {
@@ -76,7 +103,12 @@ impl Grid {
             let (dx, dy) = delta(cell);
             (dx.max(dy) * 10 + dx.min(dy) * 4) as u32
         };
-        let RouteSearch { queue, best } = search;
+        let RouteSearch {
+            queue,
+            best,
+            deadline,
+            limited,
+        } = search;
         queue.clear();
         best.clear();
         let start = to_index(start);
@@ -84,6 +116,7 @@ impl Grid {
         best.insert(start, (0, start));
         let mut expanded = 0;
         let mut endpoint = None;
+        let mut progress = (estimate(to_cell(start)), 0, start);
         while let Some((_, distance, index)) = queue.pop() {
             if distance != best[&index].0 {
                 continue;
@@ -101,9 +134,13 @@ impl Grid {
             {
                 endpoint = Some((proximity, distance, index));
             }
+            progress = progress.min((estimate([x, y]), distance, index));
             expanded += 1;
             // shortcut: bound each search, use a hierarchical grid if large areas regularly hit the limit.
-            if expanded > 600_000 {
+            if expanded > 600_000
+                || (expanded % 256 == 0 && deadline.is_some_and(|time| Instant::now() >= time))
+            {
+                *limited = true;
                 break;
             }
             for next in [
@@ -128,7 +165,10 @@ impl Grid {
                 }
             }
         }
-        let Some((_, _, mut cursor)) = endpoint else {
+        let Some(mut cursor) = endpoint
+            .map(|(_, _, index)| index)
+            .or_else(|| (*limited && progress.2 != start).then_some(progress.2))
+        else {
             return Vec::new();
         };
         let mut path = Vec::new();
@@ -160,9 +200,6 @@ impl Grid {
     }
 
     fn line(&self, from: [usize; 2], to: [usize; 2], doors: &HashSet<[usize; 2]>) -> bool {
-        if !self.walk(from[0], from[1]) && !doors.contains(&from) {
-            return false;
-        }
         let [mut x, mut y] = from.map(|v| v as i32);
         let [end_x, end_y] = to.map(|v| v as i32);
         let (dx, dy) = ((end_x - x).abs(), -(end_y - y).abs());
@@ -204,6 +241,7 @@ impl Grid {
         &self,
         position: Position,
         doors: &HashSet<[usize; 2]>,
+        from_player: bool,
     ) -> Option<[usize; 2]> {
         if !self.contains(position) {
             return None;
@@ -219,6 +257,11 @@ impl Grid {
                     .map(move |col| [col, row])
             })
             .filter(|&cell| pass(cell))
+            .filter(|&cell| {
+                !from_player
+                    || ((self.at(cell).z - position.z).abs() <= 96.0
+                        && self.line([x, y], cell, doors))
+            })
             .min_by_key(|&[col, row]| col.abs_diff(x).pow(2) + row.abs_diff(y).pow(2))
     }
 }
@@ -226,6 +269,65 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejoin_uses_the_segment_ahead_of_the_player() {
+        let path = [[0, 0], [3, 0], [3, 5], [10, 5], [10, 8]];
+        let player = Position {
+            x: 8.0,
+            y: 5.0,
+            z: 0.0,
+        };
+        assert_eq!(rejoin_index(&path, player, 1), 3);
+    }
+
+    #[test]
+    fn blocked_start_does_not_snap_to_another_floor() {
+        let grid = Grid {
+            width: 3,
+            height: 1,
+            walkable: vec![1, 0, 1],
+            tile_heights: vec![],
+            sub_heights: vec![-20, 0, 0],
+        };
+        let start = Position {
+            x: 1.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        assert_eq!(
+            grid.route(
+                start,
+                grid.at([2, 0]),
+                &HashSet::new(),
+                true,
+                &mut RouteSearch::default()
+            ),
+            [[2, 0]]
+        );
+    }
+
+    #[test]
+    fn expired_search_returns_only_reachable_progress() {
+        let grid = Grid {
+            width: 400,
+            height: 1,
+            walkable: vec![1; 400],
+            tile_heights: vec![],
+            sub_heights: vec![],
+        };
+        let mut search = RouteSearch::default();
+        search.deadline = Some(Instant::now());
+        let path = grid.route(
+            grid.at([0, 0]),
+            grid.at([399, 0]),
+            &HashSet::new(),
+            false,
+            &mut search,
+        );
+        assert!(search.limited);
+        assert_eq!(path, [[0, 0], [255, 0]]);
+    }
 
     #[test]
     fn route_uses_opening_in_wall() {

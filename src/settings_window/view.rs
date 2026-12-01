@@ -1873,9 +1873,18 @@ impl Render for View {
                                     .px_6()
                                     .pt_5()
                                     .pb_3()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(page_title),
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(div().text_xl().font_weight(FontWeight::BOLD).child(page_title))
+                                    .when(self.page == 3 && !self.route_targets, |header| {
+                                        header.child(self.field(
+                                            "/show_routes",
+                                            lang.text("Показывать маршруты", "Show routes"),
+                                            window,
+                                            cx,
+                                        ))
+                                    }),
                             )
                             .child(
                                 div()

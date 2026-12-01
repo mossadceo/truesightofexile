@@ -38,6 +38,7 @@ pub struct Settings {
     pub large_clip: Option<[i32; 4]>,
     pub contour_in_clip: bool,
     pub poi_in_clip: bool,
+    pub show_routes: bool,
     pub routes: RouteSettings,
     #[serde(default)]
     pub route_presets: PresetBook,
@@ -388,6 +389,15 @@ mod tests {
         assert!(!settings.atlas_revealer.enabled);
         assert_eq!(settings.atlas_revealer.groups.len(), 16);
         assert_eq!(settings.atlas_revealer.ritual_weights["Mageblood"], 197615);
+    }
+
+    #[test]
+    fn route_visibility_defaults_to_on_and_stays_off_across_presets() {
+        assert!(Settings::from_profile(json!({})).unwrap().show_routes);
+        let mut profile = Settings::from_profile(json!({ "show_routes": false })).unwrap();
+        profile.apply_route_preset(Preset::Personal(0));
+        let saved = serde_json::to_value(profile).unwrap();
+        assert!(!Settings::from_profile(saved).unwrap().show_routes);
     }
 
     #[test]

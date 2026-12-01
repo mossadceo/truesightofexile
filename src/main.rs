@@ -403,7 +403,11 @@ fn run_radar(
                     view,
                     contour: &scene.contour,
                     points: &scene.points,
-                    routes: &scene.routes,
+                    routes: if settings.show_routes {
+                        &scene.routes
+                    } else {
+                        &[]
+                    },
                     selected: scene.selected,
                     atlas: atlas.as_ref(),
                     settings: &settings,
@@ -484,6 +488,7 @@ fn area_memory(areas: &mut VecDeque<(u32, Remembered)>, hash: u32) -> &mut Remem
 }
 
 struct RouteBatch {
+    complete: bool,
     selected: Option<usize>,
     routes: Vec<Route>,
     cached: HashMap<usize, (Position, Vec<[usize; 2]>)>,
@@ -734,11 +739,22 @@ impl Scene {
         if let Some(job) = &self.job {
             match job.try_recv() {
                 Ok(batch) => {
-                    self.job = None;
+                    if batch.complete {
+                        self.job = None;
+                    }
                     if batch.selected == self.selected && self.last_job.is_some() {
-                        updated = self.routes != batch.routes;
-                        self.cached = batch.cached;
-                        self.routes = batch.routes;
+                        if batch.complete {
+                            updated = self.routes != batch.routes;
+                            self.cached = batch.cached;
+                            self.routes = batch.routes;
+                        } else if let Some(route) = batch.routes.into_iter().next() {
+                            self.routes.retain(|old| old.id != route.id);
+                            self.routes.push(route);
+                            updated = true;
+                        }
+                    }
+                    if !batch.complete {
+                        return updated;
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => return false,
@@ -809,16 +825,29 @@ impl Scene {
             self.cached.clone()
         };
         let options = options.clone();
+        let budget = Duration::from_millis(options.interval_ms.clamp(80, 160));
         let (sender, job) = mpsc::channel();
         self.job = Some(job);
         std::thread::spawn(move || {
             let mut batch = RouteBatch {
+                complete: true,
                 selected,
                 routes: Vec::new(),
                 cached: HashMap::new(),
             };
             let mut search = RouteSearch::default();
+            let count = targets.len();
             for (id, target, color, chosen) in targets {
+                let share = if count == 1 {
+                    budget
+                } else if chosen {
+                    budget / 2
+                } else if options.selected && selected.is_some() {
+                    budget / 2 / (count as u32 - 1)
+                } else {
+                    budget / count as u32
+                };
+                search.deadline = Some(Instant::now() + share);
                 let reuse = options.reuse_segments.clamp(0, 20);
                 let mut path = Vec::new();
                 if reuse > 0
@@ -826,21 +855,25 @@ impl Scene {
                     && distance(*old, target) < 4.0
                     && previous.len() > reuse + 1
                 {
+                    let join = navigation::rejoin_index(previous, player, reuse);
                     path = grid.route(
                         player,
-                        grid.at(previous[reuse]),
+                        grid.at(previous[join]),
                         &doors,
                         options.smooth,
                         &mut search,
                     );
-                    if !path.is_empty() {
-                        path.extend_from_slice(&previous[reuse + 1..]);
+                    if path.last() == Some(&previous[join]) {
+                        path.extend_from_slice(&previous[join + 1..]);
+                    } else {
+                        path.clear();
                     }
                 }
                 if path.is_empty() {
                     path = grid.route(player, target, &doors, options.smooth, &mut search);
                 }
                 let route = Route {
+                    id,
                     path: path.iter().map(|&cell| grid.at(cell)).collect(),
                     color,
                 };
@@ -849,7 +882,22 @@ impl Scene {
                 } else {
                     batch.routes.insert(0, route);
                 }
-                batch.cached.insert(id, (target, path));
+                if !search.limited {
+                    batch.cached.insert(id, (target, path));
+                }
+                if chosen
+                    && count > 1
+                    && sender
+                        .send(RouteBatch {
+                            complete: false,
+                            selected,
+                            routes: batch.routes.clone(),
+                            cached: HashMap::new(),
+                        })
+                        .is_err()
+                {
+                    return;
+                }
             }
             let _ = sender.send(batch);
         });
@@ -989,12 +1037,15 @@ mod tests {
                 &settings,
                 now + Duration::from_secs(seconds),
             );
-            let batch = scene
-                .job
-                .take()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(1))
-                .unwrap();
+            let job = scene.job.take().unwrap();
+            let mut batch = job.recv_timeout(Duration::from_secs(1)).unwrap();
+            if selected && multiple {
+                assert!(!batch.complete);
+                assert_eq!(batch.routes.len(), 1);
+                assert_eq!(batch.routes[0].id, 2);
+                batch = job.recv_timeout(Duration::from_secs(1)).unwrap();
+            }
+            assert!(batch.complete);
             let actual: Vec<_> = batch
                 .routes
                 .iter()
