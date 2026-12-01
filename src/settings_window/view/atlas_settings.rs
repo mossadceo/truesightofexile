@@ -401,6 +401,12 @@ impl View {
                 window,
                 cx,
             ))
+            .child(self.field(
+                "/atlas_revealer/hide_intermediate_maps",
+                lang.text("Скрывать промежуточные карты", "Hide intermediate maps"),
+                window,
+                cx,
+            ))
             .child(div().text_sm().text_color(rgb(0xb5bac1)).child(lang.text(
                 "Выбирайте категории переключателями «Маршрут».",
                 "Use the Route switches to select categories.",

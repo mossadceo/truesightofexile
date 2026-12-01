@@ -366,6 +366,8 @@ impl Cache {
         let mut paths = Vec::new();
         let mut dots = Vec::new();
         let mut labels = Vec::new();
+        let mut maps = Vec::new();
+        let mut intermediate = BTreeSet::new();
         let mut starts: BTreeMap<[Grid; 2], Vec<(String, Rgba)>> = BTreeMap::new();
         if settings.show_graph && !settings.only_selected_categories {
             for &[from, to] in &self.snapshot.edges {
@@ -421,11 +423,8 @@ impl Cache {
                 .collect();
             search_content.extend(node.content_labels.iter().cloned());
             let stock = stock_name(&node.id).unwrap_or(name);
-            if !matches_search(&query, name, &search_content)
-                && (stock == name || !matches_search(&query, stock, &[]))
-            {
-                continue;
-            }
+            let found = matches_search(&query, name, &search_content)
+                || (stock != name && matches_search(&query, stock, &[]));
             let has = |term: &str| {
                 search_content
                     .iter()
@@ -442,19 +441,19 @@ impl Cache {
                     has("grand mirror"),
                 )
             };
-            let selected_group = first_category(settings, true, matches);
-            if settings.only_selected_categories && selected_group.is_none() {
-                continue;
-            }
+            let selected_group = found
+                .then(|| first_category(settings, true, matches))
+                .flatten();
             let route = selected_group.filter(|_| node.state != State::Completed);
-            if (settings.hide_completed && node.state == State::Completed)
-                || (settings.hide_locked && node.state == State::Locked && route.is_none())
-            {
-                continue;
-            }
+            let visible_map = found
+                && !(settings.hide_completed && node.state == State::Completed)
+                && !(settings.hide_locked && node.state == State::Locked && route.is_none());
             if let Some(group) = route
                 && let Some(path) = self.routes.path(node.grid, group.max_hops)
             {
+                if let Some((_, steps)) = path.split_last() {
+                    intermediate.extend(steps.iter().copied());
+                }
                 let color = path_color(group);
                 let thickness = width(settings.path_thickness, scale);
                 for edge in path.windows(2) {
@@ -470,7 +469,7 @@ impl Cache {
                     }
                 }
                 for (i, &grid) in path.iter().enumerate() {
-                    if settings.only_selected_categories && grid != node.grid {
+                    if settings.hide_intermediate_maps && grid != node.grid {
                         continue;
                     }
                     if let Some(at) = graph_center(grid).filter(|&at| visible(at)) {
@@ -497,6 +496,31 @@ impl Cache {
                 selected_group
             } else {
                 first_category(settings, false, matches)
+            };
+            maps.push((
+                node,
+                tags,
+                name.clone(),
+                group,
+                visible_map,
+                selected_group.is_some(),
+                search_content,
+                mid,
+            ));
+        }
+        for (node, tags, name, group, visible_map, selected, search_content, mid) in maps {
+            if !show_map(
+                settings,
+                visible_map,
+                selected,
+                intermediate.contains(&node.grid),
+            ) {
+                continue;
+            }
+            let has = |term: &str| {
+                search_content
+                    .iter()
+                    .any(|tag| tag.to_ascii_lowercase().contains(term))
             };
             let (foreground, background) = group
                 .map_or((settings.text, settings.background), |group| {
@@ -549,7 +573,7 @@ impl Cache {
                 &mut labels,
                 node.badge_widgets.len(),
                 tags,
-                linked,
+                self.routes.links.get(&node.grid).map_or(0, Vec::len),
                 at,
                 font,
                 scale,
@@ -649,6 +673,20 @@ impl Cache {
                 marks,
             );
         }
+    }
+}
+
+fn show_map(settings: &AtlasSettings, visible: bool, selected: bool, intermediate: bool) -> bool {
+    if visible && selected {
+        return true;
+    }
+    if intermediate && settings.hide_intermediate_maps {
+        return false;
+    }
+    if settings.only_selected_categories {
+        intermediate
+    } else {
+        visible
     }
 }
 
@@ -869,6 +907,22 @@ fn label(at: Screen, text: String, font: i32, foreground: Rgba, background: Opti
 mod tests {
     use super::*;
     use crate::atlas_revealer::reader::{Node, Widget};
+
+    #[test]
+    fn intermediate_maps_bridge_filtered_routes_and_can_be_hidden_without_hiding_targets() {
+        let mut settings = AtlasSettings {
+            only_selected_categories: true,
+            ..AtlasSettings::default()
+        };
+        assert!(show_map(&settings, false, false, true));
+        assert!(!show_map(&settings, true, false, false));
+        settings.hide_intermediate_maps = true;
+        assert!(!show_map(&settings, true, false, true));
+        assert!(show_map(&settings, true, true, true));
+        settings.only_selected_categories = false;
+        assert!(!show_map(&settings, true, false, true));
+        assert!(show_map(&settings, true, false, false));
+    }
 
     #[test]
     fn selected_categories_use_route_priority() {
