@@ -50,6 +50,8 @@ pub struct View {
     visibility_undo: Vec<(String, Value, Value)>,
     invalid_fields: std::collections::HashSet<String>,
     atlas_group: Option<usize>,
+    adding_atlas_group: bool,
+    atlas_category_scroll: ScrollHandle,
     atlas_colors: HashMap<String, Entity<ColorPickerState>>,
     atlas_sliders: HashMap<String, Entity<SliderState>>,
     atlas_reward_weights: bool,
@@ -117,6 +119,8 @@ impl View {
             visibility_undo: Vec::new(),
             invalid_fields: Default::default(),
             atlas_group: None,
+            adding_atlas_group: false,
+            atlas_category_scroll: ScrollHandle::new(),
             atlas_colors: HashMap::new(),
             atlas_sliders: HashMap::new(),
             atlas_reward_weights: false,
@@ -1893,6 +1897,7 @@ impl Render for View {
                                     .min_h(px(0.))
                                     .when(fill_icons, |page| page.flex().flex_col())
                                     .when(!fill_icons, |page| page.overflow_y_scroll())
+                                    .when(self.page == 5, |page| page.track_scroll(&self.atlas_category_scroll))
                                     .px_6()
                                     .pb_4()
                                     .child(content),

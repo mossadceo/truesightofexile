@@ -341,45 +341,7 @@ impl View {
                         );
                     }
                 }
-                let search_hint = lang.text(
-                    "Поиск по картам и содержимому через запятую",
-                    "Search maps and content, comma separated",
-                );
-                let input = self.input(SEARCH, window, cx);
-                let display =
-                    panel(lang.text("Карта и поиск", "Map and search"))
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .child(Input::new(&input).aria_label(search_hint)),
-                                )
-                                .child(
-                                    Button::new("atlas-clear-search")
-                                        .outline()
-                                        .label(lang.text("Очистить поиск", "Clear search"))
-                                        .disabled(
-                                            self.data.pointer(SEARCH).and_then(Value::as_str)
-                                                == Some(""),
-                                        )
-                                        .on_click(cx.listener(|view, _, window, cx| {
-                                            view.edit(SEARCH, json!(""), cx);
-                                            if let Some(input) = view.inputs.get(SEARCH) {
-                                                input.update(cx, |input, cx| {
-                                                    input.set_value("", window, cx)
-                                                });
-                                            }
-                                        })),
-                                ),
-                        )
-                        .children(ATLAS_DISPLAY.iter().map(|&(path, ru, en)| {
-                            self.field(path, lang.text(ru, en), window, cx)
-                        }));
+                let display = self.card(lang.text("Карта", "Map"), ATLAS_DISPLAY, window, cx);
                 div()
                     .flex()
                     .flex_col()
@@ -396,6 +358,53 @@ impl View {
                     .child(biomes)
             }
         }
+    }
+
+    fn atlas_category_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let lang = self.language();
+        let search_hint = lang.text(
+            "Поиск по картам и содержимому через запятую",
+            "Search maps and content, comma separated",
+        );
+        let input = self.input(SEARCH, window, cx);
+        panel(lang.text("Поиск и фильтрация", "Search and filter"))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(Input::new(&input).aria_label(search_hint)),
+                    )
+                    .child(
+                        Button::new("atlas-clear-search")
+                            .outline()
+                            .label(lang.text("Очистить поиск", "Clear search"))
+                            .disabled(self.data.pointer(SEARCH).and_then(Value::as_str) == Some(""))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.edit(SEARCH, json!(""), cx);
+                                if let Some(input) = view.inputs.get(SEARCH) {
+                                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                                }
+                            })),
+                    ),
+            )
+            .child(self.field(
+                "/atlas_revealer/only_selected_categories",
+                lang.text(
+                    "Отображать только выбранные категории",
+                    "Show only selected categories",
+                ),
+                window,
+                cx,
+            ))
+            .child(div().text_sm().text_color(rgb(0xb5bac1)).child(lang.text(
+                "Выбирайте категории переключателями «Маршрут».",
+                "Use the Route switches to select categories.",
+            )))
     }
 
     fn update_atlas_groups(
@@ -417,32 +426,64 @@ impl View {
     fn atlas_categories(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let lang = self.language();
         let settings = self.current_settings().atlas_revealer;
-        let name = self.input(NEW_GROUP, window, cx);
-        let mut card = panel(lang.text("Приоритет категорий", "Category priority")).child(
-            div()
-                .flex()
-                .gap_2()
-                .items_center()
-                .child(div().flex_1().child(
-                    Input::new(&name).aria_label(lang.text("Новая категория", "New category")),
-                ))
-                .child(
+        let mut card = panel(lang.text("Приоритет категорий", "Category priority"));
+        if self.adding_atlas_group {
+            let name = self.input(NEW_GROUP, window, cx);
+            let empty = name.read(cx).value().trim().is_empty();
+            card = card.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().child(
+                        Input::new(&name).aria_label(lang.text("Новая категория", "New category")),
+                    ))
+                    .child(
+                        Button::new("create-atlas-category")
+                            .outline()
+                            .label(lang.text("Создать", "Create"))
+                            .disabled(empty)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let value = name.read(cx).value().trim().to_owned();
+                                if value.is_empty() {
+                                    return;
+                                }
+                                let mut settings = view.current_settings().atlas_revealer;
+                                settings.groups.push(settings.custom_group(value));
+                                let index = settings.groups.len() - 1;
+                                view.update_atlas_groups(settings.groups, Some(index), cx);
+                                name.update(cx, |input, cx| input.set_value("", window, cx));
+                                view.adding_atlas_group = false;
+                                view.atlas_category_scroll.scroll_to_bottom();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("cancel-atlas-category")
+                            .outline()
+                            .label(lang.text("Отмена", "Cancel"))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.adding_atlas_group = false;
+                                if let Some(input) = view.inputs.get(NEW_GROUP) {
+                                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        } else {
+            card = card.child(
+                div().child(
                     Button::new("add-atlas-category")
                         .outline()
-                        .label(lang.text("Добавить", "Add"))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            let value = name.read(cx).value().trim().to_owned();
-                            if value.is_empty() {
-                                return;
-                            }
-                            let mut settings = view.current_settings().atlas_revealer;
-                            settings.groups.push(settings.custom_group(value));
-                            let index = settings.groups.len() - 1;
-                            view.update_atlas_groups(settings.groups, Some(index), cx);
-                            name.update(cx, |input, cx| input.set_value("", window, cx));
+                        .label(lang.text("Добавить категорию", "Add category"))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.adding_atlas_group = true;
+                            cx.notify();
                         })),
                 ),
-        );
+            );
+        }
         for (index, group) in settings.groups.iter().enumerate() {
             let selected = self.atlas_group == Some(index);
             let path = format!("{ROOT}/groups/{index}");
@@ -461,9 +502,24 @@ impl View {
                         .gap_2()
                         .flex_wrap()
                         .child(
+                            div()
+                                .px_2()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(rgb(0x51535b))
+                                .bg(rgba(u32::from_be_bytes(group.background)))
+                                .text_color(rgba(u32::from_be_bytes(group.text)))
+                                .child("Aa"),
+                        )
+                        .child(
                             Button::new(("atlas-category", index))
-                                .ghost()
+                                .outline()
                                 .selected(selected)
+                                .icon(if selected {
+                                    IconName::ChevronUp
+                                } else {
+                                    IconName::ChevronDown
+                                })
                                 .label(group_title(group, lang))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.atlas_group = (!selected).then_some(index);
@@ -483,7 +539,12 @@ impl View {
             }
             card = card.child(section);
         }
-        card
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.atlas_category_search(window, cx))
+            .child(card)
     }
 
     fn atlas_group_details(

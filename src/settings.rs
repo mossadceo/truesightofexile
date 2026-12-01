@@ -387,6 +387,7 @@ mod tests {
         let settings = Settings::from_profile(json!({"hide_hubs": false})).unwrap();
         assert!(!settings.hide_hubs);
         assert!(!settings.atlas_revealer.enabled);
+        assert!(!settings.atlas_revealer.only_selected_categories);
         assert_eq!(settings.atlas_revealer.groups.len(), 16);
         assert_eq!(settings.atlas_revealer.ritual_weights["Mageblood"], 197615);
     }

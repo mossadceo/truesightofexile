@@ -20,7 +20,7 @@ use super::{
     reader::{Grid, Panel, Projection, Rect, Snapshot, State},
     ritual::{self, Live, Planner},
     routes::{Routes, matches_group, matches_search, path_color, query},
-    settings::{AtlasSettings, Rgba},
+    settings::{AtlasSettings, Group, Rgba},
 };
 
 const OUTLINE: Rgba = [15, 16, 21, 255];
@@ -367,7 +367,7 @@ impl Cache {
         let mut dots = Vec::new();
         let mut labels = Vec::new();
         let mut starts: BTreeMap<[Grid; 2], Vec<(String, Rgba)>> = BTreeMap::new();
-        if settings.show_graph {
+        if settings.show_graph && !settings.only_selected_categories {
             for &[from, to] in &self.snapshot.edges {
                 if let (Some(from), Some(to)) = (graph_center(from), graph_center(to))
                     && (visible(from) || visible(to))
@@ -432,7 +432,7 @@ impl Cache {
                     .any(|tag| tag.to_ascii_lowercase().contains(term))
             };
             let nexus = has("corruption") && has("powerful map boss") && !is_arbiter(&node.id);
-            let matches = |group| {
+            let matches = |group: &Group| {
                 matches_group(
                     group,
                     node,
@@ -442,14 +442,11 @@ impl Cache {
                     has("grand mirror"),
                 )
             };
-            let route = (node.state != State::Completed)
-                .then(|| {
-                    settings
-                        .groups
-                        .iter()
-                        .find(|group| group.route && matches(group))
-                })
-                .flatten();
+            let selected_group = first_category(settings, true, matches);
+            if settings.only_selected_categories && selected_group.is_none() {
+                continue;
+            }
+            let route = selected_group.filter(|_| node.state != State::Completed);
             if (settings.hide_completed && node.state == State::Completed)
                 || (settings.hide_locked && node.state == State::Locked && route.is_none())
             {
@@ -473,6 +470,9 @@ impl Cache {
                     }
                 }
                 for (i, &grid) in path.iter().enumerate() {
+                    if settings.only_selected_categories && grid != node.grid {
+                        continue;
+                    }
                     if let Some(at) = graph_center(grid).filter(|&at| visible(at)) {
                         let color = if i == 0 { ENTRY } else { color };
                         dots.push(Mark::Dot {
@@ -493,7 +493,11 @@ impl Cache {
             let Some(&mid) = centers.get(&node.grid).filter(|&&p| visible(p)) else {
                 continue;
             };
-            let group = settings.groups.iter().find(|group| matches(group));
+            let group = if settings.only_selected_categories {
+                selected_group
+            } else {
+                first_category(settings, false, matches)
+            };
             let (foreground, background) = group
                 .map_or((settings.text, settings.background), |group| {
                     (group.text, group.background)
@@ -646,6 +650,17 @@ impl Cache {
             );
         }
     }
+}
+
+fn first_category(
+    settings: &AtlasSettings,
+    selected_only: bool,
+    matches: impl Fn(&Group) -> bool,
+) -> Option<&Group> {
+    settings
+        .groups
+        .iter()
+        .find(|group| (!selected_only || group.route) && matches(group))
 }
 
 fn paint_leylines(
@@ -853,6 +868,48 @@ fn label(at: Screen, text: String, font: i32, foreground: Rgba, background: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atlas_revealer::reader::{Node, Widget};
+
+    #[test]
+    fn selected_categories_use_route_priority() {
+        let mut settings = AtlasSettings::default();
+        settings.groups = ["Disabled", "First", "Second"]
+            .into_iter()
+            .map(|name| {
+                let mut group = settings.custom_group(name.into());
+                group.maps.push("Dunes".into());
+                group
+            })
+            .collect();
+        let node = Node {
+            widget: Widget {
+                address: 0,
+                index: 0,
+            },
+            grid: [0, 0],
+            id: "Dunes".into(),
+            name: "Dunes".into(),
+            biome: 0,
+            state: State::Accessible,
+            badges: vec![],
+            badge_widgets: vec![],
+            content_labels: vec![],
+            tokens: vec![],
+        };
+        let matches =
+            |group: &Group| matches_group(group, &node, &[&node.name], false, false, false);
+        assert!(first_category(&settings, true, matches).is_none());
+        settings.groups[1].route = true;
+        settings.groups[2].route = true;
+        assert_eq!(
+            first_category(&settings, true, matches).unwrap().name,
+            "First"
+        );
+        assert_eq!(
+            first_category(&settings, false, matches).unwrap().name,
+            "Disabled"
+        );
+    }
 
     #[test]
     fn content_override_changes_only_the_configured_badge_fields() {

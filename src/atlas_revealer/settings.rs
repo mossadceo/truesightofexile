@@ -9,6 +9,7 @@ pub type Rgba = [u8; 4];
 pub struct AtlasSettings {
     pub enabled: bool,
     pub search: String,
+    pub only_selected_categories: bool,
     pub groups: Vec<Group>,
     pub path_thickness: f32,
     pub hide_completed: bool,
@@ -108,6 +109,7 @@ impl Default for AtlasSettings {
         Self {
             enabled: false,
             search: String::new(),
+            only_selected_categories: false,
             groups: stock_groups(),
             path_thickness: 6.0,
             hide_completed: true,
