@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $target = 'x86_64-pc-windows-msvc'
 $targetDir = Join-Path $PSScriptRoot 'target'
 $distDir = Join-Path $PSScriptRoot 'dist'
-$binary = Join-Path $distDir 'truesightofexile.exe'
+$binary = Join-Path $distDir 'Truuesight.exe'
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
