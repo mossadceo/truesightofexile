@@ -201,7 +201,7 @@ impl View {
                     div()
                         .py_1()
                         .border_t_1()
-                        .border_color(rgb(0x3d3f45))
+                        .border_color(rgb(HAIRLINE))
                         .child(
                             Switch::new(("atlas-ritual-chain", index))
                                 .label(text)
@@ -215,7 +215,7 @@ impl View {
                             div()
                                 .pl_8()
                                 .text_size(px(12.0 * settings.ritual_font_scale))
-                                .text_color(color.unwrap_or(rgba(0x82c8ffff)))
+                                .text_color(color.unwrap_or(rgb(SECONDARY_INK)))
                                 .child(rewards),
                         ),
                 );

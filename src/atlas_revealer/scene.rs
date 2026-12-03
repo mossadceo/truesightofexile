@@ -23,7 +23,7 @@ use super::{
     settings::{AtlasSettings, Group, Rgba},
 };
 
-const OUTLINE: Rgba = [15, 16, 21, 255];
+const OUTLINE: Rgba = [18, 18, 18, 255];
 const ENTRY: Rgba = [51, 255, 51, 255];
 
 #[derive(Default)]
@@ -315,9 +315,9 @@ impl Cache {
                             at: [to[0], to[1] - line_height(font)],
                             text,
                             font,
-                            foreground: color,
+                            foreground: [238, 238, 238, 255],
                             background: Some(OUTLINE),
-                            border: Some((color, 1)),
+                            border: None,
                         });
                     }
                 }

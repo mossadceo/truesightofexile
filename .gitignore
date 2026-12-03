@@ -7,3 +7,6 @@
 *.tmp
 *.exe
 *.pdb
+*.ilk
+*.dmp
+node_modules/

@@ -30,14 +30,16 @@ Install Rust 1.95 or newer, Visual Studio Build Tools with the C++ components, a
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-msvc
 .\build.ps1
-.\dist\truesightofexile.exe
+.\dist\Truuesight.exe
 ```
 
-Run `.\build.ps1` after each completed change. The script builds the release in `target/` and copies the executable to `dist/truesightofexile.exe`. Run the application from `dist/`. If it is already running, quit from the system tray before building so Windows can replace the executable.
+Run `.\build.ps1` after each completed change. The script builds the release in `target/` and copies the executable to `dist/Truuesight.exe`. Run the application from `dist/`. If it is already running, quit from the system tray before building so Windows can replace the executable.
+
+Keep temporary captures and QA output under `target/diagnostics/`. After testing, reclaim disk space by removing `target/debug/`, `target/release/`, and `target/x86_64-pc-windows-msvc/`. Keep `target/diagnostics/` if it holds profiles or tools you still need, and keep the SDK and compiler outside the repository.
 
 ## Settings
 
-TrueSight Of Exile stores `radar.json` alongside the executable. To use an existing profile in the repository root, run `.\dist\truesightofexile.exe --config .\radar.json`. The first launch uses built-in defaults and the built-in icon atlas when there is no profile. To use a custom atlas, place `radar-icons.png` next to the profile or executable.
+TrueSight Of Exile stores `radar.json` alongside the executable. To use an existing profile in the repository root, run `.\dist\Truuesight.exe --config .\radar.json`. The first launch uses built-in defaults and the built-in icon atlas when there is no profile. To use a custom atlas, place `radar-icons.png` next to the profile or executable.
 
 The **Routes** tab lets you switch between built-in and personal presets. A personal preset stores which routes are enabled and how their paths are drawn. You can export personal presets to JSON and import them from a file. Each import adds a separate preset.
 
@@ -56,14 +58,14 @@ Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** ta
 To check TrueSight Of Exile after a game patch, load a character into an area outside town and run the diagnostic commands in PowerShell. The application prints the results and exits.
 
 ```powershell
-.\dist\truesightofexile.exe --probe --config .\radar.json | Out-Host
-.\dist\truesightofexile.exe --tiles --config .\radar.json | Out-Host
-.\dist\truesightofexile.exe --default-config | Out-Host
+.\dist\Truuesight.exe --probe --config .\radar.json | Out-Host
+.\dist\Truuesight.exe --tiles --config .\radar.json | Out-Host
+.\dist\Truuesight.exe --default-config | Out-Host
 ```
 
 The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
 
-With the Endgame Atlas open, run `.\dist\truesightofexile.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch.
+With the Endgame Atlas open, run `.\dist\Truuesight.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch.
 
 Run the tests and check formatting.
 
