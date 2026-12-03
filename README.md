@@ -5,7 +5,7 @@ TrueSight Of Exile is a Windows x64 radar overlay for Path of Exile 2. It displa
 ## Download and run
 
 1. Download the Windows ZIP from the [latest release](https://github.com/mossadceo/truesightofexile/releases/latest).
-2. Extract it to a writable folder and run `truesightofexile.exe`.
+2. Extract it to a writable folder and run `Truuesight.exe`.
 3. While the radar is active, press `F10` in game to open settings. You can change the hotkey in the window header.
 
 The executable includes the default icon atlas and settings. TrueSight Of Exile reads memory from the Path of Exile 2 client. Game patches may require a TrueSight Of Exile update to restore map and object detection.
