@@ -171,7 +171,8 @@ fn heading(lang: Language, ru: &'static str, en: &'static str) -> Div {
     div()
         .text_sm()
         .mt_2()
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(HEADING_INK))
         .child(lang.text(ru, en))
 }
 
@@ -407,10 +408,15 @@ impl View {
                 window,
                 cx,
             ))
-            .child(div().text_sm().text_color(rgb(0xb5bac1)).child(lang.text(
-                "Выбирайте категории переключателями «Маршрут».",
-                "Use the Route switches to select categories.",
-            )))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(SECONDARY_INK))
+                    .child(lang.text(
+                        "Выбирайте категории переключателями «Маршрут».",
+                        "Use the Route switches to select categories.",
+                    )),
+            )
     }
 
     fn update_atlas_groups(
@@ -500,7 +506,7 @@ impl View {
                 .p_2()
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(0x3d3f45))
+                .border_color(rgb(HAIRLINE))
                 .child(
                     div()
                         .flex()
@@ -512,7 +518,7 @@ impl View {
                                 .px_2()
                                 .rounded_sm()
                                 .border_1()
-                                .border_color(rgb(0x51535b))
+                                .border_color(rgb(CONTROL_EDGE))
                                 .bg(rgba(u32::from_be_bytes(group.background)))
                                 .text_color(rgba(u32::from_be_bytes(group.text)))
                                 .child("Aa"),

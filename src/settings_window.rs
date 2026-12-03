@@ -24,6 +24,18 @@ use windows_sys::Win32::{
     System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::*,
 };
+const CHROME: u32 = 0x121212;
+const CANVAS: u32 = 0x161616;
+const PANEL: u32 = 0x1b1b1b;
+const RAISED: u32 = 0x292929;
+const HAIRLINE: u32 = 0x303030;
+const CONTROL_EDGE: u32 = 0x696969;
+const HEADING_INK: u32 = 0xe5e5e5;
+const INK: u32 = 0xcccccc;
+const SECONDARY_INK: u32 = 0x858585;
+const ACCENT: u32 = 0xd4d4d4;
+const ERROR_INK: u32 = HEADING_INK;
+
 mod view;
 use view::View;
 
@@ -173,17 +185,38 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
             Theme::change(ThemeMode::Dark, None, cx);
             Theme::update(cx, |theme| {
                 theme.font_family = "Geologica".into();
-                theme.mono_font_family = "Geologica".into();
+                theme.mono_font_family = "Consolas".into();
+                theme.radius = px(8.);
+                theme.radius_lg = px(10.);
                 let colors = &mut theme.colors;
-                colors.primary = rgb(0x5865f2).into();
-                colors.primary_hover = rgb(0x6975fa).into();
-                colors.primary_active = rgb(0x4752c4).into();
-                colors.primary_foreground = rgb(0xffffff).into();
-                colors.sidebar_accent = rgb(0x414554).into();
-                colors.sidebar_accent_foreground = rgb(0xf2f3f5).into();
-                colors.background = rgb(0x313338).into();
-                colors.input = rgb(0x515460).into();
-                colors.border = rgb(0x3d3f45).into();
+                colors.primary = rgb(ACCENT).into();
+                colors.primary_hover = rgb(HEADING_INK).into();
+                colors.primary_active = rgb(0xc0c0c0).into();
+                colors.primary_foreground = rgb(CHROME).into();
+                colors.accent = rgb(RAISED).into();
+                colors.accent_foreground = rgb(INK).into();
+                colors.secondary = rgb(PANEL).into();
+                colors.secondary_hover = rgb(RAISED).into();
+                colors.secondary_active = rgb(RAISED).into();
+                colors.secondary_foreground = rgb(INK).into();
+                colors.sidebar = rgb(CHROME).into();
+                colors.sidebar_accent = rgb(RAISED).into();
+                colors.sidebar_accent_foreground = rgb(INK).into();
+                colors.sidebar_border = rgb(HAIRLINE).into();
+                colors.background = rgb(CANVAS).into();
+                colors.foreground = rgb(INK).into();
+                colors.muted = rgb(PANEL).into();
+                colors.muted_foreground = rgb(SECONDARY_INK).into();
+                colors.popover = rgb(PANEL).into();
+                colors.popover_foreground = rgb(INK).into();
+                colors.input = rgb(CONTROL_EDGE).into();
+                colors.border = rgb(HAIRLINE).into();
+                colors.ring = rgb(ACCENT).into();
+                colors.selection = rgb(0x464646).into();
+                colors.switch = rgb(CONTROL_EDGE).into();
+                colors.link = rgb(ACCENT).into();
+                colors.link_hover = colors.primary_hover;
+                colors.link_active = colors.primary_active;
             });
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

@@ -815,11 +815,11 @@ impl Surface {
         occupied.push(label);
         unsafe {
             if background {
-                let brush = CreateSolidBrush(rgb(15, 16, 21));
+                let brush = CreateSolidBrush(rgb(18, 18, 18));
                 FillRect(self.dc, &label, brush);
                 DeleteObject(brush);
             }
-            SetTextColor(self.dc, rgb(12, 16, 19));
+            SetTextColor(self.dc, rgb(14, 14, 14));
             for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                 TextOutW(self.dc, x + dx, y + dy, text.as_ptr(), text.len() as i32);
             }

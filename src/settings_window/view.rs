@@ -17,7 +17,10 @@ use std::{
     sync::Arc,
 };
 
-use super::{Editor, icon_matches, icon_name};
+use super::{
+    ACCENT, CANVAS, CHROME, CONTROL_EDGE, ERROR_INK, Editor, HAIRLINE, HEADING_INK, INK, PANEL,
+    RAISED, SECONDARY_INK, icon_matches, icon_name,
+};
 use crate::{
     atlas::Atlas,
     branding::HEADER_LOGO,
@@ -148,7 +151,7 @@ impl View {
             lang.text("Новая клавиша · Esc", "New shortcut · Esc")
                 .to_owned()
         } else if available {
-            format!("{} · {hotkey}", lang.text("Клавиша", "Hotkey"))
+            hotkey.to_owned()
         } else {
             format!("{} · {hotkey}", lang.text("Недоступно", "Unavailable"))
         };
@@ -213,10 +216,18 @@ impl View {
             }))
             .child(
                 Button::new("capture-hotkey")
-                    .ghost()
+                    .outline()
+                    .small()
                     .label(label)
                     .accessibility_label(accessible_name)
-                    .tooltip(change_shortcut)
+                    .tooltip(if capturing {
+                        lang.text(
+                            "F1–F11 или буква/цифра с Ctrl, Alt или Shift. Esc отменяет.",
+                            "F1–F11 or a letter/digit with Ctrl, Alt, or Shift. Esc cancels.",
+                        )
+                    } else {
+                        change_shortcut
+                    })
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.editor.set_hotkey_capture(!capturing);
                         view.error = None;
@@ -368,7 +379,7 @@ impl View {
                 "Target types and route modes are saved automatically for personal presets.",
             ))))
             .when(!personal, |panel| {
-                panel.child(div().text_sm().text_color(rgb(0xb5bac1)).child(lang.text(
+                panel.child(div().text_sm().text_color(rgb(SECONDARY_INK)).child(lang.text(
                     "Цели и режимы встроенного пресета действуют до смены пресета или перезапуска.",
                     "Changes to target types and route modes last until you switch presets or restart.",
                 )))
@@ -418,7 +429,7 @@ impl View {
                     ),
             )
             .when(self.preset_name_error, |panel| {
-                panel.child(div().text_sm().text_color(rgb(0xffa6a6)).child(
+                panel.child(div().text_sm().text_color(rgb(ERROR_INK)).child(
                     lang.text("Введите имя личной копии длиной от 1 до 80 символов.", "Enter a name between 1 and 80 characters."),
                 ))
             })
@@ -701,10 +712,10 @@ impl View {
             .items_center()
             .gap_4()
             .p_4()
-            .rounded_lg()
-            .bg(rgb(0x2b2d31))
+            .rounded(px(10.))
+            .bg(rgb(PANEL))
             .border_1()
-            .border_color(rgb(0x3d3f45))
+            .border_color(rgb(HAIRLINE))
             .child(self.field(
                 "/uniform_icons",
                 self.language().text("Одинаковый размер", "Uniform size"),
@@ -779,7 +790,7 @@ impl View {
                         label.child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(if invalid { 0xffa6a6 } else { 0xb5bac1 }))
+                                .text_color(rgb(if invalid { ERROR_INK } else { SECONDARY_INK }))
                                 .child(message),
                         )
                     }),
@@ -826,7 +837,8 @@ impl View {
                 card.child(
                     div()
                         .mt_2()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(HEADING_INK))
                         .child(lang.text("Границы большой карты", "Large map clipping")),
                 )
                 .children(
@@ -936,14 +948,15 @@ fn panel(title: impl Into<SharedString>) -> Div {
         .flex_col()
         .gap_1()
         .p_4()
-        .rounded_lg()
-        .bg(rgb(0x2b2d31))
+        .rounded(px(10.))
+        .bg(rgb(PANEL))
         .border_1()
-        .border_color(rgb(0x3d3f45))
+        .border_color(rgb(HAIRLINE))
         .child(
             div()
                 .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(HEADING_INK))
                 .mb_2()
                 .child(title.into()),
         )
@@ -1179,7 +1192,7 @@ impl View {
         visible_keys.sort_by_key(|key| icon_category(key));
         if visible_keys.is_empty() {
             list = list.child(
-                div().p_2().text_sm().text_color(rgb(0xb5bac1)).child(
+                div().p_2().text_sm().text_color(rgb(SECONDARY_INK)).child(
                     self.language()
                         .text("Объекты не найдены", "No objects found"),
                 ),
@@ -1224,8 +1237,8 @@ impl View {
                         .items_center()
                         .justify_between()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xb5bac1))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(HEADING_INK))
                         .child(if self.route_targets {
                             title.to_owned()
                         } else {
@@ -1281,7 +1294,7 @@ impl View {
                     .items_center()
                     .gap_2()
                     .rounded_md()
-                    .bg(rgb(if active { 0x41434b } else { 0x2b2d31 }))
+                    .bg(rgb(if active { RAISED } else { PANEL }))
                     .child(button.on_click(cx.listener(move |view, _, window, cx| {
                         view.selected = picker_key.clone();
                         if view.route_targets {
@@ -1348,7 +1361,7 @@ impl View {
         let size = if self.data["uniform_icons"] == true {
             div()
                 .text_sm()
-                .text_color(rgb(0xb5bac1))
+                .text_color(rgb(SECONDARY_INK))
                 .child(format!(
                     "{} · {}",
                     lang.text("Общий размер", "Shared size"),
@@ -1438,7 +1451,7 @@ impl View {
                         .flex_1()
                         .min_w(px(0.))
                             .child(Input::new(&search).aria_label(lang.text("Поиск объектов", "Search objects")))
-                            .child(div().text_sm().text_color(rgb(0xb5bac1)).text_right().child(
+                            .child(div().text_sm().text_color(rgb(SECONDARY_INK)).text_right().child(
                                 if self.route_targets { lang.text("Разрешить маршрут", "Allow route") }
                                 else { lang.text("Видимость иконки", "Icon visibility") },
                             ))
@@ -1463,7 +1476,7 @@ impl View {
                                         cx,
                                     ))
                                     .when(self.route_targets && !icon_visible(&self.data["styles"][&self.selected]), |panel| {
-                                        panel.child(div().text_sm().text_color(rgb(0xb5bac1)).child(lang.text(
+                                        panel.child(div().text_sm().text_color(rgb(SECONDARY_INK)).child(lang.text(
                                             "Включите видимость объекта во вкладке «Иконки», чтобы строить к нему путь.",
                                             "Enable this object's visibility in Icons to route to it.",
                                         )))
@@ -1618,9 +1631,9 @@ impl Render for View {
                 .font_family("Geologica")
                 .flex()
                 .flex_col()
-                .bg(rgb(0x313338))
-                .text_color(rgb(0xf2f3f5))
-                .child(TitleBar::new().bg(rgb(0x1e1f22)).child("Head of the King"))
+                .bg(rgb(CANVAS))
+                .text_color(rgb(INK))
+                .child(TitleBar::new().bg(rgb(CHROME)).child("Head of the King"))
                 .child(
                     div()
                         .id("ritual-planner-scroll")
@@ -1643,15 +1656,18 @@ impl Render for View {
             lang.text(PAGES[self.page].0, PAGES[self.page].1)
         };
         let (status, indicator) = match status {
-            ConnectionStatus::Connected => (lang.text("Подключено", "Connected"), 0x3ba55d),
-            ConnectionStatus::Connecting => (lang.text("Подключение…", "Connecting…"), 0xf0b232),
-            ConnectionStatus::Disconnected => (lang.text("Отключено", "Disconnected"), 0x80848e),
+            ConnectionStatus::Connected => (lang.text("Подключено", "Connected"), ACCENT),
+            ConnectionStatus::Connecting => (lang.text("Подключение…", "Connecting…"), ACCENT),
+            ConnectionStatus::Disconnected => {
+                (lang.text("Отключено", "Disconnected"), SECONDARY_INK)
+            }
         };
         let menu = |pages: std::ops::Range<usize>| {
             div().flex().flex_col().gap_1().children(pages.map(|page| {
                 let (ru, en, icon) = PAGES[page];
                 Button::new(("settings-section", page))
                     .ghost()
+                    .h(px(32.))
                     .accessibility_label(lang.text(ru, en))
                     .child(
                         div()
@@ -1659,6 +1675,18 @@ impl Render for View {
                             .flex_1()
                             .items_center()
                             .gap_2()
+                            .child(
+                                div()
+                                    .w(px(2.))
+                                    .h(px(12.))
+                                    .flex_shrink_0()
+                                    .when(active_section == page, |mark| mark.bg(rgb(ACCENT))),
+                            )
+                            .text_color(rgb(if active_section == page {
+                                ACCENT
+                            } else {
+                                SECONDARY_INK
+                            }))
                             .child(Icon::new(icon).size_4().flex_shrink_0())
                             .child(lang.text(ru, en)),
                     )
@@ -1689,7 +1717,7 @@ impl Render for View {
                     VISIBILITY,
                     window,
                     cx,
-                ).child(div().mt_2().child(Button::new("toggle-radar").outline()
+                ).child(div().mt_2().flex().child(Button::new("toggle-radar").outline()
                     .label(if radar_hidden {
                         lang.text("Возобновить показ радара", "Resume radar")
                     } else {
@@ -1733,67 +1761,78 @@ impl Render for View {
             .font_family("Geologica")
             .flex()
             .flex_col()
-            .bg(rgb(0x313338))
-            .text_color(rgb(0xf2f3f5))
+            .bg(rgb(CANVAS))
+            .text_color(rgb(INK))
             .child(
-                div().relative().child(TitleBar::new()
-                    .pl_2()
-                    .bg(rgb(0x1e1f22))
+                div()
+                    .relative()
+                    .child(
+                        TitleBar::new()
+                            .pl_2()
+                            .bg(rgb(CHROME))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        // Keep the Windows caption drag hitbox off the button.
+                                        div().id("connection-control").occlude().child(
+                                            Button::new("connection")
+                                                .small()
+                                                .icon(IconName::Power)
+                                                .label(if auto_connect {
+                                                    lang.text("Отключить", "Disconnect")
+                                                } else {
+                                                    lang.text("Подключить", "Connect")
+                                                })
+                                                .when(auto_connect, |button| button.primary())
+                                                .when(!auto_connect, |button| button.outline())
+                                                .tooltip(if auto_connect {
+                                                    lang.text(
+                                                        "Отключить подключение к PoE2",
+                                                        "Disable connection to PoE2",
+                                                    )
+                                                } else {
+                                                    lang.text(
+                                                        "Включить подключение к PoE2",
+                                                        "Enable connection to PoE2",
+                                                    )
+                                                })
+                                                .on_click(cx.listener(|view, _, _, cx| {
+                                                    let enabled = view.data["auto_connect"] != true;
+                                                    view.edit("/auto_connect", json!(enabled), cx);
+                                                })),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .size(px(8.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(rgb(indicator)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(SECONDARY_INK))
+                                            .whitespace_nowrap()
+                                            .child(status),
+                                    ),
+                            )
+                            .child(self.hotkey_control(cx)),
+                    )
                     .child(
                         div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .h(TITLE_BAR_HEIGHT)
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(
-                                // Keep the Windows caption drag hitbox off the button.
-                                div().id("connection-control").occlude().child(
-                                    Button::new("connection")
-                                        .small()
-                                        .icon(IconName::Power)
-                                        .label(if auto_connect {
-                                            lang.text("Отключить", "Disconnect")
-                                        } else {
-                                            lang.text("Подключить", "Connect")
-                                        })
-                                        .when(auto_connect, |button| button.primary())
-                                        .when(!auto_connect, |button| button.outline())
-                                        .tooltip(if auto_connect {
-                                            lang.text(
-                                                "Отключить подключение к PoE2",
-                                                "Disable connection to PoE2",
-                                            )
-                                        } else {
-                                            lang.text(
-                                                "Включить подключение к PoE2",
-                                                "Enable connection to PoE2",
-                                            )
-                                        })
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            let enabled = view.data["auto_connect"] != true;
-                                            view.edit("/auto_connect", json!(enabled), cx);
-                                        })),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .size(px(8.))
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .bg(rgb(indicator)),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(0xb5bac1))
-                                    .whitespace_nowrap()
-                                    .child(status),
-                            ),
-                    )
-                    .child(self.hotkey_control(cx)))
-                    .child(
-                        div().absolute().top_0().left_0().w_full().h(TITLE_BAR_HEIGHT)
-                            .flex().items_center().justify_center()
-                            .child(img(self.header_logo.clone()).size(px(32.))),
+                            .justify_center()
+                            .child(img(self.header_logo.clone()).size(px(24.))),
                     ),
             )
             .child(
@@ -1803,44 +1842,40 @@ impl Render for View {
                     .min_h(px(0.))
                     .child(
                         div()
-                            .w(px(228.))
+                            .w(px(240.))
                             .flex_shrink_0()
-                            .bg(rgb(0x2b2d31))
+                            .bg(rgb(CHROME))
+                            .border_r_1()
+                            .border_color(rgb(HAIRLINE))
                             .p_3()
                             .flex()
                             .flex_col()
-                            .gap_3()
+                            .gap_2()
                             .child(
                                 div()
                                     .px_2()
                                     .pt_2()
                                     .text_sm()
-                                    .text_color(rgb(0xb5bac1))
-                                    .child(lang.text("Настройки радара", "Radar settings")),
+                                    .text_color(rgb(SECONDARY_INK))
+                                    .child(lang.text("Радар", "Radar")),
                             )
                             .child(radar_menu)
                             .child(
                                 div()
                                     .px_2()
-                                    .pt_2()
+                                    .pt_3()
                                     .text_sm()
-                                    .text_color(rgb(0xb5bac1))
-                                    .child(lang.text("Настройки Атласа", "Atlas settings")),
+                                    .text_color(rgb(SECONDARY_INK))
+                                    .child(lang.text("Атлас", "Atlas")),
                             )
                             .child(atlas_menu)
                             .child(div().flex_1())
-                            .child(div().px_2().text_sm().text_color(rgb(0xb5bac1)).child(
-                                if self.editor.capturing_hotkey() {
-                                    lang.text("F1–F11 или буква/цифра с Ctrl, Alt или Shift. Esc отменяет.", "F1–F11 or a letter/digit with Ctrl, Alt, or Shift. Esc cancels.")
-                                } else {
-                                    lang.text("Горячая клавиша открывает настройки, когда радар подключён и окно игры активно.", "The shortcut opens settings when connected and the game is in focus.")
-                                },
-                            ))
                             .child(
                                 div()
+                                    .px_2()
                                     .pt_2()
                                     .text_sm()
-                                    .text_color(rgb(0xb5bac1))
+                                    .text_color(rgb(SECONDARY_INK))
                                     .child(lang.text("Язык", "Language"))
                                     .child(div().flex().gap_2().mt_1().children(
                                         [(Language::Ru, "Русский"), (Language::En, "English")].map(
@@ -1880,7 +1915,13 @@ impl Render for View {
                                     .flex()
                                     .items_center()
                                     .gap_3()
-                                    .child(div().text_xl().font_weight(FontWeight::BOLD).child(page_title))
+                                    .child(
+                                        div()
+                                            .text_xl()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(HEADING_INK))
+                                            .child(page_title),
+                                    )
                                     .when(self.page == 3 && !self.route_targets, |header| {
                                         header.child(self.field(
                                             "/show_routes",
@@ -1897,7 +1938,9 @@ impl Render for View {
                                     .min_h(px(0.))
                                     .when(fill_icons, |page| page.flex().flex_col())
                                     .when(!fill_icons, |page| page.overflow_y_scroll())
-                                    .when(self.page == 5, |page| page.track_scroll(&self.atlas_category_scroll))
+                                    .when(self.page == 5, |page| {
+                                        page.track_scroll(&self.atlas_category_scroll)
+                                    })
                                     .px_6()
                                     .pb_4()
                                     .child(content),
@@ -1906,9 +1949,16 @@ impl Render for View {
                                 div()
                                     .px_6()
                                     .py_2()
-                                    .bg(rgb(0x2b2d31))
+                                    .border_t_1()
+                                    .border_color(rgb(HAIRLINE))
+                                    .bg(rgb(PANEL))
                                     .text_sm()
-                                    .text_color(rgb(0xb5bac1))
+                                    .when(self.error.is_none(), |footer| footer.text_xs())
+                                    .text_color(rgb(if self.error.is_some() {
+                                        ERROR_INK
+                                    } else {
+                                        SECONDARY_INK
+                                    }))
                                     .child(self.error.as_deref().unwrap_or(&profile).to_owned()),
                             ),
                     ),
