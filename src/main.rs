@@ -671,12 +671,16 @@ impl Scene {
                     (point.kind == landmark.kind
                         || matches!((point.kind, landmark.kind), (Kind::Exit, Kind::Landmark)))
                         && (landmark.kind != Kind::Landmark || landmark.style == point.style)
-                        && distance(point.position, landmark.position)
-                            < if landmark.kind == Kind::Exit {
-                                100.0
-                            } else {
-                                45.0
-                            }
+                        && if landmark.name == "Corpse-snake Venom" {
+                            point.name == landmark.name
+                        } else {
+                            distance(point.position, landmark.position)
+                                < if landmark.kind == Kind::Exit {
+                                    100.0
+                                } else {
+                                    45.0
+                                }
+                        }
                 })
                 .min_by(|a, b| {
                     distance(a.position, landmark.position)

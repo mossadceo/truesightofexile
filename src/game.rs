@@ -227,7 +227,7 @@ impl Game {
     pub fn tile_data(&self, session: Session) -> Option<Vec<u8>> {
         let (start, count) =
             self.mem
-                .vector(session.area + TERRAIN + TILE_VECTOR, TILE_STRIDE, 32_768)?;
+                .vector(session.area + TERRAIN + TILE_VECTOR, TILE_STRIDE, 65_536)?;
         let mut tiles = vec![0; count * TILE_STRIDE];
         self.mem.read(start, &mut tiles).then_some(tiles)
     }
@@ -282,7 +282,7 @@ impl Game {
         let stride = self.mem.u32(terrain + BYTES_PER_ROW)? as usize;
         let (start, bytes) = self
             .mem
-            .vector(terrain + WALKABLE_VECTOR, 1, 8 * 1024 * 1024)?;
+            .vector(terrain + WALKABLE_VECTOR, 1, 16 * 1024 * 1024)?;
         if cols == 0
             || height == 0
             || cols.div_ceil(2) != stride
@@ -475,6 +475,10 @@ impl Game {
             let Some(path) = path else { continue };
             let lower = path.to_ascii_lowercase();
             let (tile_x, tile_y) = tile_anchor(tile);
+            let cell = [
+                (index % cols) * TILE_CELLS + 11,
+                (index / cols) * TILE_CELLS + 11,
+            ];
             let stem = path
                 .rsplit('/')
                 .next()
@@ -529,6 +533,9 @@ impl Game {
                 style = Some("runestone".to_owned());
                 (Kind::Quest, "Runestones".to_owned())
             } else if tile_x == 0 && tile_y == 0 && has(&["stairsup", "stairsdown", "stairway"]) {
+                if area_code == "G2_9_2" && grid.walkable[cell[1] * grid.width + cell[0]] == 0 {
+                    continue;
+                }
                 style = Some("stairs".to_owned());
                 (Kind::Landmark, "Stairs".to_owned())
             } else if !catalog.contains_key(&lower)
@@ -549,10 +556,7 @@ impl Game {
             } else {
                 continue;
             };
-            let position = grid.at([
-                (index % cols) * TILE_CELLS + 11,
-                (index / cols) * TILE_CELLS + 11,
-            ]);
+            let position = grid.at(cell);
             points.push(Point {
                 id: index | (1 << 31),
                 position,
@@ -577,8 +581,21 @@ impl Game {
         let details = self.mem.pointer(entity + ENTITY_DETAILS)?;
         let path = self.mem.wstring(details + 8)?;
         let lower = path.to_ascii_lowercase();
+        let currency_bell = lower == "metadata/terrain/gallows/act4/4_8b/objects/bellexalted";
+        let deshar_quest_corpse = lower == "metadata/chests/spirecorpsechest";
+        let hushed_urn = lower == "metadata/terrain/gallows/act2/2_9/objects/trappedchest";
+        let dryadic_ritual = lower.split('@').next()
+            == Some("metadata/monsters/rootedguys/rootedguy04/raisedbranchmonsterlandmark");
         if !lower.starts_with("metadata/")
             || tracked_render.is_none() && lower.starts_with("metadata/characters/")
+            || matches!(
+                lower.split('@').next(),
+                Some(
+                    "metadata/monsters/pirates/objects/gunpowderlines"
+                        | "metadata/monsters/pirates/campexplosion"
+                        | "metadata/monsters/marakethsanctumtrial/hazards/groundspike"
+                )
+            )
         {
             return None;
         }
@@ -724,6 +741,8 @@ impl Game {
         let named = crate::poi::mechanic(&lower, &icon_name, &model, &mod_names);
         let boss = monster
             && !friendly
+            && lower.split('@').next()
+                != Some("metadata/monsters/chawmongrel/chawmongrelleashboss")
             && (lower.contains("boss")
                 || lower.contains("/pinnacle/")
                 || icon_name.contains("boss"));
@@ -736,6 +755,10 @@ impl Game {
             || lower.contains("rustobelisk")
             || lower.contains("obeliskofrust")
             || lower.contains("treeofsouls")
+            || currency_bell
+            || deshar_quest_corpse
+            || hushed_urn
+            || dryadic_ritual
         {
             Kind::Quest
         } else if lower.contains("areatransition") || lower.contains("area_transition") {
@@ -806,6 +829,13 @@ impl Game {
             Kind::Waypoint => "Waypoint".to_owned(),
             Kind::Checkpoint => "Checkpoint".to_owned(),
             Kind::Exit => "Area exit".to_owned(),
+            Kind::Quest if currency_bell => "Bell - Currency".to_owned(),
+            Kind::Quest if deshar_quest_corpse => "Quest Corpse (+2 Passive Points)".to_owned(),
+            Kind::Quest if hushed_urn => "Shifting Vases (Hushed Urn)".to_owned(),
+            Kind::Quest if dryadic_ritual => "Dryadic Ritual (Support gem)".to_owned(),
+            Kind::Quest if lower == "metadata/chests/questchests/snakepit/snakeladypotionchest" => {
+                "Corpse-snake Venom".to_owned()
+            }
             Kind::Quest if lower.contains("treeofsoulsroots") => "Tree of Souls".to_owned(),
             _ => readable(path.rsplit('/').next()?),
         };

@@ -39,7 +39,6 @@ G1_11	Metadata/Terrain/Woods/AreaTransitions/Bramble_Cnr_transition_01.tdt	0	2	O
 G1_11	Metadata/Terrain/Woods/HuntingGrounds/RitualClearing01.tdt	0	4	Ritual Site (Level 4 Skill Gem)
 G1_11	Metadata/Terrain/Woods/AreaTransitions/CliffRoad_Cnr_transition_01.tdt	3	4	Cemetery of the Eternals
 G1_11	Metadata/Terrain/Woods/Features_Cairns/DolmenDeAzutan_03.tdt	0	9	Crowbell Arena (+2 Passive)
-G1_11	Metadata/Terrain/Woods/Features_Cairns/GrassHole_01.tdt	0	0	Dryadic Ritual (Support gem)
 G1_12	Metadata/Terrain/Woods/Canopy/Features/CanopySpireTransition_01.tdt	2	2	Hunting Grounds
 G1_12	Metadata/Terrain/Woods/Canopy/Features/CanopyArena.tdt	8	8	The King in the Mists (30 Spirit + Spirit Gem Level 4)
 G1_13_1	Metadata/Terrain/Woods/Village/RoadFields/Feature/YurtUna_01.tdt	3	3	Una's Lute (+2 Passive)
@@ -96,7 +95,6 @@ G2_8	Metadata/Terrain/Desert/Pillars/Base/PillarBase_CartTransition_01.tdt	1	0	T
 G2_8	Metadata/Terrain/Desert/Pillars/Base/PillarBaseWide_StairsUp_01.tdt	3	1	Path of Mourning
 G2_9_1	Metadata/Terrain/Desert/Pillars/Upper/PillarUpper_StairsUp_01.tdt	4	1	The Spires of Deshar
 G2_9_1	Metadata/Terrain/Desert/Pillars/Lower/Wide/PillarLowerWide_StairsDown_01.tdt	3	0	Deshar
-G2_9_1	Metadata/Terrain/Desert/Pillars/Lower/Pillar_TinyBalcony_feature_01.tdt	0	0	Shifting Vases (Support Gem Level 1)
 G2_9_2	Metadata/Terrain/Desert/Pillars/Tops/PillarArena.tdt	5	4	Arena
 G2_9_2	Metadata/Terrain/Desert/Pillars/Tall/PillarTall_StairsDown_01.tdt	1	2	Path of Mourning
 G2_9_2	Metadata/Terrain/Desert/Pillars/Tops/PillarTopWide_Shrine_01.tdt	1	2	Sisters of Garukhan (10% Lightning Res)
@@ -127,7 +125,8 @@ G3_3	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_Town
 G3_3	Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt	0	0	Troubled Camp(ARMOUR VENDOR)
 G3_3	Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/RuinedThinwall_Tri_06.tdt	0	0	Monkeee (Passive)
 G3_4	Metadata/Terrain/Jungle/AreaTransitions/SnakePit_to_JungleDepths.tdt	4	4	Jungle Ruins
-G3_4	Metadata/Terrain/Dungeon/NextFeatures/dungeon_altar_v01_01.tdt	0	0	Quest close - passive effects
+G3_4	Metadata/Terrain/Dungeon/NextFeatures/dungeon_altar_v01_01.tdt	0	0	Corpse-snake Venom
+G3_4	Metadata/Terrain/Dungeon/NextFeatures/Machinarium_Entrance_01.tdt	0	0	Corpse-snake Venom
 G3_5	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/Observatory_Entrance_01.tdt	8	0	Deadly Nest
 G3_5	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/ChimeralJungle_to_ChaosTemple.tdt	6	5	The Temple of Chaos
 G3_5	Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/ChimeralWetlands_to_JungleDepths.tdt	3	1	Infested Barrens
@@ -201,7 +200,7 @@ G4_5_2	Metadata/Terrain/Islands/Tiles/Prison/Features/LowerPrison/Maximumprison.
 G4_5_2	Metadata/Terrain/Islands/Tiles/Prison/Features/dungeon_prison_chapel_01.tdt	0	0	Flask buff - Need key
 G4_5_2	Metadata/Terrain/Islands/Tiles/Prison/Features/LowerPrison/Warden_Office.tdt	2	3	Warden office
 G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightArena.tdt	0	0	Boss
-G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightLighthouse.tdt	0	0	Bell - Currency
+G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightLighthouse.tdt	12	10	Bell - Currency
 G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/TwilightOverlook.tdt	3	8	Bell (Rewards)
 G4_8b	Metadata/Terrain/Islands/Tiles/TwilightIsland/Feature/bell_feature_01.tdt	1	1	Bell (Rewards)
 G4_10	Metadata/Terrain/Islands/Tiles/TwilightIsland/DigSite/DigSiteFeature/Uncovered_Precursor_Feature_02.tdt	0	0	Chest
