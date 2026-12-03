@@ -578,7 +578,7 @@ impl Surface {
             right: self.size.0,
             bottom: self.size.1,
         };
-        let project = |position| project(frame.view, frame.player, position);
+        let project = |position| pixel_point(project_position(frame.view, frame.player, position));
         let mut sprites = Vec::new();
         unsafe {
             let fill = CreateSolidBrush(TRANSPARENT_PIXEL);
@@ -635,7 +635,7 @@ impl Surface {
                     DeleteObject(pen);
                 }
             }
-            let mut labels: Vec<RECT> = Vec::new();
+            let mut labels = Vec::new();
             let selected = frame
                 .points
                 .iter()
@@ -655,7 +655,8 @@ impl Surface {
                 if !style.show || style.size == 0 || frame.view.icon_scale == 0.0 {
                     continue;
                 }
-                let location = project(point.position);
+                let projected = project_position(frame.view, frame.player, point.position);
+                let location = pixel_point(projected);
                 if location.x < left
                     || location.x >= right
                     || location.y < top
@@ -696,8 +697,7 @@ impl Surface {
                 if selected || frame.view.large && major {
                     let label = wide(&point.name);
                     self.label(
-                        location.x + icon_radius + 3,
-                        location.y - 7,
+                        [projected[0] + (icon_radius + 3) as f32, projected[1] - 7.0],
                         &label[..label.len() - 1],
                         color,
                         (poi_clip, false),
@@ -715,8 +715,10 @@ impl Surface {
                         .socket_offset
                         .map(|offset| offset.clamp(-2048, 2048));
                     self.label(
-                        location.x + icon_radius + 3 + x,
-                        location.y + y,
+                        [
+                            projected[0] + (icon_radius + 3 + x) as f32,
+                            projected[1] + y as f32,
+                        ],
                         &text[..text.len() - 1],
                         if sockets >= 5 {
                             rgb(255, 40, 40)
@@ -780,43 +782,46 @@ impl Surface {
 
     fn label(
         &self,
-        x: i32,
-        y: i32,
+        [x, y]: [f32; 2],
         text: &[u16],
         color: u32,
         (clip, background): ([i32; 4], bool),
-        occupied: &mut Vec<RECT>,
+        occupied: &mut Vec<[f32; 4]>,
     ) {
         let mut size = SIZE { cx: 0, cy: 0 };
         unsafe { GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size) };
-        let [left, top, right, bottom] = clip;
-        let x = if x + size.cx >= right {
-            (x - size.cx - 16).max(left)
+        let [left, top, right, bottom] = clip.map(|edge| edge as f32);
+        let width = size.cx as f32;
+        let x = if x + width >= right {
+            (x - width - 16.0).max(left)
         } else {
             x
         };
-        let label = RECT {
-            left: x,
-            top: y,
-            right: x + size.cx + 2,
-            bottom: y + size.cy,
-        };
+        let label_right = x + width + 1.0;
+        let label_bottom = y + size.cy as f32;
+        // Ignore floating-point noise when two edges touch.
+        const EDGE_EPSILON: f32 = 1.0 / 1024.0;
         if y < top
-            || label.bottom > bottom
-            || occupied.iter().any(|other| {
-                label.left < other.right
-                    && other.left < label.right
-                    && label.top < other.bottom
-                    && other.top < label.bottom
+            || label_bottom > bottom
+            || occupied.iter().any(|&[left, top, right, bottom]| {
+                (label_right.min(right) - x.max(left)) > EDGE_EPSILON
+                    && (label_bottom.min(bottom) - y.max(top)) > EDGE_EPSILON
             })
         {
             return;
         }
-        occupied.push(label);
+        occupied.push([x, y, label_right, label_bottom]);
+        let POINT { x, y } = pixel_point([x, y]);
         unsafe {
             if background {
                 let brush = CreateSolidBrush(rgb(18, 18, 18));
-                FillRect(self.dc, &label, brush);
+                let background = RECT {
+                    left: x,
+                    top: y,
+                    right: x + size.cx + 2,
+                    bottom: y + size.cy,
+                };
+                FillRect(self.dc, &background, brush);
                 DeleteObject(brush);
             }
             SetTextColor(self.dc, rgb(14, 14, 14));
@@ -843,13 +848,20 @@ impl Drop for Surface {
     }
 }
 
-fn project(view: View, player: Position, point: Position) -> POINT {
+fn project_position(view: View, player: Position, point: Position) -> [f32; 2] {
     let dx = point.x - player.x;
     let dy = point.y - player.y;
     let dz = (point.z - player.z) / crate::offsets::GRID_TO_WORLD;
+    [
+        view.center[0] + view.scale * (dx - dy) * 0.78043,
+        view.center[1] + view.scale * (dz - dx - dy) * 0.62524,
+    ]
+}
+
+fn pixel_point([x, y]: [f32; 2]) -> POINT {
     POINT {
-        x: (view.center[0] + view.scale * (dx - dy) * 0.78043).round() as i32,
-        y: (view.center[1] + view.scale * (dz - dx - dy) * 0.62524).round() as i32,
+        x: x.round() as i32,
+        y: y.round() as i32,
     }
 }
 
@@ -886,6 +898,84 @@ mod tests {
         assert!(length > 0);
         let face = String::from_utf16_lossy(&face[..length as usize]);
         assert!(face.starts_with("Geologica"), "{face}");
+    }
+
+    #[test]
+    fn waypoint_overlap_is_stable_while_panning_at_different_scales() {
+        let surface = Surface::new(256, 128).unwrap();
+        let old_font = unsafe { SelectObject(surface.dc, surface.font) };
+        let waypoint = Position {
+            x: 1511.5,
+            y: 1207.5,
+            z: 0.0,
+        };
+        let checkpoint = Position {
+            x: 1564.5,
+            y: 1186.5,
+            z: 5.0,
+        };
+        let touching_scale = 61.0 / (74.0 * 0.78043);
+        for (scale, visible) in [
+            (0.9, 1),
+            (1.05, 1),
+            (touching_scale, 2),
+            (1.0630889, 2),
+            (1.35, 2),
+        ] {
+            let view = View {
+                clip: [0, 0, 256, 128],
+                center: [72.0, 64.0],
+                scale,
+                large: true,
+                icon_scale: 1.0,
+            };
+            for step in 0..100 {
+                let player = Position {
+                    x: waypoint.x + step as f32 * 0.125,
+                    y: waypoint.y - step as f32 * 0.0625,
+                    z: 0.0,
+                };
+                let mut labels = Vec::new();
+                for (point, text) in [(checkpoint, "Checkpoint"), (waypoint, "Waypoint")] {
+                    let [x, y] = project_position(view, player, point);
+                    let text = wide(text);
+                    surface.label(
+                        [x + 11.0, y - 7.0],
+                        &text[..text.len() - 1],
+                        rgb(132, 209, 255),
+                        (view.clip, false),
+                        &mut labels,
+                    );
+                }
+                assert_eq!(labels.len(), visible, "scale {scale}, step {step}");
+            }
+        }
+        unsafe { SelectObject(surface.dc, old_font) };
+    }
+
+    #[test]
+    fn vertically_touching_labels_stay_visible_during_subpixel_motion() {
+        let surface = Surface::new(160, 96).unwrap();
+        let old_font = unsafe { SelectObject(surface.dc, surface.font) };
+        let text = wide("Waypoint");
+        let text = &text[..text.len() - 1];
+        for (gap, visible) in [(21.75, 1), (22.0, 2), (22.25, 2)] {
+            for step in 0..16 {
+                let y = 16.0 + step as f32 / 16.0;
+                let mut labels = Vec::new();
+                for y in [y, y + gap] {
+                    surface.label(
+                        [16.0, y],
+                        text,
+                        rgb(132, 209, 255),
+                        ([0, 0, 160, 96], false),
+                        &mut labels,
+                    );
+                }
+                assert_eq!(labels.len(), visible, "gap {gap}, step {step}");
+            }
+        }
+        unsafe { SelectObject(surface.dc, old_font) };
     }
 
     #[test]
