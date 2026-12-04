@@ -1658,6 +1658,10 @@ impl Render for View {
         let (status, indicator) = match status {
             ConnectionStatus::Connected => (lang.text("Подключено", "Connected"), ACCENT),
             ConnectionStatus::Connecting => (lang.text("Подключение…", "Connecting…"), ACCENT),
+            ConnectionStatus::Incompatible => (
+                lang.text("Клиент несовместим", "Unsupported client"),
+                SECONDARY_INK,
+            ),
             ConnectionStatus::Disconnected => {
                 (lang.text("Отключено", "Disconnected"), SECONDARY_INK)
             }

@@ -147,7 +147,7 @@ impl Default for Style {
 
 impl Default for Settings {
     fn default() -> Self {
-        let profile = serde_json::from_str(include_str!("../data/default-profile.json"))
+        let profile = serde_json::from_str(crate::resources::DEFAULT_PROFILE)
             .expect("bundled default profile must be valid JSON");
         Self::from_value(profile).expect("bundled default profile must contain valid settings")
     }
@@ -432,7 +432,7 @@ mod tests {
     fn fresh_install_uses_the_exported_profile() {
         let profile = Settings::from_source(Path::new("radar.json"), None).unwrap();
         let exported: serde_json::Value =
-            serde_json::from_str(include_str!("../data/default-profile.json")).unwrap();
+            serde_json::from_str(crate::resources::DEFAULT_PROFILE).unwrap();
         assert_eq!(profile.route_presets.active, Preset::Personal(0));
         let mut saved = serde_json::to_value(profile).unwrap();
         saved.as_object_mut().unwrap().remove("route_presets");

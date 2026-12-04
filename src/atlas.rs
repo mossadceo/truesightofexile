@@ -4,6 +4,8 @@ use std::{
     path::Path,
 };
 
+pub(crate) static BUNDLED_ATLAS: &[u8] = include_bytes!("../data/radar-icons.png");
+
 pub struct Atlas {
     rgba: Vec<u8>,
     width: usize,
@@ -16,7 +18,7 @@ impl Atlas {
     }
 
     pub fn bundled() -> Result<Self, Box<dyn std::error::Error>> {
-        Self::decode(&include_bytes!("../data/radar-icons.png")[..])
+        Self::decode(BUNDLED_ATLAS)
     }
 
     fn decode(input: impl Read) -> Result<Self, Box<dyn std::error::Error>> {

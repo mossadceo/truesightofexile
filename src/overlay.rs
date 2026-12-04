@@ -197,6 +197,7 @@ impl Overlay {
                 ..mem::zeroed()
             };
             if Shell_NotifyIconW(NIM_ADD, &icon) == 0 {
+                #[cfg(feature = "diagnostics")]
                 eprintln!("Could not add notification-area icon.");
             }
             Ok(Self {

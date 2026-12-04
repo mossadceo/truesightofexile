@@ -140,6 +140,7 @@ impl Live {
             .filter(|grid| !used.contains(grid))
     }
 
+    #[cfg(feature = "diagnostics")]
     pub(super) fn probe_outcomes(&self, game: &Game, nodes: &[Node]) {
         for (index, &grid) in self.committed.iter().enumerate().skip(1) {
             let Some(node) = nodes.iter().find(|node| node.grid == grid) else {

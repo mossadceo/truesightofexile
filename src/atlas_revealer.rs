@@ -1,3 +1,4 @@
+#[cfg(feature = "diagnostics")]
 use crate::{
     game::{Game, Session},
     overlay::Bounds,
@@ -75,6 +76,7 @@ pub struct Frame {
     pub marks: Vec<Mark>,
 }
 
+#[cfg(feature = "diagnostics")]
 pub fn probe(
     game: &Game,
     session: Session,

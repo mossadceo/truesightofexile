@@ -6507,14 +6507,16 @@ dependencies = [
 
 [[package]]
 name = "truesightofexile"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "embed-resource",
  "gpui-kit",
+ "hex",
  "png 0.17.16",
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "windows-sys 0.59.0",
 ]
 

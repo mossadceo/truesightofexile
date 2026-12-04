@@ -13,9 +13,9 @@ TrueSight Of Exile is a Windows Rust application with a native GPUI Kit settings
 
 Use Rust 1.95 or newer, the `x86_64-pc-windows-msvc` target, Visual Studio C++ Build Tools, and the Windows SDK. See the shader compiler setup for optimized builds. [README](README.md)
 
-- Finish every completed change by running `.\build.ps1` successfully. Launch and distribute only `dist/Truuesight.exe`. Use `target/` as the sole Cargo target directory.
+- Finish every completed change by running `.\build.ps1` successfully. Use `dist/tsoe.exe` for Release and `dist/dev/tsoe.exe` for local DEV diagnostics. Distribute only Release. Use `target/` as the sole Cargo target directory.
 - Run `cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target`. Add a filter such as `navigation::tests` to run a subset.
-- Launch `.\dist\Truuesight.exe --config .\target\diagnostics\radar.json` for desktop smoke tests. Set `"auto_connect": false` in the QA profile. Preserve user profiles, presets, and custom atlases during cleanup.
+- Launch `.\dist\tsoe.exe --config .\target\diagnostics\radar.json` for desktop smoke tests. Set `"auto_connect": false` in the QA profile. Preserve user profiles, presets, and custom atlases during cleanup.
 - For PoE2 updates, see [diagnostics in the README](README.md#poe2-diagnostics) before changing offsets, map state, or terrain anchors.
 
 ## Coding Style and Tests

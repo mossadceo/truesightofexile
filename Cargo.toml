@@ -1,8 +1,18 @@
 [package]
 name = "truesightofexile"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.95"
+
+[[bin]]
+name = "tsoe"
+path = "src/main.rs"
+
+[features]
+diagnostics = ["windows-sys/Win32_System_Console"]
+
+[profile.release]
+strip = "symbols"
 
 [profile.dev.package.truesightofexile]
 opt-level = 2
@@ -24,15 +34,16 @@ embed-resource = "3.0.12"
 
 [dependencies]
 gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets"] }
+hex = "0.4"
 raw-window-handle = "0.6"
 png = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
-    "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",

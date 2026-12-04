@@ -9,4 +9,7 @@
 *.pdb
 *.ilk
 *.dmp
+*.exp
+*.ipdb
+*.iobj
 node_modules/

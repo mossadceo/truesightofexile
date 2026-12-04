@@ -5,7 +5,7 @@ TrueSight Of Exile is a Windows x64 radar overlay for Path of Exile 2. It displa
 ## Download and run
 
 1. Download the Windows ZIP from the [latest release](https://github.com/mossadceo/truesightofexile/releases/latest).
-2. Extract it to a writable folder and run `Truuesight.exe`.
+2. Extract it to a writable folder and run `tsoe.exe`. For older releases, run the executable included in the archive.
 3. While the radar is active, press `F10` in game to open settings. You can change the hotkey in the window header.
 
 The executable includes the default icon atlas and settings. TrueSight Of Exile reads memory from the Path of Exile 2 client. Game patches may require a TrueSight Of Exile update to restore map and object detection.
@@ -29,17 +29,21 @@ Install Rust 1.95 or newer, Visual Studio Build Tools with the C++ components, a
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-msvc
-.\build.ps1
-.\dist\Truuesight.exe
+.\build.ps1 -Configuration Release
+.\dist\tsoe.exe
+.\build.ps1 -Configuration Dev
+.\dist\dev\tsoe.exe
 ```
 
-Run `.\build.ps1` after each completed change. The script builds the release in `target/` and copies the executable to `dist/Truuesight.exe`. Run the application from `dist/`. If it is already running, quit from the system tray before building so Windows can replace the executable.
+Release is the default for `.\build.ps1`. It builds with optimizations and strips debug symbols. DEV enables diagnostics and keeps debug symbols in Cargo's `target/` directory. Both use the same Radar and Atlas Revealer code. Quit from the tray before replacing a running executable, and run only one copy at a time.
+
+Both builds verify bundled assets at startup. When intentionally editing a bundled asset, update its SHA-256 in `src/resources.rs` and run the resource tests. Hash text assets with LF line endings and binary assets as-is.
 
 Keep temporary captures and QA output under `target/diagnostics/`. After testing, reclaim disk space by removing `target/debug/`, `target/release/`, and `target/x86_64-pc-windows-msvc/`. Keep `target/diagnostics/` if it holds profiles or tools you still need, and keep the SDK and compiler outside the repository.
 
 ## Settings
 
-TrueSight Of Exile stores `radar.json` alongside the executable. To use an existing profile in the repository root, run `.\dist\Truuesight.exe --config .\radar.json`. The first launch uses built-in defaults and the built-in icon atlas when there is no profile. To use a custom atlas, place `radar-icons.png` next to the profile or executable.
+TrueSight Of Exile stores `radar.json` alongside the executable, so Release and DEV have separate defaults. Release continues to use the existing `dist/radar.json` after the executable rename. To use an existing profile in the repository root, run `.\dist\tsoe.exe --config .\radar.json`. The first launch uses built-in defaults and the built-in icon atlas when there is no profile. To use a custom atlas, place `radar-icons.png` next to the profile or executable.
 
 The **Routes** tab lets you switch between built-in and personal presets. A personal preset stores which routes are enabled and how their paths are drawn. You can export personal presets to JSON and import them from a file. Each import adds a separate preset.
 
@@ -55,22 +59,26 @@ Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** ta
 
 ## PoE2 diagnostics
 
-To check TrueSight Of Exile after a game patch, load a character into an area outside town and run the diagnostic commands in PowerShell. The application prints the results and exits.
+Both builds allow only approved PoE2 client executables. The client SHA-256 is checked before offset-based reads. An unrecognized build leaves the settings window available and reports **Unsupported client** in the connection status. The initial allowlist in `src/game.rs` covers the Steam client from build `26744644`. Other binaries, including other distribution variants, need their own validated entries.
+
+Run the following DEV commands in PowerShell. `--client-build` prints the running client's SHA-256 without reading game state. For a new patch, use a local DEV build to qualify a candidate hash with the offset and signature checks, then verify Radar and Atlas Revealer in game before adding the hash to a Release build. Load a character into an area outside town for the Radar probes.
 
 ```powershell
-.\dist\Truuesight.exe --probe --config .\radar.json | Out-Host
-.\dist\Truuesight.exe --tiles --config .\radar.json | Out-Host
-.\dist\Truuesight.exe --default-config | Out-Host
+.\dist\dev\tsoe.exe --client-build | Out-Host
+.\dist\dev\tsoe.exe --probe --config .\radar.json | Out-Host
+.\dist\dev\tsoe.exe --tiles --config .\radar.json | Out-Host
+.\dist\dev\tsoe.exe --default-config | Out-Host
 ```
 
 The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
 
-With the Endgame Atlas open, run `.\dist\Truuesight.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch.
+With the Endgame Atlas open, run `.\dist\dev\tsoe.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch. Launch DEV from PowerShell to see connection outcomes, profile or icon-atlas errors, and Radar scene summaries while the app runs.
 
 Run the tests and check formatting.
 
 ```powershell
-cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target
+cargo +stable-x86_64-pc-windows-msvc test --locked --features diagnostics --target x86_64-pc-windows-msvc --target-dir target
+cargo +stable-x86_64-pc-windows-msvc test --locked --release --target x86_64-pc-windows-msvc --target-dir target
 cargo fmt --check
 ```
 

@@ -22,6 +22,12 @@ pub fn game_window() -> Option<HWND> {
     (!window.is_null()).then_some(window)
 }
 
+pub fn window_pid(window: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pid
+}
+
 struct Handle(HANDLE);
 
 // ReadProcessMemory and CloseHandle operate on a process-wide kernel handle.
@@ -49,9 +55,7 @@ impl Memory {
         }
     }
 
-    pub fn open(window: HWND) -> io::Result<(Self, usize, Vec<u8>)> {
-        let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pub fn open(pid: u32) -> io::Result<(Self, usize, Vec<u8>)> {
         let handle =
             unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {

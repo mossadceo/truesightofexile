@@ -1,5 +1,5 @@
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use windows_sys::Win32::Foundation::HWND;
 
 use crate::{
     memory::{Memory, dword, pointer, word},
@@ -127,6 +127,7 @@ pub struct Session {
 #[derive(Default)]
 pub struct Area {
     pub code: String,
+    #[cfg(feature = "diagnostics")]
     pub name: String,
     pub hub: bool,
 }
@@ -143,9 +144,38 @@ pub struct Game {
     rotation: Option<([u8; 9], [u8; 27])>,
 }
 
+// Offset tables are qualified against these exact client images.
+const SUPPORTED_CLIENTS: &[&str] =
+    &["dfc10ef7e4e4411df7418779c5467d804def225e80814be6ee88f96cbd10dcca"];
+
+#[derive(Debug)]
+pub struct UnsupportedClient(pub(crate) String);
+
+impl std::fmt::Display for UnsupportedClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unsupported PoE2 client build (SHA-256 {})", self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedClient {}
+
+pub fn client_digest(image: &[u8]) -> String {
+    hex::encode(Sha256::digest(image))
+}
+
+fn require_supported_client(image: &[u8]) -> Result<(), UnsupportedClient> {
+    let digest = client_digest(image);
+    if SUPPORTED_CLIENTS.contains(&digest.as_str()) {
+        Ok(())
+    } else {
+        Err(UnsupportedClient(digest))
+    }
+}
+
 impl Game {
-    pub fn attach(window: HWND) -> Result<Self, Box<dyn std::error::Error>> {
-        let (mem, base, image) = Memory::open(window)?;
+    pub fn attach(pid: u32) -> Result<Self, Box<dyn std::error::Error>> {
+        let (mem, base, image) = Memory::open(pid)?;
+        require_supported_client(&image)?;
         let (rva, _) = signature(&image, STATES_PATTERN, 3, 3)
             .ok_or("Game state signature missing or ambiguous")?;
         let rotation =
@@ -207,6 +237,7 @@ impl Game {
                 .is_some()
     }
 
+    #[cfg(feature = "diagnostics")]
     pub fn tile_paths(&self, session: Session) -> Option<Vec<String>> {
         let tiles = self.tile_data(session)?;
         let files: HashSet<_> = tiles
@@ -238,10 +269,15 @@ impl Game {
             .into_iter()
             .try_fold(world, |address, offset| self.mem.pointer(address + offset))?;
         let code = self.mem.utf16(self.mem.pointer(row)?, 64)?;
-        let name = self.mem.utf16(self.mem.pointer(row + 8)?, 128)?;
+        let _name = self.mem.utf16(self.mem.pointer(row + 8)?, 128)?;
         let town = self.mem.array::<1>(row + WORLD_AREA_IS_TOWN)? == [1];
         let hub = is_hub(&code, town);
-        (!code.is_empty()).then_some(Area { code, name, hub })
+        (!code.is_empty()).then_some(Area {
+            code,
+            #[cfg(feature = "diagnostics")]
+            name: _name,
+            hub,
+        })
     }
 
     pub fn position(&self, render: usize) -> Option<Position> {
@@ -432,7 +468,7 @@ impl Game {
     ) -> Vec<Point> {
         let cols = grid.width / TILE_CELLS;
         let mut catalog: HashMap<String, Vec<(u8, u8, &str)>> = HashMap::new();
-        for line in include_str!("../data/landmarks.tsv").lines() {
+        for line in crate::resources::LANDMARKS.lines() {
             let [area, path, x, y, label] = line.split('\t').collect::<Vec<_>>()[..] else {
                 continue;
             };
@@ -447,7 +483,7 @@ impl Game {
             }
         }
         let mut paths = HashMap::new();
-        let arena_anchors: HashMap<_, _> = include_str!("../data/terrain-anchors.tsv")
+        let arena_anchors: HashMap<_, _> = crate::resources::TERRAIN_ANCHORS
             .lines()
             .filter_map(|line| {
                 let [path, x, y, style] = line.split('\t').collect::<Vec<_>>()[..] else {
@@ -1051,6 +1087,11 @@ fn signature(image: &[u8], signature: &str, first: usize, second: usize) -> Opti
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unknown_client_image_fails_compatibility_check() {
+        assert!(super::require_supported_client(b"unknown client build").is_err());
+    }
+
     #[test]
     fn moving_point_can_update_between_scans_and_rejects_reused_entities() {
         use super::*;
