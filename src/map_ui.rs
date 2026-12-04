@@ -16,15 +16,10 @@ pub struct View {
 
 impl Game {
     pub fn passive_tree_visible(&self, session: Session) -> bool {
-        [IN_GAME_UI, IN_GAME_CONTROLLER_UI]
-            .into_iter()
-            .any(|offset| {
-                self.mem
-                    .pointer(session.state + offset)
-                    .and_then(|root| self.child(root, PASSIVE_TREE_PANEL))
-                    .and_then(|panel| self.child(panel, PASSIVE_TREE_NODES))
-                    .is_some_and(|nodes| self.ui_visibility(nodes) == Some(true))
-            })
+        self.mem
+            .pointer(session.state + IN_GAME_UI)
+            .and_then(|root| self.child(root, PASSIVE_TREE_PANEL))
+            .is_some_and(|panel| self.ui_visibility(panel) == Some(true))
     }
 
     pub fn map_view(

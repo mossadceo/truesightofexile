@@ -1197,19 +1197,15 @@ mod tests {
             map_children.as_ptr_range().end as usize,
             map_children.as_ptr_range().end as usize,
         ]);
-        let mut passive_nodes = [0_usize; UI_FLAGS / 8 + 1];
-        passive_nodes[1] = passive_nodes.as_ptr() as usize;
-        let passive_children = [0, 0, passive_nodes.as_ptr() as usize];
-        let mut passive_panel = [0_usize; UI_CHILDREN / 8 + 3];
+        let mut passive_panel = [0_usize; UI_FLAGS / 8 + 1];
         passive_panel[1] = passive_panel.as_ptr() as usize;
-        passive_panel[UI_CHILDREN / 8..].copy_from_slice(&[
-            passive_children.as_ptr() as usize,
-            passive_children.as_ptr_range().end as usize,
-            passive_children.as_ptr_range().end as usize,
-        ]);
-        let mut children = [0_usize; PASSIVE_TREE_PANEL + 1];
+        let mut adjacent_panel = [0_usize; UI_FLAGS / 8 + 1];
+        adjacent_panel[1] = adjacent_panel.as_ptr() as usize;
+        adjacent_panel[UI_FLAGS / 8] = 0x5626f5;
+        let mut children = [0_usize; 25];
         children[MAP_VIEWPORTS] = maps.as_ptr() as usize;
-        children[PASSIVE_TREE_PANEL] = passive_panel.as_ptr() as usize;
+        children[23] = passive_panel.as_ptr() as usize;
+        children[24] = adjacent_panel.as_ptr() as usize;
         let mut ui = [0_usize; UI_CHILDREN / 8 + 3];
         ui[UI_CHILDREN / 8..].copy_from_slice(&[
             children.as_ptr() as usize,
@@ -1253,9 +1249,9 @@ mod tests {
                 expected
             );
         }
-        for (flags, expected) in [(0, false), (0x800, true), (0, false)] {
-            passive_nodes[UI_FLAGS / 8] = flags;
-            std::hint::black_box((&passive_nodes, &passive_panel, &passive_children));
+        for (flags, expected) in [(0x5626f5, false), (0x562ef5, true), (0x5626f5, false)] {
+            passive_panel[UI_FLAGS / 8] = flags;
+            std::hint::black_box((&passive_panel, &adjacent_panel));
             assert_eq!(game.passive_tree_visible(session), expected);
         }
     }
