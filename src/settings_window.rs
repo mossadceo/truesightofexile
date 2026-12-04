@@ -12,7 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     collections::BTreeMap,
     io, mem,
-    os::windows::ffi::OsStringExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     ptr,
     sync::{Arc, Mutex},
@@ -21,6 +21,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    Storage::FileSystem::{MoveFileExW, ReplaceFileW},
     System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::*,
 };
@@ -155,7 +156,9 @@ struct State {
     profile_status: String,
     pending: Option<Settings>,
     reloaded: Option<Settings>,
-    dirty: Option<(Instant, Settings)>,
+    dirty: Option<(Option<Instant>, Arc<Settings>)>,
+    save_job: Option<(Arc<Settings>, std::thread::JoinHandle<io::Result<Vec<u8>>>)>,
+    closing: bool,
     source: Option<Vec<u8>>,
     unavailable_hotkey: Option<String>,
     overlay_game: usize,
@@ -265,6 +268,8 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                         pending: None,
                         reloaded: None,
                         dirty: None,
+                        save_job: None,
+                        closing: false,
                         source,
                         unavailable_hotkey: None,
                         overlay_game: 0,
@@ -435,6 +440,9 @@ impl Editor {
         change: impl FnOnce(&mut crate::atlas_revealer::settings::AtlasSettings),
     ) {
         let mut shared = self.shared.lock().unwrap();
+        if shared.closing {
+            return;
+        }
         let Some(mut settings) = shared.current.clone() else {
             return;
         };
@@ -532,7 +540,7 @@ impl Editor {
     }
     pub fn publish(&self, settings: Settings) -> bool {
         let mut state = self.shared.lock().unwrap();
-        if state.reloaded.is_some() {
+        if state.closing || state.reloaded.is_some() {
             return false;
         }
         stage_settings(&mut state, settings);
@@ -541,35 +549,69 @@ impl Editor {
 
     pub fn poll_settings(&self, now: Instant) -> Option<Settings> {
         let mut state = self.shared.lock().unwrap();
-        if let Some((due, _)) = &mut state.dirty
-            && now >= *due
+        if state
+            .save_job
+            .as_ref()
+            .is_some_and(|(_, job)| job.is_finished())
         {
-            *due = now + Duration::from_secs(1);
-            let message = match self.persist(&mut state) {
+            let (settings, job) = state.save_job.take().unwrap();
+            let message = match apply_save(&mut state, &settings, join_save(job)) {
+                Ok(()) if state.dirty.is_some() => state.profile_status.clone(),
                 Ok(()) => state
                     .language
                     .text("Изменения сохранены", "Changes saved")
                     .into(),
-                Err(error) => format!(
-                    "{}: {error}",
-                    state.language.text("Ошибка сохранения", "Save failed")
-                ),
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && let Some((due, _)) = &mut state.dirty
+                    {
+                        *due = None;
+                    }
+                    format!(
+                        "{}: {error}",
+                        state.language.text("Ошибка сохранения", "Save failed")
+                    )
+                }
             };
             if state.profile_status != message {
                 state.profile_status = message;
                 state.revision += 1;
             }
         }
+        if state.save_job.is_none()
+            && let Some((due, settings)) = &mut state.dirty
+            && due.is_some_and(|time| now >= time)
+        {
+            *due = Some(now + Duration::from_secs(1));
+            let settings = Arc::clone(settings);
+            let snapshot = Arc::clone(&settings);
+            let path = Arc::clone(&self.path);
+            let expected = state.source.clone();
+            let job = std::thread::spawn(move || save(&path, &snapshot, expected.as_deref()));
+            state.save_job = Some((settings, job));
+        }
         state.pending.take()
     }
 
     fn flush(&self) -> Option<String> {
-        let mut state = self.shared.lock().unwrap();
-        let error = self.persist(&mut state).err()?;
-        let (_, settings) = state.dirty.as_ref()?;
-        let lang = state.language;
+        let job = {
+            let mut state = self.shared.lock().unwrap();
+            state.closing = true;
+            state.save_job.take()
+        };
+        if let Some((settings, job)) = job {
+            let result = join_save(job);
+            let mut state = self.shared.lock().unwrap();
+            let _ = apply_save(&mut state, &settings, result);
+        }
+        let (settings, expected, lang) = {
+            let state = self.shared.lock().unwrap();
+            let (_, settings) = state.dirty.as_ref()?;
+            (Arc::clone(settings), state.source.clone(), state.language)
+        };
+        let error = save(self.path(), &settings, expected.as_deref()).err()?;
         let failed = lang.text("Ошибка сохранения", "Save failed");
-        Some(match recovery_copy(settings) {
+        Some(match recovery_copy(&settings) {
             Ok(path) => format!(
                 "{failed}: {error}\n{}: {}",
                 lang.text("Копия изменений", "Recovery copy"),
@@ -587,16 +629,20 @@ impl Editor {
         })
     }
 
-    fn persist(&self, state: &mut State) -> io::Result<()> {
-        if let Some((_, settings)) = &state.dirty {
-            state.source = Some(save(self.path(), settings, state.source.as_deref())?);
-            state.dirty = None;
-        }
-        Ok(())
-    }
-
     pub fn reload(&self, force: bool) -> Result<Option<Settings>, Box<dyn std::error::Error>> {
         let mut state = self.shared.lock().unwrap();
+        if state.save_job.is_some() {
+            if force {
+                return Err(state
+                    .language
+                    .text(
+                        "Дождитесь завершения сохранения и повторите загрузку.",
+                        "Wait for the current save to finish, then reload again.",
+                    )
+                    .into());
+            }
+            return Ok(None);
+        }
         if state.dirty.is_some() && !force {
             return Ok(None);
         }
@@ -801,11 +847,35 @@ impl Editor {
     }
 }
 
+fn join_save(job: std::thread::JoinHandle<io::Result<Vec<u8>>>) -> io::Result<Vec<u8>> {
+    job.join()
+        .map_err(|_| io::Error::other("Profile save worker stopped unexpectedly"))?
+}
+
+fn apply_save(
+    state: &mut State,
+    settings: &Arc<Settings>,
+    result: io::Result<Vec<u8>>,
+) -> io::Result<()> {
+    state.source = Some(result?);
+    if state
+        .dirty
+        .as_ref()
+        .is_some_and(|(_, current)| Arc::ptr_eq(current, settings))
+    {
+        state.dirty = None;
+    }
+    Ok(())
+}
+
 fn stage_settings(state: &mut State, settings: Settings) {
     state.pending = Some(settings.clone());
     state.current = Some(settings.clone());
     state.language = settings.language;
-    state.dirty = Some((Instant::now() + Duration::from_millis(180), settings));
+    state.dirty = Some((
+        Some(Instant::now() + Duration::from_millis(180)),
+        Arc::new(settings),
+    ));
     state.profile_status = state
         .language
         .text("Изменения применены", "Changes applied")
@@ -888,29 +958,36 @@ fn fit_axis(desired: i32, size: i32, start: i32, end: i32) -> i32 {
 }
 
 fn save(path: &Path, profile: &Settings, expected: Option<&[u8]>) -> io::Result<Vec<u8>> {
-    let check_source = || {
-        if Settings::profile_source(path)?.as_deref() != expected {
-            return Err(io::Error::other(profile.language.text(
-                "Файл изменён на диске. Перечитайте настройки через меню в трее.",
-                "The profile changed on disk. Reload settings from the tray menu.",
-            )));
-        }
-        Ok(())
-    };
+    let conflict = profile.language.text(
+        "Файл изменён на диске. Перечитайте настройки через меню в трее.",
+        "The profile changed on disk. Reload settings from the tray menu.",
+    );
     let mut bytes = serde_json::to_vec_pretty(profile)?;
     bytes.push(b'\n');
-    write_checked(path, &bytes, check_source)?;
+    write_checked(path, &bytes, expected, conflict, profile.language)?;
     Ok(bytes)
 }
 
 fn write_checked(
     path: &Path,
     bytes: &[u8],
-    check_source: impl Fn() -> io::Result<()>,
+    expected: Option<&[u8]>,
+    conflict: &str,
+    lang: Language,
 ) -> io::Result<()> {
     use std::{fs::OpenOptions, io::Write};
+    let check_source = || {
+        if Settings::profile_source(path)?.as_deref() != expected {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, conflict));
+        }
+        Ok(())
+    };
     check_source()?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = path.with_extension(format!("{}-{time}.tmp", std::process::id()));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -920,13 +997,75 @@ fn write_checked(
         file.sync_all()?;
         drop(file);
         check_source()?;
-        std::fs::rename(&temp, path)?;
-        Ok(())
+        replace_checked(path, &temp, expected, lang)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(temp);
     }
     result
+}
+
+fn replace_checked(
+    path: &Path,
+    temp: &Path,
+    expected: Option<&[u8]>,
+    lang: Language,
+) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()?;
+    let path = parent.join(
+        path.file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
+    );
+    let temp = parent.join(
+        temp.file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
+    );
+    let path_wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let temp_wide: Vec<_> = temp.as_os_str().encode_wide().chain([0]).collect();
+    let Some(expected) = expected else {
+        return if unsafe { MoveFileExW(temp_wide.as_ptr(), path_wide.as_ptr(), 0) } != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        };
+    };
+    // Keep the displaced bytes if another editor writes after the final check.
+    let backup = temp.with_extension("backup.json");
+    let backup_wide: Vec<_> = backup.as_os_str().encode_wide().chain([0]).collect();
+    if unsafe {
+        ReplaceFileW(
+            path_wide.as_ptr(),
+            temp_wide.as_ptr(),
+            backup_wide.as_ptr(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::other(format!("{error} ({})", backup.display())));
+    }
+    if std::fs::read(&backup).is_ok_and(|displaced| displaced == expected) {
+        let _ = std::fs::remove_file(backup);
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} {}",
+                lang.text(
+                    "Внешние изменения сохранены в копии:",
+                    "External changes were preserved in:"
+                ),
+                backup.display()
+            ),
+        ))
+    }
 }
 
 fn export_preset(path: &Path, profile: &Path, bytes: &[u8], lang: Language) -> io::Result<()> {
@@ -963,15 +1102,16 @@ fn export_preset(path: &Path, profile: &Path, bytes: &[u8], lang: Language) -> i
         ));
     }
     let expected = Settings::profile_source(path)?;
-    write_checked(path, bytes, || {
-        if Settings::profile_source(path)? != expected {
-            return Err(io::Error::other(lang.text(
-                "Файл экспорта изменился. Выберите путь снова.",
-                "The export file changed. Choose the path again.",
-            )));
-        }
-        Ok(())
-    })
+    write_checked(
+        path,
+        bytes,
+        expected.as_deref(),
+        lang.text(
+            "Файл экспорта изменился. Выберите путь снова.",
+            "The export file changed. Choose the path again.",
+        ),
+        lang,
+    )
 }
 
 fn recovery_copy(profile: &Settings) -> io::Result<PathBuf> {
@@ -1025,6 +1165,8 @@ mod tests {
                 pending: None,
                 reloaded: None,
                 dirty: None,
+                save_job: None,
+                closing: false,
                 source,
                 unavailable_hotkey: None,
                 overlay_game: 0,
@@ -1104,6 +1246,66 @@ mod tests {
         assert_eq!(fit_axis(-50, 640, 0, 1050), 0);
         assert_eq!(fit_axis(10, 640, 0, 600), 0);
     }
+    fn wait_for_autosave(editor: &Editor) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while editor
+            .shared
+            .lock()
+            .unwrap()
+            .save_job
+            .as_ref()
+            .is_some_and(|(_, job)| !job.is_finished())
+        {
+            assert!(Instant::now() < deadline, "autosave did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        editor.poll_settings(Instant::now());
+    }
+
+    #[test]
+    fn completed_autosave_keeps_edits_made_while_writing() {
+        let editor = editor(Default::default(), None);
+        editor.publish(Settings {
+            contour: false,
+            ..Settings::default()
+        });
+        let saved = {
+            let state = editor.shared.lock().unwrap();
+            std::sync::Arc::clone(&state.dirty.as_ref().unwrap().1)
+        };
+        editor.publish(Settings {
+            contour: true,
+            ..Settings::default()
+        });
+        let mut state = editor.shared.lock().unwrap();
+        super::apply_save(&mut state, &saved, Ok(b"first save".to_vec())).unwrap();
+        assert_eq!(state.source.as_deref(), Some(b"first save".as_slice()));
+        assert!(state.dirty.as_ref().unwrap().1.contour);
+    }
+
+    #[test]
+    fn replacement_preserves_a_late_external_edit() {
+        let dir = std::path::Path::new("target/diagnostics");
+        std::fs::create_dir_all(dir).unwrap();
+        let profile = dir.join(format!("late-profile-{}.json", std::process::id()));
+        let staged = profile.with_extension("tmp");
+        let backup = staged.with_extension("backup.json");
+        std::fs::write(&profile, b"external edit").unwrap();
+        std::fs::write(&staged, b"editor changes").unwrap();
+
+        let error =
+            super::replace_checked(&profile, &staged, Some(b"expected"), Language::En).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(backup.file_name().unwrap().to_str().unwrap())
+        );
+        assert_eq!(std::fs::read(&profile).unwrap(), b"editor changes");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"external edit");
+        std::fs::remove_file(profile).unwrap();
+        std::fs::remove_file(backup).unwrap();
+    }
+
     #[test]
     fn failed_autosave_recovers_at_shutdown() {
         let folder =
@@ -1115,6 +1317,7 @@ mod tests {
             ..Settings::default()
         });
         editor.poll_settings(Instant::now() + Duration::from_secs(1));
+        wait_for_autosave(&editor);
         assert!(editor.presentation().1.contains("Ошибка сохранения"));
         std::fs::create_dir(&folder).unwrap();
         assert!(editor.flush().is_none());
@@ -1146,9 +1349,12 @@ mod tests {
 
         let applied = editor.poll_settings(Instant::now() + Duration::from_secs(1));
         assert!(!applied.unwrap().contour);
+        wait_for_autosave(&editor);
         assert!(Settings::read(&path).unwrap().contour);
         assert!(!Settings::read(&path).unwrap().hide_hubs);
         assert!(editor.reload(false).unwrap().is_none());
+        editor.poll_settings(Instant::now() + Duration::from_secs(10));
+        assert!(editor.shared.lock().unwrap().save_job.is_none());
         let reloaded = editor.reload(true).unwrap().unwrap();
         assert!(!reloaded.hide_hubs);
 
@@ -1180,6 +1386,7 @@ mod tests {
         assert!(!published.unwrap().contour);
         assert!(!path.exists());
         editor.poll_settings(now + Duration::from_secs(1));
+        wait_for_autosave(&editor);
         assert!(!Settings::read(&path).unwrap().contour);
         std::fs::remove_file(path).unwrap();
     }

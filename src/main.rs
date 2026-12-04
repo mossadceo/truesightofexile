@@ -210,7 +210,8 @@ fn run_radar(
             if reload || settings.atlas != profile.atlas {
                 atlas = load_atlas(&profile, &config);
             }
-            let routes_changed = settings.routes != profile.routes
+            let routes_changed = settings.show_routes != profile.show_routes
+                || settings.routes != profile.routes
                 || profile.styles.iter().any(|(key, style)| {
                     let old = settings.style(key);
                     (old.path, old.show, old.size == 0, old.color)
@@ -300,9 +301,27 @@ fn run_radar(
             continue;
         }
 
+        let atlas_session = settings
+            .atlas_revealer
+            .enabled
+            .then(|| game.session())
+            .flatten();
+        let checked_session = atlas_session.or(area_session);
+        if checked_session
+            .is_some_and(|session| game.passive_tree_visible(session) && game.is_current(session))
+        {
+            overlay.hide();
+            last_frame = None;
+            atlas_frame = None;
+            atlas_scene.invalidate_picture();
+            editor.set_ritual(None);
+            std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
+            continue;
+        }
+
         if settings.atlas_revealer.enabled
             && let Some(bounds) = overlay::game_bounds(window)
-            && let Some(session) = game.session()
+            && let Some(session) = atlas_session
             && let Some(frame) = atlas_scene.frame(
                 game,
                 session,
@@ -388,7 +407,10 @@ fn run_radar(
 
         let frame = scene.as_mut().and_then(|scene| {
             let bounds = overlay::game_bounds(window)?;
-            if !game.is_current(scene.session) {
+            if !game.is_current(scene.session)
+                || (checked_session != Some(scene.session)
+                    && game.passive_tree_visible(scene.session))
+            {
                 return None;
             }
             let memory = area_memory(&mut remembered, scene.session.hash);
@@ -760,6 +782,12 @@ impl Scene {
         now: Instant,
     ) -> bool {
         let mut updated = false;
+        if !settings.show_routes {
+            self.job = None;
+            self.cached.clear();
+            updated = !self.routes.is_empty();
+            self.routes.clear();
+        }
         if let Some(job) = &self.job {
             match job.try_recv() {
                 Ok(batch) => {
@@ -812,6 +840,9 @@ impl Scene {
         if self.select(player, settings, &memory.reached) {
             self.routes.clear();
             updated = true;
+        }
+        if !settings.show_routes {
+            return updated;
         }
         let selected = self.selected;
         let mut targets: Vec<_> = self
@@ -1096,6 +1127,22 @@ mod tests {
         );
         assert!(scene.job.is_none());
         assert!(scene.routes.is_empty());
+
+        settings.show_routes = false;
+        settings.routes.multiple = true;
+        settings.routes.hide_reached = true;
+        settings.routes.reached_distance = 1;
+        let target = scene.points.last().unwrap();
+        let (position, id) = (target.position, target.id);
+        assert!(!memory.reached.contains(&id));
+        scene.update_routes(
+            position,
+            &mut memory,
+            &settings,
+            now + Duration::from_secs(6),
+        );
+        assert!(memory.reached.contains(&id));
+        assert!(scene.job.is_none());
     }
 
     #[test]

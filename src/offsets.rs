@@ -35,6 +35,9 @@ pub const GRID_TO_WORLD: f32 = 250.0 / TILE_CELLS as f32;
 pub const TILE_CELLS: usize = 23;
 
 pub const MAP_VIEWPORTS: usize = 6;
+// GameHelper2 ImportantUiElements.PassiveSkillTreeNodesChildPath.
+pub const PASSIVE_TREE_PANEL: usize = 24;
+pub const PASSIVE_TREE_NODES: usize = 2;
 pub const UI_CHILDREN: usize = 0x10;
 pub const UI_PARENT: usize = 0xb8;
 pub const UI_POSITION: usize = 0x100;

@@ -1187,8 +1187,29 @@ mod tests {
 
         let mut maps = [0_usize; UI_FLAGS / 8 + 1];
         maps[1] = maps.as_ptr() as usize;
-        let mut children = [0_usize; MAP_VIEWPORTS + 1];
+        let mut large = [0_usize; UI_FLAGS / 8 + 1];
+        let mut small = [0_usize; UI_FLAGS / 8 + 1];
+        large[1] = large.as_ptr() as usize;
+        small[1] = small.as_ptr() as usize;
+        let map_children = [large.as_ptr() as usize, small.as_ptr() as usize];
+        maps[UI_CHILDREN / 8..UI_CHILDREN / 8 + 3].copy_from_slice(&[
+            map_children.as_ptr() as usize,
+            map_children.as_ptr_range().end as usize,
+            map_children.as_ptr_range().end as usize,
+        ]);
+        let mut passive_nodes = [0_usize; UI_FLAGS / 8 + 1];
+        passive_nodes[1] = passive_nodes.as_ptr() as usize;
+        let passive_children = [0, 0, passive_nodes.as_ptr() as usize];
+        let mut passive_panel = [0_usize; UI_CHILDREN / 8 + 3];
+        passive_panel[1] = passive_panel.as_ptr() as usize;
+        passive_panel[UI_CHILDREN / 8..].copy_from_slice(&[
+            passive_children.as_ptr() as usize,
+            passive_children.as_ptr_range().end as usize,
+            passive_children.as_ptr_range().end as usize,
+        ]);
+        let mut children = [0_usize; PASSIVE_TREE_PANEL + 1];
         children[MAP_VIEWPORTS] = maps.as_ptr() as usize;
+        children[PASSIVE_TREE_PANEL] = passive_panel.as_ptr() as usize;
         let mut ui = [0_usize; UI_CHILDREN / 8 + 3];
         ui[UI_CHILDREN / 8..].copy_from_slice(&[
             children.as_ptr() as usize,
@@ -1217,13 +1238,25 @@ mod tests {
         });
         let settings = Settings::default();
         std::hint::black_box((&state, &ui, &children));
-        for (flags, expected) in [(0x800, cached), (0, None), (0x800, cached)] {
-            maps[UI_FLAGS / 8] = flags;
-            std::hint::black_box(&maps);
+        large[UI_FLAGS / 8] = 0x800;
+        for (container, large_flags, expected) in [
+            (0x800, 0x800, cached),
+            (0, 0x800, None),
+            (0x800, 0, None),
+            (0x800, 0x800, cached),
+        ] {
+            maps[UI_FLAGS / 8] = container;
+            large[UI_FLAGS / 8] = large_flags;
+            std::hint::black_box((&maps, &large, &small, &map_children));
             assert_eq!(
                 game.map_view(session, 1920, 1080, &settings, cached),
                 expected
             );
+        }
+        for (flags, expected) in [(0, false), (0x800, true), (0, false)] {
+            passive_nodes[UI_FLAGS / 8] = flags;
+            std::hint::black_box((&passive_nodes, &passive_panel, &passive_children));
+            assert_eq!(game.passive_tree_visible(session), expected);
         }
     }
 

@@ -40,9 +40,10 @@ impl Atlas {
         }
         let mut input = vec![0; reader.output_buffer_size()];
         let info = reader.next_frame(&mut input)?;
-        let data = &input[..info.buffer_size()];
+        input.truncate(info.buffer_size());
+        let data = input.as_slice();
         let rgba = match info.color_type {
-            png::ColorType::Rgba => data.to_vec(),
+            png::ColorType::Rgba => input,
             png::ColorType::Rgb => data
                 .as_chunks::<3>()
                 .0

@@ -15,6 +15,18 @@ pub struct View {
 }
 
 impl Game {
+    pub fn passive_tree_visible(&self, session: Session) -> bool {
+        [IN_GAME_UI, IN_GAME_CONTROLLER_UI]
+            .into_iter()
+            .any(|offset| {
+                self.mem
+                    .pointer(session.state + offset)
+                    .and_then(|root| self.child(root, PASSIVE_TREE_PANEL))
+                    .and_then(|panel| self.child(panel, PASSIVE_TREE_NODES))
+                    .is_some_and(|nodes| self.ui_visibility(nodes) == Some(true))
+            })
+    }
+
     pub fn map_view(
         &self,
         session: Session,
@@ -50,14 +62,21 @@ impl Game {
         if self.ui_visibility(maps) == Some(false) {
             return None;
         }
-        self.project_map(
-            views,
-            width,
-            height,
-            settings,
-            previous.is_some_and(|view| view.large),
-        )
-        .or(previous)
+        let visibility = views.map(|view| view.and_then(|view| self.ui_visibility(view)));
+        if visibility == [Some(false), Some(false)] {
+            return None;
+        }
+        let large_visible = visibility[0] == Some(true)
+            || (visibility[0].is_none()
+                && visibility[1] != Some(true)
+                && previous.is_some_and(|view| view.large));
+        self.project_map(views, width, height, settings, large_visible)
+            .or_else(|| {
+                previous.filter(|view| {
+                    let index = if view.large { 0 } else { 1 };
+                    visibility[index] != Some(false)
+                })
+            })
     }
 
     fn project_map(
@@ -66,13 +85,9 @@ impl Game {
         width: i32,
         height: i32,
         settings: &Settings,
-        last_large: bool,
+        large_visible: bool,
     ) -> Option<View> {
-        let large = large?;
-        let small = small?;
-        let large_visible = self.ui_visibility(large) == Some(true)
-            || (self.ui_visibility(small) != Some(true) && last_large);
-        let map = if large_visible { large } else { small };
+        let map = if large_visible { large? } else { small? };
 
         let data = self.mem.array::<{ MAP_ZOOM + 4 }>(map)?;
         let shift = [
