@@ -18,6 +18,10 @@ pub struct AtlasSettings {
     pub show_badges: bool,
     pub show_counts: bool,
     pub show_content: bool,
+    pub show_hideout_rewards: bool,
+    #[serde(skip_serializing)]
+    pub hideout_reward_filter: Vec<String>,
+    pub(crate) hideout_rules: super::rewards::Filter,
     pub show_index: bool,
     pub show_icons: bool,
     pub icon_size: f32,
@@ -68,6 +72,7 @@ pub enum GroupKind {
     Mirror,
     Named,
     Custom,
+    PlayerHideouts,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -119,6 +124,9 @@ impl Default for AtlasSettings {
             show_badges: true,
             show_counts: false,
             show_content: true,
+            show_hideout_rewards: true,
+            hideout_reward_filter: Vec::new(),
+            hideout_rules: super::rewards::Filter::default(),
             show_index: false,
             show_icons: false,
             icon_size: 48.0,

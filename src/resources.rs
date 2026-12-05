@@ -33,7 +33,7 @@ pub fn verify() -> std::io::Result<()> {
         (
             "landmarks.tsv",
             LANDMARKS,
-            "72359896664752bef01332710b7d5a8750189ff60544c6b772068ce818e8f09d",
+            "6ab741a76017f1dafd1406a4e07cd91b0cda647e88830cc62a8df6f6afe6442b",
         ),
         (
             "terrain-anchors.tsv",

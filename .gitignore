@@ -3,6 +3,8 @@
 /radar-icons.png
 /radar.json
 /dev-radar.json
+*.hideouts.json
+*.hideouts.*.recovery.json
 *.log
 *.tmp
 *.exe

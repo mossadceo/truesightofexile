@@ -5,8 +5,12 @@ use crate::{
 };
 
 mod content;
+pub(crate) mod journal;
 mod metadata;
+#[cfg(feature = "diagnostics")]
+pub(crate) mod perf;
 mod reader;
+pub(crate) mod rewards;
 #[cfg(test)]
 pub(crate) use reader::Panel;
 pub mod ritual;
@@ -56,6 +60,11 @@ pub enum Mark {
         radius: i32,
         outline: Option<Rgba>,
     },
+    Waypoint {
+        at: Screen,
+        radius: i32,
+        color: Rgba,
+    },
     Icon {
         at: Screen,
         radius: i32,
@@ -81,6 +90,7 @@ pub fn probe(
     game: &Game,
     session: Session,
     bounds: Bounds,
+    settings: &crate::settings::Settings,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let panel = reader::Panel::find(game, session).ok_or("Atlas panel is not visible")?;
     let snapshot = reader::Snapshot::read(game, panel).ok_or("Atlas snapshot is unavailable")?;
@@ -139,5 +149,41 @@ pub fn probe(
             println!("  rectangle {rect:?}");
         }
     }
+    for node in snapshot
+        .nodes
+        .iter()
+        .filter(|node| node.id == rewards::PLAYER_HIDEOUT)
+    {
+        println!(
+            "Player Hideout {:?} {:?} {} reward={:?}",
+            node.grid, node.state, node.name, node.reward
+        );
+    }
+    let reward_labels: std::collections::BTreeSet<_> = snapshot
+        .nodes
+        .iter()
+        .filter_map(|node| node.reward.as_ref().map(|reward| reward.label()))
+        .collect();
+    let frame = scene::probe_frame(
+        game,
+        session,
+        panel,
+        bounds,
+        snapshot,
+        &settings.atlas_revealer,
+        settings.language,
+    );
+    let mut routes = 0;
+    for mark in frame.marks {
+        match mark {
+            Mark::Label { at, text, .. } if reward_labels.contains(&text) => {
+                println!("Atlas reward label {at:?}: {text}");
+            }
+            Mark::Line { .. } => routes += 1,
+            _ => {}
+        }
+    }
+    println!("Atlas frame line marks: {routes}");
+    perf::flush();
     Ok(())
 }

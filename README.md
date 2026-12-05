@@ -35,7 +35,7 @@ rustup toolchain install stable-x86_64-pc-windows-msvc
 .\dist\dev\tsoe.exe
 ```
 
-Release is the default for `.\build.ps1`. It builds with optimizations and strips debug symbols. DEV enables diagnostics and keeps debug symbols in Cargo's `target/` directory. Both use the same Radar and Atlas Revealer code. Quit from the tray before replacing a running executable, and run only one copy at a time.
+Release is the default for `.\build.ps1`. It builds with optimizations and strips debug symbols. DEV enables diagnostics and keeps source line information for the application in Cargo's `target/` directory. DEV dependencies are built without debug information to reduce cache size. Both use the same Radar and Atlas Revealer code. Quit from the tray before replacing a running executable, and run only one copy at a time.
 
 Both builds verify bundled assets at startup. When intentionally editing a bundled asset, update its SHA-256 in `src/resources.rs` and run the resource tests. Hash text assets with LF line endings and binary assets as-is.
 
@@ -55,9 +55,17 @@ If the profile changes on disk, the editor retains its changes until you resolve
 
 Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** tab in the game's world map. Type comma-separated terms to search map names and contents. In **Map categories**, enable routing, set the hop limit, and reorder categories to change which one supplies a map's label and route colors.
 
+Open **Atlas → Player Hideouts** to see found rewards, save favorites, and show multiple routes. Clearing found rewards keeps favorites and suppresses repeat entries from the cleared list. **Reward filter** lists the reward catalogue with individual switches and minimum quantities. Discoveries and pins are stored in the separate `*.hideouts.json` journal beside the profile. Matching discoveries link a live snapshot to its saved Atlas automatically. Ambiguous discoveries are stored separately until later observations establish a match.
+
+For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from PowerShell and capture stderr. The trace reports calls and requested bytes for snapshot and camera reads, plus timing for tree building, route preparation, mark generation, rasterization, and window presentation. Quit from the tray to emit remaining samples.
+
 **Uncharted Waters** can mark ships in fog and show the connections in a ship's region when hovered. In **Ritual**, enable Rite predictions and edit reward weights. **Head of the King** opens when Ritual line mode is active. Select one or more chains there to highlight them on the Atlas.
 
 ## PoE2 diagnostics
+
+In DEV, press **Ctrl+Shift+F9** while the game is focused or choose **Report a problem** from the tray menu. The capture is saved before the description window opens. Add what happened and what you expected, then return to the game. Closing the window keeps the capture.
+
+Reports are stored locally in `dist/dev/bug-reports/`, one folder per report. Each contains the effective settings, a Radar and Atlas state snapshot, and up to two minutes of recent diagnostic events in memory. The screenshot captures the game window directly and adds the TrueSight overlay when it is visible over the same client area. Images are limited to 1366 × 768. If capture is unavailable, the report records the error. The directory holds up to 32 captures. Move or remove old report folders to free space. Reports and their descriptions stay on disk until you move or remove them.
 
 Both builds allow only approved PoE2 client executables. The client SHA-256 is checked before offset-based reads. An unrecognized build leaves the settings window available and reports **Unsupported client** in the connection status. The initial allowlist in `src/game.rs` covers the Steam client from build `26744644`. Other binaries, including other distribution variants, need their own validated entries.
 

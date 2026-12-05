@@ -292,6 +292,7 @@ mod tests {
             badge_widgets: Vec::new(),
             content_labels: Vec::new(),
             tokens: vec![[0x685a, 80], [0x685c, 200], [0xff01, 1]],
+            reward: None,
         };
         let tags = tags(&node);
         assert_eq!(

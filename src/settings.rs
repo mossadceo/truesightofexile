@@ -234,6 +234,11 @@ impl Settings {
 
     pub fn from_value(value: serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
         let mut custom: Self = serde_json::from_value(value)?;
+        custom.atlas_revealer.groups.retain(|group| {
+            group.kind != crate::atlas_revealer::settings::GroupKind::PlayerHideouts
+        });
+
+        custom.atlas_revealer.hideout_reward_filter.clear();
         custom.seed_route_presets();
         if let Preset::Personal(index) = custom.route_presets.active
             && index >= custom.route_presets.personal.len()
@@ -390,6 +395,27 @@ mod tests {
         assert!(!settings.atlas_revealer.only_selected_categories);
         assert_eq!(settings.atlas_revealer.groups.len(), 16);
         assert_eq!(settings.atlas_revealer.ritual_weights["Mageblood"], 197615);
+    }
+
+    #[test]
+    fn legacy_hideout_group_is_removed_without_reordering_custom_groups() {
+        let settings = Settings::default();
+        let atlas = &settings.atlas_revealer;
+        let mut groups = atlas.groups.clone();
+        let mut custom = atlas.custom_group("My hideouts".into());
+        custom.maps.push("PlayerAtlasHideout".into());
+        custom.route = true;
+        groups.insert(0, custom);
+        let mut old_groups = groups.clone();
+        let mut legacy = atlas.custom_group("Player Hideouts".into());
+        legacy.kind = crate::atlas_revealer::settings::GroupKind::PlayerHideouts;
+        old_groups.push(legacy);
+        let input = json!({"atlas_revealer": {"groups": old_groups}});
+        let migrated = Settings::from_profile(input).unwrap().atlas_revealer.groups;
+        assert_eq!(migrated, groups);
+        let loaded =
+            Settings::from_profile(json!({"atlas_revealer": {"groups": migrated}})).unwrap();
+        assert_eq!(loaded.atlas_revealer.groups, migrated);
     }
 
     #[test]

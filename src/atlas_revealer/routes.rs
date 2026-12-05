@@ -7,11 +7,31 @@ use super::{
 
 pub struct Routes {
     pub links: BTreeMap<Grid, Vec<Grid>>,
-    parent: BTreeMap<Grid, Option<Grid>>,
+    parent: BTreeMap<Grid, (Option<Grid>, usize)>,
 }
 
 impl Routes {
+    pub fn same_topology(left: &Snapshot, right: &Snapshot) -> bool {
+        let same = |matches: fn(&Node) -> bool| {
+            left.nodes
+                .iter()
+                .filter(|node| matches(node))
+                .map(|node| node.grid)
+                .eq(right
+                    .nodes
+                    .iter()
+                    .filter(|node| matches(node))
+                    .map(|node| node.grid))
+        };
+        left.edges == right.edges && same(terminal_node) && same(accessible)
+    }
+
+    pub fn distance(&self, grid: Grid) -> Option<usize> {
+        self.parent.get(&grid).map(|&(_, depth)| depth)
+    }
     pub fn build(snapshot: &Snapshot) -> Self {
+        #[cfg(feature = "diagnostics")]
+        let _perf = super::perf::scope("tree");
         let mut links: BTreeMap<Grid, Vec<Grid>> = BTreeMap::new();
         for &[a, b] in &snapshot.edges {
             links.entry(a).or_default().push(b);
@@ -20,16 +40,13 @@ impl Routes {
         let terminal: BTreeSet<_> = snapshot
             .nodes
             .iter()
-            .filter(|node| {
-                node.id.eq_ignore_ascii_case("MapUniqueReactor_04")
-                    || node.name.eq_ignore_ascii_case("Site of the Chosen")
-            })
+            .filter(|node| terminal_node(node))
             .map(|node| node.grid)
             .collect();
         let sources = snapshot
             .nodes
             .iter()
-            .filter(|node| node.state == State::Accessible && !terminal.contains(&node.grid))
+            .filter(|node| accessible(node) && !terminal.contains(&node.grid))
             .map(|node| node.grid);
         let parent = Self::trace(&links, sources, &terminal);
         Self { links, parent }
@@ -39,20 +56,21 @@ impl Routes {
         links: &BTreeMap<Grid, Vec<Grid>>,
         sources: impl IntoIterator<Item = Grid>,
         terminal: &BTreeSet<Grid>,
-    ) -> BTreeMap<Grid, Option<Grid>> {
+    ) -> BTreeMap<Grid, (Option<Grid>, usize)> {
         use std::collections::btree_map::Entry::Vacant;
         let mut parent = BTreeMap::new();
         let mut queue: VecDeque<_> = sources.into_iter().collect();
         for &source in &queue {
-            parent.insert(source, None);
+            parent.insert(source, (None, 0));
         }
         while let Some(from) = queue.pop_front() {
             if terminal.contains(&from) {
                 continue;
             }
+            let depth = parent[&from].1 + 1;
             for &to in links.get(&from).into_iter().flatten() {
                 if let Vacant(entry) = parent.entry(to) {
-                    entry.insert(Some(from));
+                    entry.insert((Some(from), depth));
                     queue.push_back(to);
                 }
             }
@@ -63,7 +81,7 @@ impl Routes {
     pub fn path(&self, target: Grid, max_hops: u16) -> Option<Vec<Grid>> {
         let mut node = target;
         let mut result = vec![target];
-        while let Some(parent) = *self.parent.get(&node)? {
+        while let Some(parent) = self.parent.get(&node)?.0 {
             if result.len() > usize::from(max_hops) {
                 return None;
             }
@@ -73,6 +91,15 @@ impl Routes {
         result.reverse();
         Some(result)
     }
+}
+
+fn terminal_node(node: &Node) -> bool {
+    node.id.eq_ignore_ascii_case("MapUniqueReactor_04")
+        || node.name.eq_ignore_ascii_case("Site of the Chosen")
+}
+
+fn accessible(node: &Node) -> bool {
+    node.state == State::Accessible
 }
 
 pub fn normalize(text: &str) -> String {
@@ -99,30 +126,34 @@ pub fn matches_search(query: &[String], name: &str, content: &[String]) -> bool 
     })
 }
 
+pub fn group_targets(group: &Group) -> BTreeSet<String> {
+    let stock = group.stock.iter().filter_map(|(target, &enabled)| {
+        (enabled && group.kind == GroupKind::Named).then_some(target)
+    });
+    group
+        .maps
+        .iter()
+        .chain(stock)
+        .map(|name| normalize(name))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 pub fn matches_group(
     group: &Group,
-    node: &Node,
+    targets: &BTreeSet<String>,
     names: &[&str],
     has_search: bool,
     nexus: bool,
     mirror: bool,
 ) -> bool {
-    let matches = |target: &str| {
-        let target = normalize(target);
-        !target.is_empty()
-            && (normalize(&node.id) == target || names.iter().any(|name| normalize(name) == target))
-    };
-    group.maps.iter().any(|target| matches(target))
-        || group.stock.iter().any(|(target, &enabled)| {
-            enabled
-                && match group.kind {
-                    GroupKind::Search => has_search,
-                    GroupKind::Nexus => nexus,
-                    GroupKind::Mirror => mirror,
-                    GroupKind::Named => matches(target),
-                    GroupKind::Custom => false,
-                }
-        })
+    names.iter().any(|name| targets.contains(*name))
+        || (match group.kind {
+            GroupKind::Search => has_search,
+            GroupKind::Nexus => nexus,
+            GroupKind::Mirror => mirror,
+            GroupKind::Named | GroupKind::PlayerHideouts | GroupKind::Custom => false,
+        } && group.stock.values().any(|&enabled| enabled))
 }
 
 pub fn path_color(group: &Group) -> Rgba {

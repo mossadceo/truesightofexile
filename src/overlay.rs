@@ -41,6 +41,8 @@ pub struct Overlay {
     last_working_hotkey: Option<(u32, u32)>,
     registered_hotkey: Option<i32>,
     held_settings_key: Option<u32>,
+    #[cfg(feature = "diagnostics")]
+    report_hotkey_requested: bool,
 }
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -48,6 +50,8 @@ pub(crate) const SETTINGS: usize = 4;
 const RELOAD: usize = 5;
 const SETTINGS_ALTERNATE: usize = 6;
 const TOGGLE_RADAR: usize = 7;
+#[cfg(feature = "diagnostics")]
+const BUG_REPORT: usize = 8;
 const TRAY_ENGLISH: isize = 1;
 const TRAY_RADAR_PAUSED: isize = 2;
 
@@ -91,6 +95,8 @@ pub struct Actions {
     pub toggle_settings: bool,
     pub reload: bool,
     pub toggle_radar: bool,
+    #[cfg(feature = "diagnostics")]
+    pub bug_report: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,6 +126,13 @@ pub fn game_bounds(game: HWND) -> Option<Bounds> {
 
 pub fn active(game: HWND) -> bool {
     unsafe { GetForegroundWindow() == game && IsIconic(game) == 0 }
+}
+
+#[cfg(feature = "diagnostics")]
+pub fn visible_game_bounds(game: HWND) -> Option<Bounds> {
+    (unsafe { IsWindowVisible(game) != 0 && IsIconic(game) == 0 })
+        .then(|| game_bounds(game))
+        .flatten()
 }
 
 pub fn exists(game: HWND) -> bool {
@@ -208,7 +221,35 @@ impl Overlay {
                 last_working_hotkey: None,
                 registered_hotkey: None,
                 held_settings_key: None,
+                #[cfg(feature = "diagnostics")]
+                report_hotkey_requested: false,
             })
+        }
+    }
+
+    #[cfg(feature = "diagnostics")]
+    pub fn set_report_hotkey(&mut self, active: bool) {
+        if active == self.report_hotkey_requested {
+            return;
+        }
+        self.report_hotkey_requested = active;
+        unsafe {
+            if active {
+                if RegisterHotKey(
+                    self.window,
+                    BUG_REPORT as i32,
+                    MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                    u32::from(VK_F1) + 8,
+                ) == 0
+                {
+                    crate::bug_reports::event(
+                        "hotkey_error",
+                        serde_json::json!("Ctrl+Shift+F9 unavailable"),
+                    );
+                }
+            } else {
+                UnregisterHotKey(self.window, BUG_REPORT as i32);
+            }
         }
     }
 
@@ -280,6 +321,8 @@ impl Overlay {
                     (WM_COMMAND, SETTINGS) => actions.settings = true,
                     (WM_COMMAND, RELOAD) => actions.reload = true,
                     (WM_COMMAND, TOGGLE_RADAR) => actions.toggle_radar = !actions.toggle_radar,
+                    #[cfg(feature = "diagnostics")]
+                    (WM_COMMAND | WM_HOTKEY, BUG_REPORT) => actions.bug_report = true,
                     _ => {
                         TranslateMessage(&message);
                         DispatchMessageW(&message);
@@ -301,8 +344,44 @@ impl Overlay {
         unsafe { ShowWindow(self.window, SW_HIDE) };
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub fn report_window(&self, game: HWND, bounds: Bounds) -> ReportWindow {
+        let overlay = self.surface.as_ref().and_then(|surface| {
+            let mut rect: RECT = unsafe { mem::zeroed() };
+            if surface.size != (bounds.width, bounds.height)
+                || unsafe {
+                    IsWindowVisible(self.window) == 0 || GetWindowRect(self.window, &mut rect) == 0
+                }
+                || (rect.left, rect.top) != (bounds.x, bounds.y)
+            {
+                return None;
+            }
+            let (width, height) = report_size(bounds);
+            let pixels = unsafe {
+                std::slice::from_raw_parts(
+                    surface.pixels.cast::<[u8; 4]>(),
+                    bounds.width as usize * bounds.height as usize,
+                )
+            };
+            let mut scaled = Vec::with_capacity(width as usize * height as usize);
+            for y in 0..height as usize {
+                let row = y * bounds.height as usize / height as usize * bounds.width as usize;
+                for x in 0..width as usize {
+                    scaled.push(pixels[row + x * bounds.width as usize / width as usize]);
+                }
+            }
+            Some(scaled)
+        });
+        ReportWindow {
+            hwnd: game as usize,
+            pid: crate::memory::window_pid(game),
+            bounds,
+            overlay,
+        }
+    }
+
     pub fn draw(&mut self, bounds: Bounds, frame: Frame<'_>) -> io::Result<()> {
-        self.present(bounds, |surface| {
+        self.present(bounds, false, |surface| {
             surface.draw(frame);
             Ok(())
         })
@@ -313,12 +392,13 @@ impl Overlay {
         bounds: Bounds,
         frame: &crate::atlas_revealer::Frame,
     ) -> io::Result<()> {
-        self.present(bounds, |surface| surface.draw_atlas(frame))
+        self.present(bounds, true, |surface| surface.draw_atlas(frame))
     }
 
     fn present(
         &mut self,
         bounds: Bounds,
+        _atlas: bool,
         draw: impl FnOnce(&Surface) -> io::Result<()>,
     ) -> io::Result<()> {
         if self
@@ -345,6 +425,8 @@ impl Overlay {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
+        #[cfg(feature = "diagnostics")]
+        let _perf = _atlas.then(|| crate::atlas_revealer::perf::scope("present"));
         unsafe {
             if UpdateLayeredWindow(
                 self.window,
@@ -413,6 +495,17 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, w: WPARAM, l: LPAR
                         ] {
                             AppendMenuW(menu, MF_STRING, command, wide(label).as_ptr());
                         }
+                        #[cfg(feature = "diagnostics")]
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            BUG_REPORT,
+                            wide(lang.text(
+                                "Сообщить о проблеме\tCtrl+Shift+F9",
+                                "Report a problem\tCtrl+Shift+F9",
+                            ))
+                            .as_ptr(),
+                        );
                         let mut point = POINT { x: 0, y: 0 };
                         GetCursorPos(&mut point);
                         SetForegroundWindow(window);
@@ -446,6 +539,100 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, w: WPARAM, l: LPAR
     }
 }
 
+#[cfg(feature = "diagnostics")]
+pub struct ReportWindow {
+    hwnd: usize,
+    pid: u32,
+    bounds: Bounds,
+    overlay: Option<Vec<[u8; 4]>>,
+}
+
+#[cfg(feature = "diagnostics")]
+fn report_size(bounds: Bounds) -> (i32, i32) {
+    let scale = (1366.0 / f64::from(bounds.width))
+        .min(768.0 / f64::from(bounds.height))
+        .min(1.0);
+    let width = ((f64::from(bounds.width) * scale).round() as i32).max(1);
+    let height = ((f64::from(bounds.height) * scale).round() as i32).max(1);
+    (width, height)
+}
+
+#[cfg(feature = "diagnostics")]
+impl ReportWindow {
+    pub fn screenshot(self) -> io::Result<(u32, u32, Vec<u8>)> {
+        use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
+
+        const PW_RENDERFULLCONTENT: u32 = 2;
+        let window = self.hwnd as HWND;
+        let bounds = self.bounds;
+        let is_same_client = || {
+            crate::memory::window_pid(window) == self.pid
+                && visible_game_bounds(window).is_some_and(|current| {
+                    (current.width, current.height) == (bounds.width, bounds.height)
+                })
+        };
+        if self.pid == 0 || !is_same_client() {
+            return Err(io::Error::other(
+                "game window closed or resized before capture",
+            ));
+        }
+        if i64::from(bounds.width) * i64::from(bounds.height) > 33_554_432 {
+            return Err(io::Error::other("game window is too large to capture"));
+        }
+        let client = Surface::new(bounds.width, bounds.height)?;
+        let (width, height) = report_size(bounds);
+        let surface = Surface::new(width, height)?;
+        unsafe {
+            if PrintWindow(window, client.dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) == 0
+                || !is_same_client()
+            {
+                return Err(io::Error::other("game client capture unavailable"));
+            }
+            SetStretchBltMode(surface.dc, HALFTONE);
+            if StretchBlt(
+                surface.dc,
+                0,
+                0,
+                width,
+                height,
+                client.dc,
+                0,
+                0,
+                bounds.width,
+                bounds.height,
+                SRCCOPY,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            GdiFlush();
+        }
+        let bgra = unsafe {
+            std::slice::from_raw_parts(
+                surface.pixels.cast::<[u8; 4]>(),
+                width as usize * height as usize,
+            )
+        };
+        if bgra.iter().all(|pixel| pixel[..3] == [0; 3]) {
+            return Err(io::Error::other(
+                "game client capture returned a blank image",
+            ));
+        }
+        let mut pixels = Vec::with_capacity(bgra.len() * 3);
+        for (index, &[b, g, r, _]) in bgra.iter().enumerate() {
+            let [ob, og, or, alpha] = self
+                .overlay
+                .as_ref()
+                .map_or([0; 4], |overlay| overlay[index]);
+            let over = |base: u8, top: u8| {
+                top.saturating_add(((u16::from(base) * u16::from(255 - alpha) + 127) / 255) as u8)
+            };
+            pixels.extend_from_slice(&[over(r, or), over(g, og), over(b, ob)]);
+        }
+        Ok((width as u32, height as u32, pixels))
+    }
+}
+
 pub struct Frame<'a> {
     pub player: Position,
     pub view: View,
@@ -474,7 +661,7 @@ struct Surface {
     pixels: *mut u8,
     font_resource: HANDLE,
     font: HFONT,
-    atlas_text: std::cell::RefCell<Option<Box<Surface>>>,
+    atlas_text: std::cell::RefCell<atlas_surface::AtlasText>,
 }
 
 impl Surface {
@@ -884,6 +1071,24 @@ fn normalize_gdi_alpha(pixels: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn report_does_not_capture_when_the_game_window_is_gone() {
+        let capture = ReportWindow {
+            hwnd: 0,
+            pid: std::process::id(),
+            bounds: Bounds {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            overlay: None,
+        };
+        assert!(capture.screenshot().is_err());
+    }
+
     #[test]
     fn overlay_resolves_the_bundled_geologica_font() {
         let surface = Surface::new(32, 32).unwrap();
@@ -1056,6 +1261,8 @@ mod tests {
             last_working_hotkey: None,
             registered_hotkey: None,
             held_settings_key: None,
+            #[cfg(feature = "diagnostics")]
+            report_hotkey_requested: false,
         }
     }
 

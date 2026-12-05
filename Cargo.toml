@@ -1,6 +1,6 @@
 [package]
 name = "truesightofexile"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 
@@ -9,10 +9,16 @@ name = "tsoe"
 path = "src/main.rs"
 
 [features]
-diagnostics = ["windows-sys/Win32_System_Console"]
+diagnostics = ["windows-sys/Win32_Storage_Xps", "windows-sys/Win32_System_Console"]
 
 [profile.release]
 strip = "symbols"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.dev.package.truesightofexile]
 opt-level = 2

@@ -16,15 +16,17 @@ use crate::{
 use super::{
     Frame, Glyph, Mark, Screen,
     content::{Tag, display_tags, tags},
+    journal::{Discovery, RouteStatus},
     metadata::{is_arbiter, stock_name},
-    reader::{Grid, Panel, Projection, Rect, Snapshot, State},
+    reader::{Grid, NodeGeometry, Panel, Projection, Rect, Snapshot, State},
     ritual::{self, Live, Planner},
-    routes::{Routes, matches_group, matches_search, path_color, query},
+    routes::{Routes, group_targets, matches_group, matches_search, normalize, path_color, query},
     settings::{AtlasSettings, Group, Rgba},
 };
 
 const OUTLINE: Rgba = [18, 18, 18, 255];
-const ENTRY: Rgba = [51, 255, 51, 255];
+const HIDEOUT_COLOR: Rgba = [255, 213, 137, 255];
+const ENTRY: Rgba = [179, 226, 151, 255];
 
 #[derive(Default)]
 pub struct Scene {
@@ -34,6 +36,9 @@ pub struct Scene {
     last_ritual: Option<Instant>,
     preview: Option<(Grid, BTreeMap<Grid, [Option<usize>; 2]>)>,
     picture: Option<Picture>,
+    hideout_projection: Option<(Session, usize, Bounds, [f64; 2], AtlasProjection)>,
+    snapshot_job: Option<SnapshotJob>,
+    last_request: Option<(Session, Panel, Instant)>,
 }
 
 pub enum FrameUpdate {
@@ -44,25 +49,102 @@ pub enum FrameUpdate {
 #[derive(PartialEq)]
 struct Picture {
     snapshot: Instant,
+    hideout_targets: Vec<Grid>,
     bounds: Bounds,
-    anchors: [Option<Rect>; 2],
+    anchors: [Option<Rect>; 4],
+    projection: Option<Projection>,
     cursor: Option<Screen>,
 }
+
+type SnapshotJob = (
+    Session,
+    Panel,
+    Instant,
+    std::thread::JoinHandle<Option<Snapshot>>,
+);
 
 struct Cache {
     session: Session,
     panel: Panel,
-    read_at: Instant,
     snapshot: Snapshot,
     routes: Routes,
     content: Vec<Vec<Tag>>,
+    changed_at: Instant,
+    prepared: Option<Prepared>,
+    geometry: Vec<Option<NodeGeometry>>,
+    geometry_bounds: Option<Bounds>,
+    journal_binding: Option<u64>,
+    states: BTreeMap<Grid, State>,
+}
+
+#[cfg(feature = "diagnostics")]
+pub(super) fn probe_frame(
+    game: &Game,
+    session: Session,
+    panel: Panel,
+    bounds: Bounds,
+    snapshot: Snapshot,
+    settings: &AtlasSettings,
+    lang: Language,
+) -> Frame {
+    let mut cache = Cache::new(session, panel, Instant::now(), snapshot, None);
+    let projection = Projection::new(game, panel, bounds);
+    let rects = cache.project(
+        game,
+        bounds,
+        projection.as_ref(),
+        &cache.anchors(game, bounds, projection.as_ref()),
+    );
+    let prepared = cache.prepare(settings, lang, &[]);
+    cache.paint(game, bounds, None, settings, lang, &rects, &prepared)
+}
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        if let Some((_, _, _, job)) = self.snapshot_job.take() {
+            let _ = job.join();
+        }
+        #[cfg(feature = "diagnostics")]
+        super::perf::flush();
+    }
 }
 
 impl Scene {
+    #[cfg(feature = "diagnostics")]
+    pub fn diagnostics(&self, session: Session) -> Option<serde_json::Value> {
+        use serde_json::json;
+        let cache = self
+            .cache
+            .as_ref()
+            .filter(|cache| cache.session == session)?;
+        Some(json!({
+            "panel_children": cache.panel.count,
+            "nodes": cache.snapshot.nodes.len(),
+            "edges": cache.snapshot.edges.len(),
+            "ships": cache.snapshot.ships.len(),
+            "projected": self.picture.as_ref().map(|picture| picture.anchors.iter().flatten().count()),
+            "ritual_paths": self.planner.as_ref().map(|planner| planner.paths.len()),
+            "sample": cache.snapshot.nodes.iter().filter(|node| !node.id.is_empty()).take(128).map(|node| json!({
+                "grid": node.grid, "id": node.id, "name": node.name, "state": format!("{:?}", node.state),
+                "badges": node.badges, "labels": node.content_labels,
+                "reward": node.reward.as_ref().map(|reward| json!({"id": reward.id, "name": reward.name, "quantity": reward.quantity})),
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
     pub fn clear(&mut self) {
         self.cache = None;
+        self.hideout_projection = None;
+        self.last_request = None;
         self.invalidate_picture();
         self.reset_ritual();
+    }
+
+    pub fn invalidate_settings(&mut self) {
+        if let Some(cache) = &mut self.cache {
+            cache.prepared = None;
+        }
+        self.invalidate_picture();
     }
 
     pub fn invalidate_picture(&mut self) {
@@ -71,7 +153,7 @@ impl Scene {
 
     pub fn frame(
         &mut self,
-        game: &Game,
+        game: &Arc<Game>,
         session: Session,
         bounds: Bounds,
         settings: &AtlasSettings,
@@ -84,10 +166,16 @@ impl Scene {
             return None;
         }
         let Some(panel) = Panel::find(game, session) else {
+            #[cfg(feature = "diagnostics")]
+            if self.cache.is_some() {
+                crate::bug_reports::event("atlas", serde_json::json!({"state": "panel_closed"}));
+            }
             self.clear();
             return None;
         };
         if !settings.controller_mode && Panel::right_panel_visible(game, session) {
+            #[cfg(feature = "diagnostics")]
+            crate::bug_reports::event("atlas", serde_json::json!({"state": "right_panel"}));
             editor.set_ritual(None);
             self.reset_ritual();
             self.invalidate_picture();
@@ -101,50 +189,174 @@ impl Scene {
             self.reset_ritual();
             editor.set_ritual(None);
         }
-        if self.cache.as_ref().is_none_or(|cache| {
-            cache.panel != panel
-                || cache.session != session
-                || now.duration_since(cache.read_at) >= Duration::from_millis(275)
-        }) {
-            self.cache = Snapshot::read(game, panel).map(|snapshot| {
-                let routes = Routes::build(&snapshot);
-                let content = snapshot.nodes.iter().map(tags).collect();
-                Cache {
-                    session,
-                    panel,
-                    read_at: now,
-                    snapshot,
-                    routes,
-                    content,
-                }
-            });
+
+        if self
+            .snapshot_job
+            .as_ref()
+            .is_some_and(|(_, _, _, job)| job.is_finished())
+        {
+            let (job_session, job_panel, requested, job) = self.snapshot_job.take().unwrap();
+            let snapshot = job.join().ok().flatten();
+            if let Some(snapshot) = snapshot
+                && self.last_request == Some((job_session, job_panel, requested))
+                && job_session == session
+                && job_panel == panel
+                && game.is_current(session)
+            {
+                self.cache = Some(Cache::new(session, panel, now, snapshot, self.cache.take()));
+                #[cfg(feature = "diagnostics")]
+                crate::bug_reports::event(
+                    "atlas",
+                    serde_json::json!({
+                        "panel_children": panel.count, "instance": session.hash,
+                        "nodes": self.cache.as_ref().map(|cache| cache.snapshot.nodes.len())
+                    }),
+                );
+            }
         }
-        let cache = self.cache.as_ref()?;
+        if self.snapshot_job.is_none()
+            && self
+                .last_request
+                .is_none_or(|(last_session, last_panel, at)| {
+                    last_session != session
+                        || last_panel.address != panel.address
+                        || now.duration_since(at) >= Duration::from_millis(275)
+                })
+        {
+            self.last_request = Some((session, panel, now));
+            let game = Arc::clone(game);
+            self.snapshot_job = Some((
+                session,
+                panel,
+                now,
+                std::thread::spawn(move || {
+                    if !game.is_current(session) {
+                        return None;
+                    }
+                    let snapshot = Snapshot::read(&game, panel)?;
+                    (game.is_current(session) && Panel::find(&game, session) == Some(panel))
+                        .then_some(snapshot)
+                }),
+            ));
+        }
+        let Some(cache) = self
+            .cache
+            .as_mut()
+            .filter(|cache| cache.session == session && cache.panel.address == panel.address)
+        else {
+            editor.clear_live_hideouts();
+            let mut frame = Frame::default();
+            let mut placed = Vec::new();
+            for (grid, name) in editor.hideout_route_names() {
+                let font = (bounds.height / 48).clamp(24, 34);
+                paint_hideout_guide(
+                    &mut frame.marks,
+                    None,
+                    bounds,
+                    font,
+                    &mut placed,
+                    &name,
+                    grid,
+                );
+            }
+            return Some(FrameUpdate::Draw(frame));
+        };
+        let (binding, _) = editor.hideout_binding();
+        if cache.journal_binding != Some(binding) {
+            editor.update_hideouts(binding, discoveries(&cache.snapshot), |grid| {
+                cache.route_status(grid)
+            });
+            cache.journal_binding = Some(binding);
+        }
+        let (_, targets) = editor.hideout_binding();
         let cursor = cursor(bounds);
         let ritual_active =
             (settings.predict_ritual || settings.ritual_planner) && panel.ritual(game);
+        #[cfg(feature = "diagnostics")]
+        let probe = super::perf::read_scope("camera_sample");
         let projection = Projection::new(game, panel, bounds);
         let picture = Picture {
-            snapshot: cache.read_at,
+            snapshot: cache.changed_at,
+            hideout_targets: targets.clone(),
             bounds,
-            anchors: [0, cache.snapshot.nodes.len() / 2].map(|index| {
-                cache
-                    .snapshot
-                    .nodes
-                    .get(index)
-                    .and_then(|node| projection.as_ref()?.rect(game, node.widget))
-            }),
+            anchors: cache.anchors(game, bounds, projection.as_ref()),
+            projection,
             cursor: if settings.show_leylines && !cache.snapshot.ships.is_empty() {
                 cursor
             } else {
                 None
             },
         };
+        #[cfg(feature = "diagnostics")]
+        drop(probe);
         if !ritual_active && self.last_ritual.is_none() && self.picture.as_ref() == Some(&picture) {
             return Some(FrameUpdate::Unchanged);
         }
+
+        let rects = cache.project(game, bounds, picture.projection.as_ref(), &picture.anchors);
+        cache.ensure_prepared(settings, lang, &targets);
+        let mut frame = cache.paint(
+            game,
+            bounds,
+            cursor,
+            settings,
+            lang,
+            &rects,
+            cache.prepared.as_ref().unwrap(),
+        );
+        let missing: Vec<_> = targets
+            .iter()
+            .copied()
+            .filter(|grid| {
+                rects
+                    .get(grid)
+                    .and_then(|rect| center(*rect))
+                    .is_none_or(|[x, y]| {
+                        !(0..bounds.width).contains(&x) || !(0..bounds.height).contains(&y)
+                    })
+            })
+            .collect();
+        if !targets.is_empty() {
+            let names = editor.hideout_route_names();
+            let origin = picture.projection.as_ref().map(Projection::camera_origin);
+            let live = estimate_atlas_projection(&rects, bounds);
+            if let (Some(origin), Some(fit)) = (origin, live) {
+                self.hideout_projection = Some((session, panel.address, bounds, origin, fit));
+            }
+            let previous = self
+                .hideout_projection
+                .filter(|(owner, address, size, _, _)| {
+                    *owner == session && *address == panel.address && *size == bounds
+                });
+            let font = (bounds.height / 48).clamp(24, 34);
+            let mut placed = Vec::new();
+            for grid in missing {
+                let Some(name) = names.get(&grid) else {
+                    continue;
+                };
+                let point = rects
+                    .get(&grid)
+                    .and_then(|rect| center(*rect))
+                    .map(|at| at.map(f64::from))
+                    .or_else(|| live.map(|fit| fit.project(grid)))
+                    .or_else(|| {
+                        let (_, _, _, old_origin, fit) = previous?;
+                        let point = fit.project(grid);
+                        let now = origin.unwrap_or(old_origin);
+                        Some(std::array::from_fn(|i| point[i] + now[i] - old_origin[i]))
+                    });
+                paint_hideout_guide(
+                    &mut frame.marks,
+                    point,
+                    bounds,
+                    font,
+                    &mut placed,
+                    name,
+                    grid,
+                );
+            }
+        }
         self.picture = Some(picture);
-        let mut frame = cache.paint(game, bounds, cursor, settings, lang, projection.as_ref());
         if ritual_active {
             if self
                 .last_ritual
@@ -178,9 +390,9 @@ impl Scene {
                             .iter()
                             .filter(|node| node.state == State::Accessible)
                             .find(|node| {
-                                node.widget
-                                    .rect(game, bounds)
-                                    .is_some_and(|rect| contains(rect, cursor))
+                                rects
+                                    .get(&node.grid)
+                                    .is_some_and(|&rect| contains(rect, cursor))
                             })
                             .map(|node| node.grid)
                     });
@@ -192,7 +404,7 @@ impl Scene {
                     self.preview = None;
                 }
                 cache.paint_ritual(
-                    game,
+                    &rects,
                     bounds,
                     settings,
                     self.preview.as_ref().map(|(_, preview)| preview),
@@ -217,10 +429,168 @@ impl Scene {
 }
 
 impl Cache {
+    fn new(
+        session: Session,
+        panel: Panel,
+        read_at: Instant,
+        snapshot: Snapshot,
+        previous: Option<Self>,
+    ) -> Self {
+        let previous =
+            previous.filter(|old| old.session == session && old.panel.address == panel.address);
+        let (routes, geometry, geometry_bounds) = if let Some(mut old) = previous {
+            let same_topology = Routes::same_topology(&old.snapshot, &snapshot);
+            if same_topology
+                && old.snapshot.nodes == snapshot.nodes
+                && old.snapshot.ships == snapshot.ships
+            {
+                old.panel = panel;
+                old.snapshot = snapshot;
+                return old;
+            }
+            let old_geometry: BTreeMap<_, _> = old
+                .snapshot
+                .nodes
+                .iter()
+                .zip(old.geometry)
+                .filter_map(|(node, geometry)| Some(((node.grid, node.widget.address), geometry?)))
+                .collect();
+            let geometry = snapshot
+                .nodes
+                .iter()
+                .map(|node| old_geometry.get(&(node.grid, node.widget.address)).copied())
+                .collect();
+            let routes = if same_topology {
+                old.routes
+            } else {
+                Routes::build(&snapshot)
+            };
+            (routes, geometry, old.geometry_bounds)
+        } else {
+            (Routes::build(&snapshot), Vec::new(), None)
+        };
+        let content = snapshot.nodes.iter().map(tags).collect();
+        let states = snapshot
+            .nodes
+            .iter()
+            .map(|node| (node.grid, node.state))
+            .collect();
+        Self {
+            session,
+            panel,
+            changed_at: read_at,
+            snapshot,
+            routes,
+            content,
+            states,
+            prepared: None,
+            geometry,
+            geometry_bounds,
+            journal_binding: None,
+        }
+    }
+
+    fn route_status(&self, grid: Grid) -> RouteStatus {
+        match (self.states.get(&grid), self.routes.distance(grid)) {
+            (Some(State::Completed), _) => RouteStatus::Completed,
+            (_, Some(0)) => RouteStatus::Accessible,
+            (_, Some(hops)) => RouteStatus::Route(hops),
+            (Some(_), None) => RouteStatus::NoPath,
+            (None, None) => RouteStatus::Unloaded,
+        }
+    }
+
+    fn anchor_indices(&self) -> [usize; 4] {
+        let len = self.snapshot.nodes.len();
+        [0, len / 3, len * 2 / 3, len.saturating_sub(1)]
+    }
+
+    fn anchors(
+        &self,
+        game: &Game,
+        bounds: Bounds,
+        projection: Option<&Projection>,
+    ) -> [Option<Rect>; 4] {
+        self.anchor_indices().map(|index| {
+            let widget = self.snapshot.nodes.get(index)?.widget;
+            match projection {
+                Some(projection) => projection.rect(game, widget),
+                None => widget.rect(game, bounds),
+            }
+        })
+    }
+
+    fn project(
+        &mut self,
+        game: &Game,
+        bounds: Bounds,
+        projection: Option<&Projection>,
+        anchors: &[Option<Rect>; 4],
+    ) -> BTreeMap<Grid, Rect> {
+        #[cfg(feature = "diagnostics")]
+        let _perf = super::perf::read_scope("project");
+        if let Some(projection) = projection {
+            let mut verified = 0;
+            let valid = self.geometry_bounds == Some(bounds)
+                && self
+                    .anchor_indices()
+                    .into_iter()
+                    .zip(anchors)
+                    .all(|(index, actual)| {
+                        let predicted = self
+                            .geometry
+                            .get(index)
+                            .copied()
+                            .flatten()
+                            .map(|geometry| projection.project(geometry));
+                        match (predicted, actual) {
+                            (Some((p, size)), Some((q, measured))) => {
+                                verified += 1;
+                                [
+                                    p[0] - q[0],
+                                    p[1] - q[1],
+                                    size[0] - measured[0],
+                                    size[1] - measured[1],
+                                ]
+                                .into_iter()
+                                .all(|delta| delta.abs() < 0.5)
+                            }
+                            (Some(_), None) => false,
+                            _ => true,
+                        }
+                    })
+                && verified >= 3;
+            self.geometry.resize(self.snapshot.nodes.len(), None);
+            for (geometry, node) in self.geometry.iter_mut().zip(&self.snapshot.nodes) {
+                if !valid || geometry.is_none() {
+                    *geometry = projection.geometry(game, node.widget);
+                }
+            }
+            self.geometry_bounds = Some(bounds);
+            return self
+                .snapshot
+                .nodes
+                .iter()
+                .zip(&self.geometry)
+                .filter_map(|(node, geometry)| {
+                    let rect = geometry
+                        .map(|geometry| projection.project(geometry))
+                        .or_else(|| projection.rect(game, node.widget))?;
+                    Some((node.grid, rect))
+                })
+                .collect();
+        }
+        self.snapshot
+            .nodes
+            .iter()
+            .filter_map(|node| Some((node.grid, node.widget.rect(game, bounds)?)))
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn paint_ritual(
         &self,
-        game: &Game,
+        rects: &BTreeMap<Grid, Rect>,
         bounds: Bounds,
         settings: &AtlasSettings,
         preview: Option<&BTreeMap<Grid, [Option<usize>; 2]>>,
@@ -245,7 +615,7 @@ impl Cache {
             .nodes
             .iter()
             .filter(|node| required.contains(&node.grid))
-            .filter_map(|node| Some((node.grid, center(node.widget.rect(game, bounds)?)?)))
+            .filter_map(|node| Some((node.grid, center(*rects.get(&node.grid)?)?)))
             .collect();
         for (grid, rewards) in preview.into_iter().flatten() {
             if let Some(&[x, y]) = centers.get(grid) {
@@ -292,18 +662,27 @@ impl Cache {
                         outline: Some(color),
                     });
                 }
-                let mut from = at;
-                for (grid, rewards) in chain.grid.iter().skip(1).zip(&chain.rewards) {
-                    let Some(&to) = centers.get(grid) else {
+
+                for (edge, rewards) in chain.grid.windows(2).zip(&chain.rewards) {
+                    let Some(&to) = centers.get(&edge[1]) else {
                         continue;
                     };
-                    marks.push(Mark::Line {
-                        from,
-                        to,
-                        color,
-                        width: thickness,
-                    });
-                    from = to;
+                    if let Some(&from) = centers.get(&edge[0])
+                        && segment_visible(from, to, bounds)
+                    {
+                        marks.push(Mark::Line {
+                            from,
+                            to,
+                            color: OUTLINE,
+                            width: thickness + 3,
+                        });
+                        marks.push(Mark::Line {
+                            from,
+                            to,
+                            color,
+                            width: thickness,
+                        });
+                    }
                     let text = rewards
                         .iter()
                         .flatten()
@@ -325,84 +704,40 @@ impl Cache {
         }
     }
 
-    fn paint(
-        &self,
-        game: &Game,
-        bounds: Bounds,
-        cursor: Option<Screen>,
+    fn ensure_prepared(
+        &mut self,
         settings: &AtlasSettings,
         lang: Language,
-        projection: Option<&Projection>,
-    ) -> Frame {
-        let scale = (settings.scale
-            * (bounds.width as f32 / settings.base_size[0])
-                .min(bounds.height as f32 / settings.base_size[1]))
-        .clamp(0.5, 4.0);
-        let font = (20.0 * scale).round() as i32;
-        let centers: BTreeMap<_, _> = self
-            .snapshot
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let rect = if let Some(projection) = projection {
-                    projection.rect(game, node.widget)
-                } else {
-                    node.widget.rect(game, bounds)
-                }?;
-                Some((node.grid, center(rect)?))
-            })
-            .collect();
-        let graph_center = |grid| {
-            let p = centers.get(&grid)?;
-            Some([
-                p[0] + (settings.graph_offset[0] * scale).round() as i32,
-                p[1] + (settings.graph_offset[1] * scale).round() as i32,
-            ])
+        targets: &[Grid],
+    ) -> bool {
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|prepared| prepared.targets == targets)
+        {
+            return false;
+        }
+        self.prepared = Some(self.prepare(settings, lang, targets));
+        true
+    }
+
+    fn prepare(&self, settings: &AtlasSettings, lang: Language, targets: &[Grid]) -> Prepared {
+        #[cfg(feature = "diagnostics")]
+        let _perf = super::perf::scope("route_plan");
+        let mut prepared = Prepared {
+            targets: targets.to_vec(),
+            ..Prepared::default()
         };
-        let visible = |[x, y]: Screen| {
-            x >= -64 && y >= -64 && x <= bounds.width + 64 && y <= bounds.height + 64
-        };
-        let mut frame = Frame::default();
-        let mut paths = Vec::new();
-        let mut dots = Vec::new();
-        let mut labels = Vec::new();
-        let mut maps = Vec::new();
-        let mut intermediate = BTreeSet::new();
-        let mut starts: BTreeMap<[Grid; 2], Vec<(String, Rgba)>> = BTreeMap::new();
-        if settings.show_graph && !settings.only_selected_categories {
-            for &[from, to] in &self.snapshot.edges {
-                if let (Some(from), Some(to)) = (graph_center(from), graph_center(to))
-                    && (visible(from) || visible(to))
-                {
-                    frame.marks.push(Mark::Line {
-                        from,
-                        to,
-                        color: settings.graph_color,
-                        width: width(2.5, scale),
-                    });
-                }
+        for &grid in targets {
+            if self.states.get(&grid) != Some(&State::Completed)
+                && let Some(path) = self.routes.path(grid, u16::MAX)
+            {
+                prepared.add_path(&path, HIDEOUT_COLOR, settings.hide_intermediate_maps);
             }
         }
-        self.paint_ships(
-            game,
-            bounds,
-            cursor,
-            &centers,
-            &graph_center,
-            settings,
-            scale,
-            &mut frame.marks,
-            &mut labels,
-        );
         let query = query(&settings.search);
-        let border_color = |name: &str, default| {
-            settings
-                .groups
-                .iter()
-                .find(|group| group.name == name)
-                .map_or(default, path_color)
-        };
-        for (node, tags) in self.snapshot.nodes.iter().zip(&self.content) {
+        let category_targets: Vec<_> = settings.groups.iter().map(group_targets).collect();
+        for (index, (node, tags)) in self.snapshot.nodes.iter().zip(&self.content).enumerate() {
             let linked = self.routes.links.get(&node.grid).map_or(0, Vec::len);
             if node.name.is_empty() && linked == 0 {
                 continue;
@@ -431,11 +766,13 @@ impl Cache {
                     .any(|tag| tag.to_ascii_lowercase().contains(term))
             };
             let nexus = has("corruption") && has("powerful map boss") && !is_arbiter(&node.id);
-            let matches = |group: &Group| {
+            let names = [normalize(&node.id), normalize(name), normalize(stock)];
+            let names = names.each_ref().map(String::as_str);
+            let matches = |index: usize, group: &Group| {
                 matches_group(
                     group,
-                    node,
-                    &[name, stock],
+                    &category_targets[index],
+                    &names,
                     !query.is_empty(),
                     nexus,
                     has("grand mirror"),
@@ -448,84 +785,171 @@ impl Cache {
             let visible_map = found
                 && !(settings.hide_completed && node.state == State::Completed)
                 && !(settings.hide_locked && node.state == State::Locked && route.is_none());
+
             if let Some(group) = route
+                && !targets.contains(&node.grid)
                 && let Some(path) = self.routes.path(node.grid, group.max_hops)
             {
-                if let Some((_, steps)) = path.split_last() {
-                    intermediate.extend(steps.iter().copied());
-                }
                 let color = path_color(group);
-                let thickness = width(settings.path_thickness, scale);
-                for edge in path.windows(2) {
-                    if let (Some(from), Some(to)) = (graph_center(edge[0]), graph_center(edge[1]))
-                        && (visible(from) || visible(to))
-                    {
-                        paths.push(Mark::Line {
-                            from,
-                            to,
-                            color,
-                            width: thickness,
-                        });
-                    }
-                }
-                for (i, &grid) in path.iter().enumerate() {
-                    if settings.hide_intermediate_maps && grid != node.grid {
-                        continue;
-                    }
-                    if let Some(at) = graph_center(grid).filter(|&at| visible(at)) {
-                        let color = if i == 0 { ENTRY } else { color };
-                        dots.push(Mark::Dot {
-                            at,
-                            color,
-                            radius: (if i == 0 { thickness + 2 } else { thickness }).max(3),
-                            outline: Some(OUTLINE),
-                        });
-                    }
-                }
+                prepared.add_path(&path, color, settings.hide_intermediate_maps);
                 if path.len() > 1 {
-                    starts
+                    prepared
+                        .starts
                         .entry([path[0], path[1]])
                         .or_default()
                         .push((format!("{name} ({})", path.len() - 1), color));
                 }
             }
-            let Some(&mid) = centers.get(&node.grid).filter(|&&p| visible(p)) else {
-                continue;
-            };
             let group = if settings.only_selected_categories {
                 selected_group
             } else {
                 first_category(settings, false, matches)
             };
-            maps.push((
-                node,
-                tags,
-                name.clone(),
-                group,
-                visible_map,
-                selected_group.is_some(),
-                search_content,
-                mid,
-            ));
+            prepared.maps.push(PreparedMap {
+                index,
+                name: name.clone(),
+                group: group.map(|group| (group.text, group.background)),
+                visible: visible_map,
+                selected: selected_group.is_some(),
+                vaal: has("vaal beacon"),
+                corruption: has("corruption"),
+                ritual: has("ritual"),
+            });
         }
-        for (node, tags, name, group, visible_map, selected, search_content, mid) in maps {
+        prepared
+    }
+
+    fn paint(
+        &self,
+        game: &Game,
+        bounds: Bounds,
+        cursor: Option<Screen>,
+        settings: &AtlasSettings,
+        lang: Language,
+        rects: &BTreeMap<Grid, Rect>,
+        prepared: &Prepared,
+    ) -> Frame {
+        #[cfg(feature = "diagnostics")]
+        let _perf = super::perf::scope("marks");
+        let scale = (settings.scale
+            * (bounds.width as f32 / settings.base_size[0])
+                .min(bounds.height as f32 / settings.base_size[1]))
+        .clamp(0.5, 4.0);
+        let font = (20.0 * scale).round() as i32;
+        let centers: BTreeMap<_, _> = rects
+            .iter()
+            .filter_map(|(&grid, &rect)| Some((grid, center(rect)?)))
+            .collect();
+        let graph_center = |grid| {
+            let p = centers.get(&grid)?;
+            Some([
+                p[0] + (settings.graph_offset[0] * scale).round() as i32,
+                p[1] + (settings.graph_offset[1] * scale).round() as i32,
+            ])
+        };
+        let visible = |[x, y]: Screen| {
+            x >= -64 && y >= -64 && x <= bounds.width + 64 && y <= bounds.height + 64
+        };
+        let mut frame = Frame::default();
+        let mut paths = Vec::new();
+        let mut dots = Vec::new();
+        let mut labels = Vec::new();
+
+        if settings.show_graph && !settings.only_selected_categories {
+            for &[from, to] in &self.snapshot.edges {
+                if let (Some(from), Some(to)) = (graph_center(from), graph_center(to))
+                    && segment_visible(from, to, bounds)
+                {
+                    frame.marks.push(Mark::Line {
+                        from,
+                        to,
+                        color: settings.graph_color,
+                        width: width(2.5, scale),
+                    });
+                }
+            }
+        }
+        self.paint_ships(
+            game,
+            bounds,
+            cursor,
+            &centers,
+            &graph_center,
+            settings,
+            scale,
+            &mut frame.marks,
+            &mut labels,
+        );
+        let border_color = |name: &str, default| {
+            settings
+                .groups
+                .iter()
+                .find(|group| group.name == name)
+                .map_or(default, path_color)
+        };
+
+        let thickness = width(settings.path_thickness, scale).max(2);
+        let mut chevrons = Vec::new();
+        for (&[from, to], &color) in &prepared.segments {
+            if let (Some(from), Some(to)) = (graph_center(from), graph_center(to))
+                && segment_visible(from, to, bounds)
+            {
+                frame.marks.push(Mark::Line {
+                    from,
+                    to,
+                    color: OUTLINE,
+                    width: thickness + 3,
+                });
+                paths.push(Mark::Line {
+                    from,
+                    to,
+                    color,
+                    width: thickness,
+                });
+                if let Some([left, tip, right]) = route_chevron(from, to, thickness) {
+                    chevrons.push(Mark::Line {
+                        from: left,
+                        to: tip,
+                        color,
+                        width: thickness,
+                    });
+                    chevrons.push(Mark::Line {
+                        from: tip,
+                        to: right,
+                        color,
+                        width: thickness,
+                    });
+                }
+            }
+        }
+        paths.extend(chevrons);
+        for (&grid, &(color, radius)) in &prepared.waypoints {
+            if let Some(at) = graph_center(grid).filter(|&at| visible(at)) {
+                dots.push(Mark::Waypoint {
+                    at,
+                    color,
+                    radius: (thickness + radius).max(6),
+                });
+            }
+        }
+        for item in &prepared.maps {
+            let node = &self.snapshot.nodes[item.index];
+            let tags = &self.content[item.index];
+            let Some(&mid) = centers.get(&node.grid).filter(|&&p| visible(p)) else {
+                continue;
+            };
+            let name = &item.name;
+
             if !show_map(
                 settings,
-                visible_map,
-                selected,
-                intermediate.contains(&node.grid),
+                item.visible,
+                item.selected,
+                prepared.intermediate.contains(&node.grid),
             ) {
                 continue;
             }
-            let has = |term: &str| {
-                search_content
-                    .iter()
-                    .any(|tag| tag.to_ascii_lowercase().contains(term))
-            };
-            let (foreground, background) = group
-                .map_or((settings.text, settings.background), |group| {
-                    (group.text, group.background)
-                });
+            let (foreground, background) =
+                item.group.unwrap_or((settings.text, settings.background));
             let tint = |mut color: Rgba| {
                 if node.state == State::Completed {
                     color[3] = (u16::from(color[3]) * 2 / 5) as u8;
@@ -537,11 +961,11 @@ impl Cache {
                 .get(node.biome as usize)
                 .filter(|biome| biome.show)
                 .map(|biome| biome.color);
-            let border = if has("vaal beacon") {
+            let border = if item.vaal {
                 Some([255, 214, 0, 255])
-            } else if has("corruption") {
+            } else if item.corruption {
                 Some(border_color("Corrupted Nexus", [115, 0, 0, 255]))
-            } else if has("ritual") {
+            } else if item.ritual {
                 Some(border_color("Ritual", [64, 0, 245, 255]))
             } else {
                 biome
@@ -582,23 +1006,68 @@ impl Cache {
                 lang,
             );
         }
+
+        for node in &self.snapshot.nodes {
+            if node.reward.is_none() && !prepared.targets.contains(&node.grid) {
+                continue;
+            }
+            let Some(&mid) = centers.get(&node.grid) else {
+                continue;
+            };
+            let tracked = prepared.targets.contains(&node.grid);
+            let on_screen =
+                (0..bounds.width).contains(&mid[0]) && (0..bounds.height).contains(&mid[1]);
+            if tracked && on_screen {
+                let at = mid;
+                dots.push(Mark::Waypoint {
+                    at,
+                    color: HIDEOUT_COLOR,
+                    radius: width(11.0, scale).max(10),
+                });
+                labels.push(label(
+                    [at[0], at[1] - line_height(font)],
+                    format!("{} [{}, {}]", node.name, node.grid[0], node.grid[1]),
+                    font,
+                    HIDEOUT_COLOR,
+                    Some(OUTLINE),
+                ));
+            }
+            if on_screen
+                && settings.show_hideout_rewards
+                && let Some(reward) = &node.reward
+                && settings.hideout_rules.show(reward)
+            {
+                let at = [
+                    mid[0],
+                    mid[1] - line_height(font) * if tracked { 2 } else { 1 },
+                ];
+                labels.push(label(
+                    at,
+                    reward.label(),
+                    font,
+                    settings.text,
+                    Some(OUTLINE),
+                ));
+            }
+        }
         frame.marks.extend(paths);
         frame.marks.extend(dots);
         frame.marks.extend(labels);
-        for ([from, to], names) in starts {
+        for (&[from, to], names) in &prepared.starts {
             if let (Some(from), Some(to)) = (graph_center(from), graph_center(to)) {
                 let x = (from[0] + to[0]) / 2;
                 let y = (from[1] + to[1]) / 2 - (names.len() as i32 - 1) * line_height(font) / 2;
-                for (i, (text, color)) in names.into_iter().enumerate() {
+                for (i, (text, color)) in names.iter().enumerate() {
                     let at = [x, y + i as i32 * line_height(font)];
                     if visible(at) {
                         frame
                             .marks
-                            .push(label(at, text, font, color, Some(OUTLINE)));
+                            .push(label(at, text.clone(), font, *color, Some(OUTLINE)));
                     }
                 }
             }
         }
+
         frame
     }
 
@@ -667,6 +1136,7 @@ impl Cache {
             paint_leylines(
                 &points,
                 &self.snapshot.edges,
+                bounds,
                 visible,
                 settings.leyline_color,
                 settings.leyline_thickness * scale,
@@ -674,6 +1144,95 @@ impl Cache {
             );
         }
     }
+}
+
+#[derive(Default)]
+struct Prepared {
+    targets: Vec<Grid>,
+    segments: BTreeMap<[Grid; 2], Rgba>,
+    waypoints: BTreeMap<Grid, (Rgba, i32)>,
+    intermediate: BTreeSet<Grid>,
+    starts: BTreeMap<[Grid; 2], Vec<(String, Rgba)>>,
+    maps: Vec<PreparedMap>,
+}
+
+struct PreparedMap {
+    index: usize,
+    name: String,
+    group: Option<(Rgba, Rgba)>,
+    visible: bool,
+    selected: bool,
+    vaal: bool,
+    corruption: bool,
+    ritual: bool,
+}
+
+impl Prepared {
+    fn add_path(&mut self, path: &[Grid], color: Rgba, hide_intermediate: bool) {
+        let Some((&target, steps)) = path.split_last() else {
+            return;
+        };
+        self.intermediate.extend(steps.iter().copied());
+        for edge in path.windows(2) {
+            self.segments.entry([edge[0], edge[1]]).or_insert(color);
+        }
+        for (index, &grid) in path.iter().enumerate() {
+            if !hide_intermediate || grid == target {
+                let start = index == 0;
+                let marker = (
+                    if start { ENTRY } else { color },
+                    if grid == target {
+                        5
+                    } else if start {
+                        4
+                    } else {
+                        2
+                    },
+                );
+                self.waypoints
+                    .entry(grid)
+                    .and_modify(|previous| previous.1 = previous.1.max(marker.1))
+                    .or_insert(marker);
+            }
+        }
+    }
+}
+
+fn segment_visible(a: Screen, b: Screen, bounds: Bounds) -> bool {
+    a[0].min(b[0]) <= bounds.width + 64
+        && a[0].max(b[0]) >= -64
+        && a[1].min(b[1]) <= bounds.height + 64
+        && a[1].max(b[1]) >= -64
+}
+
+fn route_chevron(from: Screen, to: Screen, width: i32) -> Option<[Screen; 3]> {
+    let [dx, dy] = [to[0] - from[0], to[1] - from[1]].map(|value| value as f32);
+    let len = dx.hypot(dy);
+    if len < (48 + width * 4) as f32 {
+        return None;
+    }
+    let size = (width + 4).min(12) as f32;
+    let [along_x, along_y] = [dx * size / len, dy * size / len];
+    let [mid_x, mid_y] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+    let left = [
+        mid_x - (along_x + along_y).round() as i32,
+        mid_y - (along_y - along_x).round() as i32,
+    ];
+    let right = [
+        mid_x - (along_x - along_y).round() as i32,
+        mid_y - (along_y + along_x).round() as i32,
+    ];
+    Some([left, [mid_x, mid_y], right])
+}
+
+fn discoveries(snapshot: &Snapshot) -> impl Iterator<Item = Discovery> + '_ {
+    snapshot.nodes.iter().filter_map(|node| {
+        Some(Discovery {
+            grid: node.grid,
+            name: node.name.clone(),
+            reward: node.reward.clone()?,
+        })
+    })
 }
 
 fn show_map(settings: &AtlasSettings, visible: bool, selected: bool, intermediate: bool) -> bool {
@@ -693,17 +1252,20 @@ fn show_map(settings: &AtlasSettings, visible: bool, selected: bool, intermediat
 fn first_category(
     settings: &AtlasSettings,
     selected_only: bool,
-    matches: impl Fn(&Group) -> bool,
+    matches: impl Fn(usize, &Group) -> bool,
 ) -> Option<&Group> {
     settings
         .groups
         .iter()
-        .find(|group| (!selected_only || group.route) && matches(group))
+        .enumerate()
+        .find(|(index, group)| (!selected_only || group.route) && matches(*index, group))
+        .map(|(_, group)| group)
 }
 
 fn paint_leylines(
     region: &BTreeMap<Grid, Screen>,
     edges: &[[Grid; 2]],
+    bounds: Bounds,
     visible: impl Fn(Screen) -> bool,
     color: Rgba,
     thickness: f32,
@@ -712,7 +1274,7 @@ fn paint_leylines(
     let thickness = thickness.max(1.0);
     for &[from, to] in edges {
         if let (Some(&from), Some(&to)) = (region.get(&from), region.get(&to))
-            && (visible(from) || visible(to))
+            && segment_visible(from, to, bounds)
         {
             marks.push(Mark::Line {
                 from,
@@ -867,6 +1429,171 @@ fn paint_content(
     }
 }
 
+#[derive(Clone, Copy)]
+struct AtlasProjection {
+    mean: [f64; 4],
+    axes: [[f64; 2]; 2],
+}
+
+impl AtlasProjection {
+    fn project(self, grid: Grid) -> [f64; 2] {
+        std::array::from_fn(|i| {
+            self.mean[i + 2]
+                + self.axes[i][0] * (f64::from(grid[0]) - self.mean[0])
+                + self.axes[i][1] * (f64::from(grid[1]) - self.mean[1])
+        })
+    }
+}
+
+fn estimate_atlas_projection(
+    rects: &BTreeMap<Grid, Rect>,
+    bounds: Bounds,
+) -> Option<AtlasProjection> {
+    let mut anchors: Vec<_> = rects
+        .iter()
+        .filter_map(|(&grid, &rect)| {
+            let [x, y] = center(rect)?;
+            (rect.1[0] > 0.0 && (rect.1[0] - rect.1[1]).abs() < rect.1[0] * 0.2).then_some([
+                f64::from(grid[0]),
+                f64::from(grid[1]),
+                f64::from(x),
+                f64::from(y),
+            ])
+        })
+        .collect();
+    if anchors.len() < 6 {
+        return None;
+    }
+    if anchors.len() > 96 {
+        let distance = |p: &[f64; 4]| {
+            (p[2] - f64::from(bounds.width) / 2.0).powi(2)
+                + (p[3] - f64::from(bounds.height) / 2.0).powi(2)
+        };
+        anchors.select_nth_unstable_by(96, |a, b| distance(a).total_cmp(&distance(b)));
+        anchors.truncate(96);
+    }
+    let initial = fit_atlas_axes(&anchors)?;
+    // Nodes are scattered around their grid coordinates, and some widget centers are outliers.
+    let retained = (anchors.len() * 3 / 4).max(6);
+    if retained < anchors.len() {
+        let residual = |p: &[f64; 4]| {
+            let at = initial.project([p[0] as i32, p[1] as i32]);
+            (at[0] - p[2]).hypot(at[1] - p[3])
+        };
+        anchors.select_nth_unstable_by(retained, |a, b| residual(a).total_cmp(&residual(b)));
+        anchors.truncate(retained);
+    }
+    fit_atlas_axes(&anchors).or(Some(initial))
+}
+
+fn fit_atlas_axes(anchors: &[[f64; 4]]) -> Option<AtlasProjection> {
+    let count = anchors.len() as f64;
+    let mean: [f64; 4] =
+        std::array::from_fn(|i| anchors.iter().map(|anchor| anchor[i]).sum::<f64>() / count);
+    // Fit the local axes from screen observations so pan, zoom and axis orientation come from the client.
+    let covariance = |a: usize, b: usize| {
+        anchors
+            .iter()
+            .map(|p| (p[a] - mean[a]) * (p[b] - mean[b]))
+            .sum::<f64>()
+    };
+    let (xx, xy, yy) = (covariance(0, 0), covariance(0, 1), covariance(1, 1));
+    let determinant = xx * yy - xy * xy;
+    if determinant <= (xx * yy * 0.02).max(0.0) {
+        return None;
+    }
+    let axes: [[f64; 2]; 2] = [2, 3].map(|i| {
+        let (x, y) = (covariance(0, i), covariance(1, i));
+        [
+            (yy * x - xy * y) / determinant,
+            (xx * y - xy * x) / determinant,
+        ]
+    });
+    let pitch = axes[0][0]
+        .hypot(axes[1][0])
+        .min(axes[0][1].hypot(axes[1][1]));
+    if pitch < 1.0
+        || (axes[0][0] * axes[1][1] - axes[0][1] * axes[1][0]).abs() < pitch * pitch * 0.1
+    {
+        return None;
+    }
+    Some(AtlasProjection { mean, axes })
+}
+
+fn paint_hideout_guide(
+    marks: &mut Vec<Mark>,
+    point: Option<[f64; 2]>,
+    bounds: Bounds,
+    font: i32,
+    placed: &mut Vec<Screen>,
+    name: &str,
+    grid: Grid,
+) {
+    let center = [bounds.width, bounds.height].map(|size| f64::from(size) / 2.0);
+    let at = if let Some(point) = point {
+        let delta: [f64; 2] = std::array::from_fn(|i| point[i] - center[i]);
+        let length = delta[0].hypot(delta[1]);
+        let padding = [f64::from(font * 6), f64::from(font * 4)];
+        let ratio = (0..2)
+            .filter(|&i| delta[i] != 0.0)
+            .map(|i| (center[i] - padding[i]).max(1.0) / delta[i].abs())
+            .fold(1.0, f64::min);
+        let mut at: Screen = std::array::from_fn(|i| (center[i] + delta[i] * ratio).round() as i32);
+        let step = if at[1] > bounds.height / 2 {
+            -font * 2
+        } else {
+            font * 2
+        };
+        while placed
+            .iter()
+            .any(|other| (at[0] - other[0]).abs() < font * 7 && (at[1] - other[1]).abs() < font * 2)
+        {
+            at[1] += step;
+        }
+        if length >= f64::from(font) {
+            let [x, y] = delta.map(|v| v / length * f64::from(font));
+            let tip = [at[0] + x.round() as i32, at[1] + y.round() as i32];
+            for (color, width) in [(OUTLINE, 11), (HIDEOUT_COLOR, 6)] {
+                for side in [-0.65, 0.65] {
+                    marks.push(Mark::Line {
+                        from: [
+                            at[0] + (-y * side).round() as i32,
+                            at[1] + (x * side).round() as i32,
+                        ],
+                        to: tip,
+                        color,
+                        width,
+                    });
+                }
+            }
+        } else {
+            marks.push(Mark::Waypoint {
+                at,
+                radius: 12,
+                color: HIDEOUT_COLOR,
+            });
+        }
+        at
+    } else {
+        [
+            bounds.width / 2,
+            font * 7 + placed.len() as i32 * line_height(font),
+        ]
+    };
+    placed.push(at);
+    marks.push(Mark::Label {
+        at: [at[0], (at[1] - font * 2).max(font)],
+        text: if point.is_some() {
+            name.to_owned()
+        } else {
+            format!("{name} [{}, {}]", grid[0], grid[1])
+        },
+        font,
+        foreground: HIDEOUT_COLOR,
+        background: Some(OUTLINE),
+        border: Some((HIDEOUT_COLOR, 1)),
+    });
+}
 fn center((position, size): Rect) -> Option<Screen> {
     let xy = [position[0] + size[0] * 0.5, position[1] + size[1] * 0.5];
     xy.iter()
@@ -909,6 +1636,141 @@ mod tests {
     use crate::atlas_revealer::reader::{Node, Widget};
 
     #[test]
+    fn unloaded_target_direction_uses_live_atlas_axes() {
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        let rects: BTreeMap<_, _> = (0..3)
+            .flat_map(|x| {
+                (0..3).map(move |y| {
+                    (
+                        [x, y],
+                        (
+                            [
+                                400.0 - 20.0 * x as f32 + 10.0 * y as f32,
+                                300.0 + 15.0 * y as f32,
+                            ],
+                            [2.0, 2.0],
+                        ),
+                    )
+                })
+            })
+            .collect();
+        let fit = estimate_atlas_projection(&rects, bounds).unwrap();
+        let mut marks = Vec::new();
+        let grid = [100, 0];
+        paint_hideout_guide(
+            &mut marks,
+            Some(fit.project(grid)),
+            bounds,
+            24,
+            &mut Vec::new(),
+            "Mageblood",
+            grid,
+        );
+        assert!(
+            marks
+                .iter()
+                .any(|mark| matches!(mark, Mark::Line { from, to, .. } if to[0] < from[0]))
+        );
+        marks.clear();
+        paint_hideout_guide(
+            &mut marks,
+            None,
+            bounds,
+            24,
+            &mut Vec::new(),
+            "Mageblood",
+            grid,
+        );
+        assert!(
+            marks
+                .iter()
+                .any(|mark| matches!(mark, Mark::Label { text, .. } if text.contains("Mageblood")))
+        );
+        let collinear = rects.into_iter().filter(|(grid, _)| grid[1] == 0).collect();
+        assert!(estimate_atlas_projection(&collinear, bounds).is_none());
+    }
+
+    #[test]
+    fn pinned_route_recovers_with_loaded_links_and_reuses_the_plan_during_panning() {
+        let start = [1, 0];
+        let target = [2, 0];
+        let session = Session {
+            state: 1,
+            area: 2,
+            hash: 3,
+            render: 4,
+        };
+        let panel = Panel::fixture();
+        let now = Instant::now();
+        let settings = AtlasSettings::default();
+        let snapshot = |edges| Snapshot {
+            edges,
+            ships: Vec::new(),
+            nodes: vec![Node {
+                widget: Widget {
+                    address: 1,
+                    index: 0,
+                },
+                grid: start,
+                id: "Map".into(),
+                name: "Map".into(),
+                biome: 0,
+                state: State::Accessible,
+                badges: Vec::new(),
+                badge_widgets: Vec::new(),
+                content_labels: Vec::new(),
+                tokens: Vec::new(),
+                reward: None,
+            }],
+        };
+        let mut cache = Cache::new(session, panel, now, snapshot(Vec::new()), None);
+        assert_eq!(cache.route_status(target), RouteStatus::Unloaded);
+        assert!(cache.ensure_prepared(&settings, Language::En, &[target]));
+        assert!(cache.prepared.as_ref().unwrap().segments.is_empty());
+
+        let mut cache = Cache::new(
+            session,
+            panel,
+            now,
+            snapshot(vec![[start, target]]),
+            Some(cache),
+        );
+        assert_eq!(cache.route_status(target), RouteStatus::Route(1));
+        assert!(cache.ensure_prepared(&settings, Language::En, &[target]));
+        assert_eq!(cache.prepared.as_ref().unwrap().segments.len(), 1);
+        for _ in 0..400 {
+            assert!(!cache.ensure_prepared(&settings, Language::En, &[target]));
+        }
+        let mut refreshed = Cache::new(
+            session,
+            panel,
+            now,
+            snapshot(vec![[start, target]]),
+            Some(cache),
+        );
+        assert!(!refreshed.ensure_prepared(&settings, Language::En, &[target]));
+    }
+
+    #[test]
+    fn shared_route_geometry_keeps_the_pinned_path_color_and_waypoints() {
+        let nodes = [[0, 0], [1, 0], [2, 0], [1, 1]];
+        let mut prepared = Prepared::default();
+        prepared.add_path(&nodes[..3], HIDEOUT_COLOR, false);
+        prepared.add_path(&[nodes[0], nodes[1], nodes[3]], ENTRY, false);
+        assert_eq!(prepared.segments.len(), 3);
+        assert_eq!(prepared.segments[&[nodes[0], nodes[1]]], HIDEOUT_COLOR);
+        assert_eq!(prepared.waypoints.len(), 4);
+        assert_eq!(prepared.waypoints[&nodes[1]].0, HIDEOUT_COLOR);
+        assert!(route_chevron([0, 0], [100, 0], 3).is_some());
+        assert!(route_chevron([0, 0], [12, 0], 3).is_none());
+    }
+
+    #[test]
     fn intermediate_maps_bridge_filtered_routes_and_can_be_hidden_without_hiding_targets() {
         let mut settings = AtlasSettings {
             only_selected_categories: true,
@@ -949,9 +1811,12 @@ mod tests {
             badge_widgets: vec![],
             content_labels: vec![],
             tokens: vec![],
+            reward: None,
         };
-        let matches =
-            |group: &Group| matches_group(group, &node, &[&node.name], false, false, false);
+        let name = normalize(&node.name);
+        let matches = |_, group: &Group| {
+            matches_group(group, &group_targets(group), &[&name], false, false, false)
+        };
         assert!(first_category(&settings, true, matches).is_none());
         settings.groups[1].route = true;
         settings.groups[2].route = true;
@@ -963,6 +1828,60 @@ mod tests {
             first_category(&settings, false, matches).unwrap().name,
             "Disabled"
         );
+    }
+
+    #[test]
+    fn ordinary_map_targets_match_hideout_id_but_exclude_rewards() {
+        let reward = super::super::rewards::Reward::new(
+            "CurrencyModValuesx5".into(),
+            Some("5x Divine Orb".into()),
+        );
+        let node = Node {
+            widget: Widget {
+                address: 0,
+                index: 0,
+            },
+            grid: [5, 0],
+            id: "PlayerAtlasHideout".into(),
+            name: "Canal Hideout".into(),
+            biome: 0,
+            state: State::Locked,
+            badges: vec![],
+            badge_widgets: vec![],
+            content_labels: vec![],
+            tokens: vec![],
+            reward: Some(reward),
+        };
+        let settings = AtlasSettings::default();
+        let mut custom = settings.custom_group("Currency".into());
+        custom.maps.push("5x Divine Orb".into());
+        let names = [normalize(&node.id), normalize(&node.name)];
+        let names = names.each_ref().map(String::as_str);
+        assert!(!matches_group(
+            &custom,
+            &group_targets(&custom),
+            &names,
+            false,
+            false,
+            false
+        ));
+        custom.maps.push("  PLAYERATLASHIDEOUT ".into());
+        assert!(matches_group(
+            &custom,
+            &group_targets(&custom),
+            &names,
+            false,
+            false,
+            false
+        ));
+        let snapshot = Snapshot {
+            nodes: vec![node],
+            edges: vec![],
+            ships: vec![],
+        };
+        let results: Vec<_> = discoveries(&snapshot).collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].reward.label(), "Divine Orb ×5");
     }
 
     #[test]
@@ -1009,11 +1928,26 @@ mod tests {
         let origin = [-16, 0];
         let offscreen = [-15, 0];
         let other_region = [-17, 0];
-        let points = BTreeMap::from([(origin, [10, 10]), (offscreen, [101, 10])]);
+        let left = [-14, 0];
+        let points = BTreeMap::from([
+            (origin, [10, 10]),
+            (offscreen, [200, 10]),
+            (left, [-100, 10]),
+        ]);
         let mut marks = Vec::new();
         paint_leylines(
             &points,
-            &[[origin, offscreen], [origin, other_region]],
+            &[
+                [origin, offscreen],
+                [origin, other_region],
+                [left, offscreen],
+            ],
+            Bounds {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
             |[x, _]| (0..100).contains(&x),
             [255; 4],
             10.0,
@@ -1024,7 +1958,13 @@ mod tests {
             [
                 Mark::Line {
                     from: [10, 10],
-                    to: [101, 10],
+                    to: [200, 10],
+                    color: [255; 4],
+                    width: 10
+                },
+                Mark::Line {
+                    from: [-100, 10],
+                    to: [200, 10],
                     color: [255; 4],
                     width: 10
                 },

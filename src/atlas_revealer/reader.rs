@@ -1,3 +1,4 @@
+use super::rewards::{PLAYER_HIDEOUT, Reward};
 use crate::{
     game::{Game, Session, float},
     memory::{dword, word},
@@ -37,6 +38,16 @@ pub struct Panel {
 }
 
 impl Panel {
+    #[cfg(test)]
+    pub(super) fn fixture() -> Self {
+        Self {
+            address: 1,
+            world_ui: 2,
+            children: 3,
+            count: 4,
+        }
+    }
+
     pub fn find(game: &Game, session: Session) -> Option<Self> {
         for (offset, world_path) in [
             (IN_GAME_UI, DESKTOP_WORLD_PATH),
@@ -86,7 +97,7 @@ impl Panel {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Widget {
     pub address: usize,
     pub index: usize,
@@ -102,12 +113,20 @@ impl Widget {
     }
 }
 
+#[derive(PartialEq)]
 pub struct Projection {
     panel: Panel,
     bounds: Bounds,
     base: [f32; 2],
     shift: [f32; 2],
     scale: [f32; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NodeGeometry {
+    offset: [f32; 2],
+    size: [f32; 2],
+    follows_shift: bool,
 }
 
 impl Projection {
@@ -128,26 +147,46 @@ impl Projection {
     }
 
     pub fn rect(&self, game: &Game, widget: Widget) -> Option<Rect> {
+        self.geometry(game, widget)
+            .map(|geometry| self.project(geometry))
+            .or_else(|| widget.rect(game, self.bounds))
+    }
+
+    pub(super) fn geometry(&self, game: &Game, widget: Widget) -> Option<NodeGeometry> {
         let data = game.mem.array::<{ UI_SIZE + 8 }>(widget.address)?;
-        if word(&data, 8) != widget.address {
+        if word(&data, 8) != widget.address || word(&data, UI_PARENT) != self.panel.address {
             return None;
         }
-        if word(&data, UI_PARENT) != self.panel.address {
-            return widget.rect(game, self.bounds);
-        }
         let factors = ui_scale(&data, self.scale);
-        let modify = dword(&data, UI_FLAGS) & 0x400 != 0;
-        let position = std::array::from_fn(|axis| {
-            self.base[axis]
-                + float(&data, UI_POSITION + axis * 4) * factors[axis]
-                + if modify { self.shift[axis] } else { 0.0 }
-        });
+        let offset =
+            std::array::from_fn(|axis| float(&data, UI_POSITION + axis * 4) * factors[axis]);
         let size = std::array::from_fn(|axis| float(&data, UI_SIZE + axis * 4) * factors[axis]);
-        position
+        offset
             .into_iter()
             .chain(size)
             .all(f32::is_finite)
-            .then_some((position, size))
+            .then_some(NodeGeometry {
+                offset,
+                size,
+                follows_shift: dword(&data, UI_FLAGS) & 0x400 != 0,
+            })
+    }
+
+    pub(super) fn camera_origin(&self) -> [f64; 2] {
+        std::array::from_fn(|axis| f64::from(self.base[axis] + self.shift[axis]))
+    }
+
+    pub(super) fn project(&self, geometry: NodeGeometry) -> Rect {
+        let position = std::array::from_fn(|axis| {
+            self.base[axis]
+                + geometry.offset[axis]
+                + if geometry.follows_shift {
+                    self.shift[axis]
+                } else {
+                    0.0
+                }
+        });
+        (position, geometry.size)
     }
 }
 
@@ -180,6 +219,7 @@ impl From<u8> for State {
     }
 }
 
+#[derive(Eq, PartialEq)]
 pub struct Node {
     pub widget: Widget,
     pub grid: Grid,
@@ -191,8 +231,10 @@ pub struct Node {
     pub badge_widgets: Vec<u32>,
     pub content_labels: Vec<String>,
     pub tokens: Vec<[u32; 2]>,
+    pub reward: Option<Reward>,
 }
 
+#[derive(Eq, PartialEq)]
 pub struct Ship {
     pub widget: Widget,
     pub grid: Grid,
@@ -207,6 +249,8 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn read(game: &Game, panel: Panel) -> Option<Self> {
+        #[cfg(feature = "diagnostics")]
+        let _perf = super::perf::read_scope("snapshot");
         let mut snapshot = Self {
             nodes: Vec::new(),
             edges: Vec::new(),
@@ -329,6 +373,9 @@ fn read_node(game: &Game, widget: Widget) -> Option<Node> {
             }
         }
     }
+    let reward = (id == PLAYER_HIDEOUT)
+        .then(|| Reward::read(game, address))
+        .flatten();
     Some(Node {
         widget,
         grid: grid(&data, at(NODE_GRID)),
@@ -340,6 +387,7 @@ fn read_node(game: &Game, widget: Widget) -> Option<Node> {
         badge_widgets,
         content_labels,
         tokens,
+        reward,
     })
 }
 

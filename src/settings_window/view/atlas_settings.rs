@@ -300,6 +300,7 @@ impl View {
         match self.page {
             5 => self.atlas_categories(window, cx),
             6 => self.atlas_ritual(window, cx),
+            7 => self.player_hideouts(window, cx),
             _ => {
                 let mut biomes = self.card(
                     lang.text("Рамки биомов", "Biome borders"),
@@ -557,6 +558,303 @@ impl View {
             .gap_3()
             .child(self.atlas_category_search(window, cx))
             .child(card)
+    }
+
+    fn player_hideouts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        use crate::atlas_revealer::{
+            journal::{DiscoveryAction, RouteStatus},
+            rewards::{CATALOGUE, canonical_name},
+        };
+        use gpui_kit::component::popover::Popover;
+
+        let lang = self.language();
+        let settings = self.current_settings().atlas_revealer;
+        let filter = &settings.hideout_rules;
+        let journal = self.editor.hideout_view();
+        let search = self.input("hideout-reward-search", window, cx);
+        let term = canonical_name(search.read(cx).value().as_str());
+        let mut catalogue: BTreeMap<_, _> = CATALOGUE
+            .lines()
+            .map(|name| (canonical_name(name), name))
+            .collect();
+        for (entry, _) in &journal.discoveries {
+            catalogue.insert(canonical_name(&entry.reward.name), &entry.reward.name);
+        }
+        let mut options: Vec<_> = catalogue
+            .into_iter()
+            .filter(|(key, name)| key.contains(&term) || name.to_lowercase().contains(&term))
+            .map(|(key, name)| {
+                let rule = filter.rule(&key);
+                (key, name, rule)
+            })
+            .collect();
+        options.sort_by(|a, b| (!a.2.enabled, &a.0).cmp(&(!b.2.enabled, &b.0)));
+        let mut list = div()
+            .id("hideout-filter-options")
+            .w(px(480.))
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1();
+        let show_more = options.len() > self.hideout_filter_limit;
+        for (key, name, rule) in options.into_iter().take(self.hideout_filter_limit) {
+            let minimum = self.input(&format!("hideout-min:{key}"), window, cx);
+            list =
+                list.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            Switch::new(SharedString::from(format!("hideout-item:{key}")))
+                                .label(name.to_owned())
+                                .checked(rule.enabled)
+                                .on_change(cx.listener(move |view, enabled: &bool, _, cx| {
+                                    let mut rules =
+                                        view.current_settings().atlas_revealer.hideout_rules;
+                                    let mut rule = rules.rule(&key);
+                                    rule.enabled = *enabled;
+                                    rules.items.insert(key.clone(), rule);
+                                    view.edit("/atlas_revealer/hideout_rules", json!(rules), cx);
+                                })),
+                        )
+                        .child(div().w(px(76.)).child(
+                            Input::new(&minimum).aria_label(lang.text("Минимум", "Minimum")),
+                        )),
+                );
+        }
+        if show_more {
+            list = list.child(
+                Button::new("hideout-filter-more")
+                    .ghost()
+                    .label(lang.text("Показать ещё", "Show more"))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.hideout_filter_limit += 64;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let mut card = panel("Player Hideouts")
+            .child(self.field(
+                "/atlas_revealer/show_hideout_rewards",
+                lang.text("Показывать награды на Атласе", "Show rewards on the Atlas"),
+                window,
+                cx,
+            ))
+            .child(
+                Popover::new("hideout-reward-filter")
+                    .trigger(
+                        Button::new("hideout-reward-filter-trigger")
+                            .outline()
+                            .dropdown_caret(true)
+                            .label(lang.text("Фильтр наград", "Reward filter")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(Input::new(&search).aria_label(
+                                lang.text("Поиск по названию награды", "Search reward names"),
+                            ))
+                            .child(heading(
+                                lang,
+                                "Предмет и минимальное количество",
+                                "Item and minimum quantity",
+                            ))
+                            .child(list),
+                    ),
+            );
+        if let Some(error) = &journal.error {
+            card = card.child(div().text_color(rgb(ERROR_INK)).child(error.clone()));
+        }
+
+        if !journal.pending_saved.is_empty() {
+            card = card
+                .child(heading(
+                    lang,
+                    "Сохранённые цели · поиск Атласа",
+                    "Saved targets · waiting for an Atlas match",
+                ))
+                .children(journal.pending_saved.iter().map(|(entry, pinned)| {
+                    let [x, y] = entry.grid;
+                    let mark = if *pinned {
+                        lang.text(" · Маршрут", " · Route pinned")
+                    } else {
+                        ""
+                    };
+                    div().text_color(rgb(SECONDARY_INK)).child(format!(
+                        "{} · {} [{x}, {y}]{mark}",
+                        entry.reward.label(),
+                        entry.name,
+                    ))
+                }));
+        }
+
+        for favorites in [true, false] {
+            let mut entries: Vec<_> = journal
+                .discoveries
+                .iter()
+                .filter(|(entry, _)| {
+                    if favorites {
+                        journal.favorites.contains(&entry.grid)
+                    } else {
+                        !journal.dismissed.contains(&entry.grid)
+                            && (journal.routes.contains(&entry.grid) || filter.show(&entry.reward))
+                    }
+                })
+                .collect();
+            entries.sort_by_key(|(entry, state)| {
+                (
+                    !journal.routes.contains(&entry.grid),
+                    match state {
+                        RouteStatus::Accessible => 0,
+                        RouteStatus::Route(hops) => *hops,
+                        _ => usize::MAX,
+                    },
+                    entry.grid,
+                )
+            });
+            card = card.child(heading(
+                lang,
+                if favorites {
+                    "Избранные"
+                } else {
+                    "Найденные награды"
+                },
+                if favorites {
+                    "Favorites"
+                } else {
+                    "Found rewards"
+                },
+            ));
+            if !favorites {
+                card = card.child(
+                    div().child(
+                        Button::new("clear-found-hideouts")
+                            .outline()
+                            .label(lang.text("Очистить найденные", "Clear found rewards"))
+                            .disabled(
+                                journal
+                                    .discoveries
+                                    .iter()
+                                    .all(|(entry, _)| journal.dismissed.contains(&entry.grid)),
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.editor.edit_hideout(DiscoveryAction::ClearFound);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            if entries.is_empty() {
+                card = card.child(div().text_color(rgb(SECONDARY_INK)).child(if favorites {
+                    lang.text("Сохранённых маршрутов пока нет", "No saved routes yet")
+                } else {
+                    lang.text(
+                        "Убежища с выбранными наградами пока не найдены",
+                        "No hideouts with selected rewards yet",
+                    )
+                }));
+            }
+            for (entry, state) in entries {
+                let grid = entry.grid;
+                let pinned = journal.routes.contains(&grid);
+                let saved = journal.favorites.contains(&grid);
+                let status = match state {
+                    RouteStatus::Route(hops) => format!(
+                        "{hops} {}",
+                        lang.text("карт по маршруту", "maps along route")
+                    ),
+                    RouteStatus::Accessible => {
+                        lang.text("Цель доступна", "Target accessible").into()
+                    }
+                    RouteStatus::NoPath => lang
+                        .text(
+                            "Нет пути по загруженным связям",
+                            "No path through loaded links",
+                        )
+                        .into(),
+                    RouteStatus::Completed => {
+                        lang.text("Убежище завершено", "Hideout completed").into()
+                    }
+                    RouteStatus::Unloaded => {
+                        lang.text("Область не загружена", "Area not loaded").into()
+                    }
+                };
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(rgb(HAIRLINE))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(entry.reward.label())
+                                .child(format!("{} [{}, {}]", entry.name, grid[0], grid[1]))
+                                .child(div().text_color(rgb(SECONDARY_INK)).child(status)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .ml_auto()
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "hideout-pin-{favorites}-{}-{}",
+                                        grid[0], grid[1]
+                                    )))
+                                    .outline()
+                                    .selected(pinned)
+                                    .label(if pinned {
+                                        lang.text("Снять маршрут", "Clear route")
+                                    } else {
+                                        lang.text("Показать маршрут", "Show route")
+                                    })
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.editor
+                                            .edit_hideout(DiscoveryAction::Route(grid, !pinned));
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "hideout-save-{favorites}-{}-{}",
+                                        grid[0], grid[1]
+                                    )))
+                                    .outline()
+                                    .disabled(!favorites && saved)
+                                    .label(if favorites {
+                                        lang.text("Удалить", "Remove")
+                                    } else if saved {
+                                        lang.text("Сохранено", "Saved")
+                                    } else {
+                                        lang.text("Сохранить", "Save")
+                                    })
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.editor.edit_hideout(DiscoveryAction::Favorite(
+                                            grid, !favorites,
+                                        ));
+                                        cx.notify();
+                                    })),
+                                ),
+                        ),
+                );
+            }
+        }
+        card
     }
 
     fn atlas_group_details(

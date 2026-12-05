@@ -73,7 +73,13 @@ impl Connection {
                 }
                 Err(error) => {
                     #[cfg(feature = "diagnostics")]
-                    eprintln!("PoE2 connection failed (PID {pid}): {error}");
+                    {
+                        eprintln!("PoE2 connection failed (PID {pid}): {error}");
+                        crate::bug_reports::event(
+                            "connection_error",
+                            serde_json::json!(error.to_string()),
+                        );
+                    }
                     if error.is::<UnsupportedClient>() {
                         self.blocked_client = Some((window, pid));
                     }

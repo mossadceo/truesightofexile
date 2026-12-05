@@ -90,6 +90,8 @@ impl Memory {
         if !pointer(address) || !address.checked_add(bytes.len()).is_some_and(pointer) {
             return false;
         }
+        #[cfg(feature = "diagnostics")]
+        crate::atlas_revealer::perf::record_read(bytes.len());
         let mut read = 0;
         let success = unsafe {
             ReadProcessMemory(

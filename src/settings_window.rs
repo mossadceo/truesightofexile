@@ -1,5 +1,8 @@
 use crate::{
-    atlas_revealer::ritual::Planner,
+    atlas_revealer::{
+        journal::{Discovery, DiscoveryAction, Journal, JournalView, RouteStatus},
+        ritual::Planner,
+    },
     connection::ConnectionStatus,
     memory::wide,
     settings::{Language, Settings},
@@ -37,6 +40,8 @@ const SECONDARY_INK: u32 = 0x858585;
 const ACCENT: u32 = 0xd4d4d4;
 const ERROR_INK: u32 = HEADING_INK;
 
+#[cfg(feature = "diagnostics")]
+mod report;
 mod view;
 use view::View;
 
@@ -147,6 +152,12 @@ pub struct Editor {
 }
 
 struct State {
+    #[cfg(feature = "diagnostics")]
+    report: Option<(PathBuf, Language)>,
+    #[cfg(feature = "diagnostics")]
+    report_open: bool,
+    #[cfg(feature = "diagnostics")]
+    report_error: Option<String>,
     language: Language,
     preset_dialog: bool,
     capturing_hotkey: bool,
@@ -165,6 +176,8 @@ struct State {
     desktop: Option<(i32, i32)>,
     revision: u64,
     ritual: Option<Arc<Planner>>,
+    hideouts: Journal,
+    hideout_binding_revision: u64,
     ritual_paths: BTreeMap<Vec<[i32; 2]>, usize>,
     current: Option<Settings>,
     ritual_hwnd: usize,
@@ -256,6 +269,12 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                     hwnd: native.hwnd.get() as usize,
                     path: Arc::new(path.clone()),
                     shared: Arc::new(Mutex::new(State {
+                        #[cfg(feature = "diagnostics")]
+                        report: None,
+                        #[cfg(feature = "diagnostics")]
+                        report_open: false,
+                        #[cfg(feature = "diagnostics")]
+                        report_error: None,
                         language: lang,
                         preset_dialog: false,
                         capturing_hotkey: false,
@@ -276,6 +295,8 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                         desktop: None,
                         revision: 0,
                         ritual: None,
+                        hideouts: Journal::load(path.with_extension("hideouts.json")),
+                        hideout_binding_revision: 0,
                         ritual_paths: BTreeMap::new(),
                         current: Some(settings.clone()),
                         ritual_hwnd: 0,
@@ -292,11 +313,15 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                 let (done, finished) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     let result = crate::run_radar(settings, path, worker.clone());
-                    let message = [result.err().map(|error| error.to_string()), worker.flush()]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join("\n");
+                    let message = [
+                        result.err().map(|error| error.to_string()),
+                        worker.flush(),
+                        worker.flush_hideouts(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\n");
                     let _ = done.send(message);
                 });
                 let view_poll = view.clone();
@@ -338,6 +363,8 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                                     .update(|window, cx| {
                                         view_poll.update(cx, |view, cx| view.sync(window, cx));
                                         editor.update_ritual_window(&mut ritual_window, cx);
+                                        #[cfg(feature = "diagnostics")]
+                                        editor.open_report(cx);
                                     })
                                     .is_err()
                                 {
@@ -469,6 +496,57 @@ impl Editor {
         self.shared.lock().unwrap().ritual_anchor = Some(bounds);
     }
 
+    pub(crate) fn update_hideouts(
+        &self,
+        binding: u64,
+        discovered: impl IntoIterator<Item = Discovery>,
+        status: impl Fn([i32; 2]) -> RouteStatus,
+    ) {
+        let mut state = self.shared.lock().unwrap();
+        if state.hideout_binding_revision == binding && state.hideouts.observe(discovered, status) {
+            state.revision += 1;
+        }
+    }
+
+    pub(crate) fn hideout_view(&self) -> JournalView {
+        self.shared.lock().unwrap().hideouts.view()
+    }
+
+    pub(crate) fn hideout_connection(&self, connected: bool) {
+        let mut state = self.shared.lock().unwrap();
+        state.hideouts.connection(connected);
+        state.hideout_binding_revision += 1;
+        state.revision += 1;
+    }
+
+    pub(crate) fn clear_live_hideouts(&self) {
+        let mut state = self.shared.lock().unwrap();
+        if state.hideouts.clear_live() {
+            state.revision += 1;
+        }
+    }
+
+    pub(crate) fn hideout_binding(&self) -> (u64, Vec<[i32; 2]>) {
+        let state = self.shared.lock().unwrap();
+        (state.hideout_binding_revision, state.hideouts.routes())
+    }
+
+    pub(crate) fn hideout_route_names(&self) -> BTreeMap<[i32; 2], String> {
+        self.shared.lock().unwrap().hideouts.route_names()
+    }
+
+    pub(crate) fn edit_hideout(&self, action: DiscoveryAction) {
+        let mut state = self.shared.lock().unwrap();
+        state.hideouts.edit_discovery(action);
+        state.revision += 1;
+    }
+
+    fn flush_hideouts(&self) -> Option<String> {
+        let mut state = self.shared.lock().unwrap();
+        let lang = state.language;
+        state.hideouts.flush(lang)
+    }
+
     pub fn set_ritual(&self, planner: Option<Arc<Planner>>) {
         let mut shared = self.shared.lock().unwrap();
         if (shared.ritual.is_none() && planner.is_none())
@@ -549,6 +627,10 @@ impl Editor {
 
     pub fn poll_settings(&self, now: Instant) -> Option<Settings> {
         let mut state = self.shared.lock().unwrap();
+        let lang = state.language;
+        if state.hideouts.poll(now, lang) {
+            state.revision += 1;
+        }
         if state
             .save_job
             .as_ref()
@@ -968,7 +1050,7 @@ fn save(path: &Path, profile: &Settings, expected: Option<&[u8]>) -> io::Result<
     Ok(bytes)
 }
 
-fn write_checked(
+pub(crate) fn write_checked(
     path: &Path,
     bytes: &[u8],
     expected: Option<&[u8]>,
@@ -1155,6 +1237,12 @@ mod tests {
             hwnd: 0,
             path: Arc::new(path),
             shared: Arc::new(Mutex::new(State {
+                #[cfg(feature = "diagnostics")]
+                report: None,
+                #[cfg(feature = "diagnostics")]
+                report_open: false,
+                #[cfg(feature = "diagnostics")]
+                report_error: None,
                 language: Language::Ru,
                 preset_dialog: false,
                 capturing_hotkey: false,
@@ -1173,6 +1261,8 @@ mod tests {
                 desktop: None,
                 revision: 0,
                 ritual: None,
+                hideouts: Default::default(),
+                hideout_binding_revision: 0,
                 ritual_paths: Default::default(),
                 current: None,
                 ritual_hwnd: 0,

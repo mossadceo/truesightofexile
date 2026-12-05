@@ -3,6 +3,8 @@
 mod atlas;
 mod atlas_revealer;
 mod branding;
+#[cfg(feature = "diagnostics")]
+mod bug_reports;
 mod connection;
 mod game;
 mod map_ui;
@@ -98,7 +100,7 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         let bounds = overlay::game_bounds(window).ok_or("Game window has no client area")?;
         let session = game.session().ok_or("No supported in-game state found")?;
         if atlas_probe {
-            return atlas_revealer::probe(&game, session, bounds);
+            return atlas_revealer::probe(&game, session, bounds, &settings);
         }
         let area = game.area(session).ok_or("World area unavailable")?;
         println!(
@@ -176,6 +178,12 @@ fn run_radar(
     let mut last_check = None;
     let mut atlas_scene = atlas_revealer::Scene::default();
     let mut atlas_frame = None;
+    let mut atlas_world_seen = false;
+    let mut atlas_world_absent = None;
+    #[cfg(feature = "diagnostics")]
+    let mut report_save: Option<mpsc::Receiver<std::io::Result<PathBuf>>> = None;
+    #[cfg(feature = "diagnostics")]
+    let mut last_report_event = None;
     loop {
         let now = Instant::now();
         let Some(overlay::Actions {
@@ -183,6 +191,8 @@ fn run_radar(
             toggle_settings,
             reload,
             toggle_radar,
+            #[cfg(feature = "diagnostics")]
+            bug_report,
         }) = overlay.pump()
         else {
             break;
@@ -202,7 +212,10 @@ fn run_radar(
                         overlay::settings_error(&error.to_string());
                     }
                     #[cfg(feature = "diagnostics")]
-                    eprintln!("Settings reload failed: {error}");
+                    {
+                        eprintln!("Settings reload failed: {error}");
+                        bug_reports::event("settings_error", serde_json::json!(error.to_string()));
+                    }
                 }
             }
         }
@@ -231,7 +244,7 @@ fn run_radar(
             }
             settings = profile;
             last_frame = None;
-            atlas_scene.invalidate_picture();
+            atlas_scene.invalidate_settings();
         }
         let (radar_paused, _) = editor.radar_visibility();
         if tray_presentation != (settings.language, radar_paused) {
@@ -239,10 +252,77 @@ fn run_radar(
             overlay.set_tray_presentation(settings.language, radar_paused);
         }
         connection.update(settings.auto_connect, now, |status| {
-            editor.set_connection_status(status)
+            editor.set_connection_status(status);
+            #[cfg(feature = "diagnostics")]
+            bug_reports::event("connection", serde_json::json!(format!("{status:?}")));
         });
         let attached = connection.game();
         let current_window = attached.map(|(window, _)| window);
+        #[cfg(feature = "diagnostics")]
+        {
+            use serde_json::json;
+            if let Some(result) = report_save.as_ref().map(mpsc::Receiver::try_recv) {
+                match result {
+                    Ok(Ok(path)) => {
+                        report_save = None;
+                        editor.offer_report(path, settings.language);
+                    }
+                    Ok(Err(error)) => {
+                        report_save = None;
+                        editor.offer_report_error(error.to_string());
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        report_save = None;
+                        editor.offer_report_error("Report writer stopped".into());
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            if bug_report && report_save.is_none() && !editor.report_open() {
+                let context = attached.and_then(|(window, game)| {
+                    let session = game.session()?;
+                    let area = game.area(session)?;
+                    let player = game.position(session.render);
+                    let bounds = overlay::game_bounds(window)?;
+                    let view = game.map_view(session, bounds.width, bounds.height, &settings, None);
+                    Some((session, json!({
+                        "code": area.code, "name": area.name, "instance": session.hash, "hub": area.hub,
+                        "client": game.diagnostic_client(),
+                        "player": player.map(|p| [p.x, p.y, p.z]),
+                        "view": view.map(|view| json!({"large": view.large, "clip": view.clip,
+                            "center": view.center, "scale": view.scale, "icon_scale": view.icon_scale})),
+                    })))
+                });
+                let radar = scene.as_ref().filter(|scene| {
+                    context
+                        .as_ref()
+                        .is_some_and(|(session, _)| *session == scene.session)
+                });
+                let report_window = current_window.or_else(memory::game_window);
+                let bounds = report_window.and_then(overlay::visible_game_bounds);
+                let state = json!({
+                    "connection": format!("{:?}", editor.presentation().0),
+                    "area": context.as_ref().map(|(_, area)| area),
+                    "terrain_candidates": context.as_ref().and_then(|(session, _)| bug_reports::current_terrain(session.hash)),
+                    "bounds": bounds.map(|b| [b.x, b.y, b.width, b.height]),
+                    "radar_paused": radar_paused,
+                    "radar_frame_visible": last_frame.is_some(),
+                    "radar": radar.map(|scene| json!({
+                        "terrain": [scene.grid.width, scene.grid.height], "tiles_ready": scene.tiles_ready,
+                        "points": bug_reports::points(&scene.points), "selected": scene.selected,
+                        "routes": scene.routes.iter().take(12).map(|route| route.path.len()).collect::<Vec<_>>(),
+                    })),
+                    "atlas": context.and_then(|(session, _)| atlas_scene.diagnostics(session)),
+                    "atlas_marks": atlas_frame.as_ref().map(|(_, frame): &(overlay::Bounds, atlas_revealer::Frame)| json!({
+                        "total": frame.marks.len(), "sample": frame.marks.iter().take(128).map(|mark| format!("{mark:?}")).collect::<Vec<_>>(),
+                    })),
+                });
+                let screenshot = report_window
+                    .zip(bounds)
+                    .map(|(window, bounds)| overlay.report_window(window, bounds));
+                report_save = Some(bug_reports::Capture::new(&settings, state).save(screenshot));
+            }
+        }
         if last_window != current_window {
             if last_window.is_some() {
                 editor.game_lost();
@@ -257,6 +337,9 @@ fn run_radar(
             last_frame = None;
             last_view = None;
             atlas_scene.clear();
+            editor.hideout_connection(current_window.is_some());
+            atlas_world_seen = false;
+            atlas_world_absent = None;
             atlas_frame = None;
             editor.set_ritual(None);
         }
@@ -274,6 +357,9 @@ fn run_radar(
         let game_focused = current_window.is_some_and(overlay::active);
         editor.sync_visibility();
         let active = game_focused || editor.focused_overlay() || ritual_focused;
+        #[cfg(feature = "diagnostics")]
+        overlay
+            .set_report_hotkey(game_focused && !editor.capturing_hotkey() && !editor.report_open());
         if settings.atlas_revealer.enabled {
             editor.sync_ritual_visibility(active);
         }
@@ -293,6 +379,10 @@ fn run_radar(
             continue;
         };
         if !active {
+            #[cfg(feature = "diagnostics")]
+            if last_frame.is_some() || atlas_frame.is_some() {
+                bug_reports::event("overlay_hidden", serde_json::json!("focus"));
+            }
             overlay.hide();
             last_frame = None;
             atlas_frame = None;
@@ -306,10 +396,27 @@ fn run_radar(
             .enabled
             .then(|| game.session())
             .flatten();
+        if atlas_session.is_some() {
+            atlas_world_seen = true;
+            atlas_world_absent = None;
+        } else if atlas_world_seen && game.world_unallocated() {
+            let absent = *atlas_world_absent.get_or_insert(now);
+            if now.duration_since(absent) >= Duration::from_millis(800) {
+                editor.hideout_connection(true);
+                atlas_world_seen = false;
+                atlas_scene.clear();
+            }
+        } else {
+            atlas_world_absent = None;
+        }
         let checked_session = atlas_session.or(area_session);
         if checked_session
             .is_some_and(|session| game.passive_tree_visible(session) && game.is_current(session))
         {
+            #[cfg(feature = "diagnostics")]
+            if last_frame.is_some() || atlas_frame.is_some() {
+                bug_reports::event("overlay_hidden", serde_json::json!("passive_tree"));
+            }
             overlay.hide();
             last_frame = None;
             atlas_frame = None;
@@ -347,8 +454,9 @@ fn run_radar(
             std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
             continue;
         }
+        editor.clear_live_hideouts();
+        atlas_scene.clear();
         if atlas_frame.take().is_some() {
-            atlas_scene.clear();
             overlay.hide();
             editor.set_ritual(None);
         } else if settings.atlas_revealer.enabled {
@@ -399,6 +507,10 @@ fn run_radar(
         }
 
         if radar_paused {
+            #[cfg(feature = "diagnostics")]
+            if last_frame.is_some() {
+                bug_reports::event("overlay_hidden", serde_json::json!("paused"));
+            }
             overlay.hide();
             last_frame = None;
             std::thread::sleep(Duration::from_millis(16));
@@ -466,7 +578,25 @@ fn run_radar(
             overlay.hide();
             last_frame = None;
         }
+        #[cfg(feature = "diagnostics")]
+        if last_report_event.is_none_or(|last| now - last >= Duration::from_secs(1)) {
+            last_report_event = Some(now);
+            bug_reports::event(
+                "radar",
+                serde_json::json!({
+                    "area": area.as_ref().map(|area| &area.code),
+                    "instance": area_session.map(|session| session.hash),
+                    "visible": last_frame.is_some(),
+                    "tiles_ready": scene.as_ref().is_some_and(|scene| scene.tiles_ready),
+                    "counts": scene.as_ref().map(|scene| bug_reports::point_counts(&scene.points)),
+                }),
+            );
+        }
         std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
+    }
+    #[cfg(feature = "diagnostics")]
+    if let Some(save) = report_save {
+        save.recv()??;
     }
     Ok(())
 }
@@ -556,7 +686,13 @@ impl Scene {
             .collect();
         let code = &area.code;
         let landmarks = if tiles_ready {
-            game.landmarks(&grid, code, tiles)
+            game.landmarks(
+                &grid,
+                code,
+                tiles,
+                #[cfg(feature = "diagnostics")]
+                session,
+            )
         } else {
             Vec::new()
         };
@@ -905,6 +1041,7 @@ impl Scene {
                 search.deadline = Some(Instant::now() + share);
                 let reuse = options.reuse_segments.clamp(0, 20);
                 let mut path = Vec::new();
+                let mut path_target = target;
                 if reuse > 0
                     && let Some((old, previous)) = cached.get(&id)
                     && distance(*old, target) < 4.0
@@ -920,6 +1057,7 @@ impl Scene {
                     );
                     if path.last() == Some(&previous[join]) {
                         path.extend_from_slice(&previous[join + 1..]);
+                        path_target = *old;
                     } else {
                         path.clear();
                     }
@@ -938,7 +1076,7 @@ impl Scene {
                     batch.routes.insert(0, route);
                 }
                 if !search.limited {
-                    batch.cached.insert(id, (target, path));
+                    batch.cached.insert(id, (path_target, path));
                 }
                 if chosen
                     && count > 1
@@ -1133,16 +1271,50 @@ mod tests {
         settings.routes.hide_reached = true;
         settings.routes.reached_distance = 1;
         let target = scene.points.last().unwrap();
-        let (position, id) = (target.position, target.id);
+        let (target_position, id) = (target.position, target.id);
         assert!(!memory.reached.contains(&id));
         scene.update_routes(
-            position,
+            target_position,
             &mut memory,
             &settings,
             now + Duration::from_secs(6),
         );
         assert!(memory.reached.contains(&id));
         assert!(scene.job.is_none());
+
+        settings.show_routes = true;
+        settings.routes.selected = true;
+        settings.routes.multiple = false;
+        settings.routes.hide_reached = false;
+        scene.points = vec![Point::fixture(2, position(73.0), Kind::Boss)];
+        scene.selected = Some(2);
+        scene.last_job = None;
+        scene.last_full = Some(now + Duration::from_secs(7));
+        scene.cached = HashMap::from([(
+            2,
+            (
+                position(70.0),
+                vec![[0, 0], [10, 0], [20, 0], [30, 0], [40, 0], [50, 0], [70, 0]],
+            ),
+        )]);
+        for (elapsed_ms, target, endpoint) in [(7000, 73.0, 70.0), (7100, 76.0, 76.0)] {
+            scene.points[0].position = position(target);
+            scene.update_routes(
+                player,
+                &mut memory,
+                &settings,
+                now + Duration::from_millis(elapsed_ms),
+            );
+            let batch = scene
+                .job
+                .take()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap();
+            assert_eq!(batch.routes[0].path.last().unwrap().x, endpoint);
+            assert_eq!(batch.cached[&2].0.x, endpoint);
+            scene.cached = batch.cached;
+        }
     }
 
     #[test]

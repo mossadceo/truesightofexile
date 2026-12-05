@@ -142,6 +142,14 @@ pub struct Game {
     pub mem: Memory,
     slot: usize,
     rotation: Option<([u8; 9], [u8; 27])>,
+    #[cfg(feature = "diagnostics")]
+    client: String,
+}
+
+fn boss_signal(path: &str, icon: &str) -> bool {
+    let path = path.split('@').next().unwrap_or(path);
+    path != "metadata/monsters/chawmongrel/chawmongrelleashboss"
+        && (path.contains("boss") || path.contains("/pinnacle/") || icon.contains("boss"))
 }
 
 // Offset tables are qualified against these exact client images.
@@ -191,7 +199,14 @@ impl Game {
             mem,
             slot: base + rva,
             rotation,
+            #[cfg(feature = "diagnostics")]
+            client: client_digest(&image),
         })
+    }
+
+    #[cfg(feature = "diagnostics")]
+    pub fn diagnostic_client(&self) -> &str {
+        &self.client
     }
 
     fn active_game_state(&self) -> Option<usize> {
@@ -203,6 +218,17 @@ impl Game {
             .filter_map(|i| self.mem.pointer(states + i * 8))
             .any(|visible| visible == state || escape == Some(visible));
         active.then_some(state)
+    }
+
+    pub(crate) fn world_unallocated(&self) -> bool {
+        let Some(root) = self.mem.pointer(self.slot) else {
+            return false;
+        };
+        self.mem.array::<8>(root + IN_GAME_SLOT) == Some([0; 8])
+            && self
+                .mem
+                .vector(root + STATE_VECTOR, 8, 32)
+                .is_some_and(|(_, count)| count > 0)
     }
 
     pub fn session(&self) -> Option<Session> {
@@ -408,6 +434,8 @@ impl Game {
     pub fn points(&self, session: Session, grid: &Grid, settings: &Settings) -> Vec<Point> {
         let mut points = Vec::new();
         let mut entities = HashSet::new();
+        #[cfg(feature = "diagnostics")]
+        let mut scan = crate::bug_reports::EntityScan::default();
         let coop = settings.auto_coop && self.controller(session);
         for (map, offset) in ENTITY_MAPS.into_iter().enumerate() {
             if map != 0 && settings.hide_sleeping {
@@ -419,6 +447,10 @@ impl Game {
             let Some(size) = self.mem.u32(session.area + offset + 8) else {
                 continue;
             };
+            #[cfg(feature = "diagnostics")]
+            {
+                scan.tables[map] = Some(size);
+            }
             if size == 0 || size > 100_000 {
                 continue;
             }
@@ -445,17 +477,27 @@ impl Game {
                 let entity = word(&data, 0x28);
                 if id >= 0x4000_0000
                     || !pointer(entity)
-                    || !entities.insert(id)
                     || self.mem.u32(entity + ENTITY_ID) != Some(id)
+                    || !entities.insert(id)
                 {
                     continue;
                 }
-                if let Some(point) =
-                    self.entity_point(id, entity, grid, map != 0, coop.then_some(session.render))
-                {
+                if let Some(point) = self.entity_point(
+                    id,
+                    entity,
+                    grid,
+                    map != 0,
+                    coop.then_some(session.render),
+                    #[cfg(feature = "diagnostics")]
+                    &mut scan,
+                ) {
                     points.push(point);
                 }
             }
+        }
+        #[cfg(feature = "diagnostics")]
+        if self.is_current(session) {
+            scan.record(session.hash, entities.len(), &points);
         }
         points
     }
@@ -465,6 +507,7 @@ impl Game {
         grid: &Grid,
         area_code: &str,
         tiles: &[[u8; TILE_STRIDE]],
+        #[cfg(feature = "diagnostics")] session: Session,
     ) -> Vec<Point> {
         let cols = grid.width / TILE_CELLS;
         let mut catalog: HashMap<String, Vec<(u8, u8, &str)>> = HashMap::new();
@@ -500,6 +543,8 @@ impl Game {
             })
             .collect();
         let mut points = Vec::new();
+        #[cfg(feature = "diagnostics")]
+        let mut arena_candidates = std::collections::BTreeMap::new();
         for (index, tile) in tiles.iter().enumerate() {
             let file = word(tile, 8);
             if !pointer(file) {
@@ -534,6 +579,14 @@ impl Game {
                         .find(|&&(x, y, _)| x == tile_x && y == tile_y)
                 })
                 .map(|entry| entry.2);
+            #[cfg(feature = "diagnostics")]
+            if (arena == Some("boss_arena") || has(&["boss", "arena", "stronghold"]))
+                && arena_candidates.len() < 64
+            {
+                arena_candidates
+                    .entry((lower.clone(), tile_x, tile_y))
+                    .or_insert((cell, arena, label));
+            }
             let mut style = None;
             let (kind, name) = if let Some(key) = arena {
                 style = Some(key.to_owned());
@@ -603,6 +656,20 @@ impl Game {
                 motion: None,
             });
         }
+        #[cfg(feature = "diagnostics")]
+        if self.is_current(session) {
+            let tile_paths: std::collections::BTreeSet<_> =
+                paths.values().filter_map(Option::as_deref).collect();
+            crate::bug_reports::terrain(serde_json::json!({
+                "area": area_code, "instance": session.hash, "tiles": tiles.len(), "paths_read": paths.len(),
+                "unique_tile_paths": tile_paths.len(),
+                "tile_paths": tile_paths.into_iter().take(256).collect::<Vec<_>>(),
+                "arenas": points.iter().filter(|point| point.kind == Kind::BossArena).count(),
+                "candidates": arena_candidates.into_iter().map(|((path, x, y), (cell, rule, label))|
+                    serde_json::json!({"path": path, "anchor": [x,y], "cell": cell, "rule": rule, "label": label}))
+                    .collect::<Vec<_>>(),
+            }));
+        }
         points
     }
 
@@ -613,6 +680,7 @@ impl Game {
         grid: &Grid,
         sleeping: bool,
         tracked_render: Option<usize>,
+        #[cfg(feature = "diagnostics")] scan: &mut crate::bug_reports::EntityScan,
     ) -> Option<Point> {
         let details = self.mem.pointer(entity + ENTITY_DETAILS)?;
         let path = self.mem.wstring(details + 8)?;
@@ -651,7 +719,21 @@ impl Game {
             "Stats",
             "TriggerableBlockage",
         ];
-        let components = self.components(entity, &names)?;
+        let Some(components) = self.components(entity, &names) else {
+            #[cfg(feature = "diagnostics")]
+            if boss_signal(&lower, "") {
+                scan.candidate(
+                    id,
+                    &lower,
+                    "",
+                    sleeping,
+                    None,
+                    "components_unavailable",
+                    None,
+                );
+            }
+            return None;
+        };
         let [
             Some(render),
             icon,
@@ -669,6 +751,10 @@ impl Game {
             blockage,
         ] = components
         else {
+            #[cfg(feature = "diagnostics")]
+            if boss_signal(&lower, "") {
+                scan.candidate(id, &lower, "", sleeping, None, "no_render", None);
+            }
             return None;
         };
         if player.is_some() || lower.starts_with("metadata/characters/") {
@@ -745,6 +831,20 @@ impl Game {
             && npc.is_none()
             && positioned.is_some()
             && (life.is_some() || rarity.is_some());
+        let boss = monster && !friendly && boss_signal(&lower, &icon_name);
+        #[cfg(feature = "diagnostics")]
+        let candidate = boss_signal(&lower, &icon_name) || monster && rarity == Some(3);
+        #[cfg(feature = "diagnostics")]
+        let mut outcome = |reason, position: Option<Position>| {
+            if candidate {
+                scan.candidate(id, &lower, &icon_name, sleeping, rarity, reason, position);
+            }
+        };
+        if sleeping && monster && !boss {
+            #[cfg(feature = "diagnostics")]
+            outcome("sleeping_non_boss", None);
+            return None;
+        }
         let stats = if monster {
             stats
                 .and_then(|addr| self.mem.pointer(addr + 0x1c8))
@@ -766,22 +866,16 @@ impl Game {
                 .map(|entry| dword(entry, 4) as i32)
         };
         if monster
-            && (sleeping
-                || lower.contains("daemon")
+            && (lower.contains("daemon")
                 || lower.contains("monster-mod")
                 || stat(2423)
                     .map_or_else(|| life.is_some_and(|addr| self.dead(addr)), |dead| dead > 0))
         {
+            #[cfg(feature = "diagnostics")]
+            outcome("excluded_or_dead", None);
             return None;
         }
         let named = crate::poi::mechanic(&lower, &icon_name, &model, &mod_names);
-        let boss = monster
-            && !friendly
-            && lower.split('@').next()
-                != Some("metadata/monsters/chawmongrel/chawmongrelleashboss")
-            && (lower.contains("boss")
-                || lower.contains("/pinnacle/")
-                || icon_name.contains("boss"));
         let mut special = named;
         let kind = if lower.contains("waypoint") {
             Kind::Waypoint
@@ -799,9 +893,10 @@ impl Game {
             Kind::Quest
         } else if lower.contains("areatransition") || lower.contains("area_transition") {
             Kind::Exit
-        } else if boss && special.is_none() {
-            if targetable
-                .is_some_and(|addr| self.mem.array::<1>(addr + TARGETABLE_FLAG) == Some([0]))
+        } else if boss {
+            if special.is_none()
+                && targetable
+                    .is_some_and(|addr| self.mem.array::<1>(addr + TARGETABLE_FLAG) == Some([0]))
                 && (lower.contains("pinnacle") || icon_name.contains("pinnacle"))
             {
                 special = Some(("pinnacle_inactive", "Pinnacle boss (inactive)"));
@@ -857,10 +952,18 @@ impl Game {
         } else {
             return None;
         };
-        let position = self.position(render)?;
+        let Some(position) = self.position(render) else {
+            #[cfg(feature = "diagnostics")]
+            outcome("no_position", None);
+            return None;
+        };
         if !grid.contains(position) {
+            #[cfg(feature = "diagnostics")]
+            outcome("outside_terrain", Some(position));
             return None;
         }
+        #[cfg(feature = "diagnostics")]
+        outcome(kind.style(), Some(position));
         let name = match kind {
             Kind::Waypoint => "Waypoint".to_owned(),
             Kind::Checkpoint => "Checkpoint".to_owned(),
@@ -1100,6 +1203,8 @@ mod tests {
             mem: Memory::current_process(),
             slot: 0,
             rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
         };
         let mut entity = [0_u8; ENTITY_ID + 4];
         let mut render = [0_u8; RENDER_HEIGHT + 4];
@@ -1162,6 +1267,8 @@ mod tests {
             mem: Memory::current_process(),
             slot: &slot as *const usize as usize,
             rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
         };
         let session = Session {
             state: state.as_ptr() as usize,
@@ -1218,6 +1325,8 @@ mod tests {
             mem: Memory::current_process(),
             slot: 0,
             rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
         };
         let session = Session {
             state: state.as_ptr() as usize,
@@ -1292,6 +1401,8 @@ mod tests {
             mem: Memory::current_process(),
             slot: 0,
             rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
         };
         let session = Session {
             state: state.as_ptr() as usize,
@@ -1392,6 +1503,8 @@ mod tests {
             mem: Memory::current_process(),
             slot: 0,
             rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
         };
         let session = Session {
             state: state.as_ptr() as usize,
@@ -1444,5 +1557,22 @@ mod tests {
         assert_eq!(subtile_height(&values, 0), -10);
         assert_eq!(subtile_height(&values, 1), 12);
         assert_eq!(subtile_height(&values, 528), -10);
+    }
+
+    #[test]
+    fn boss_signal_uses_path_and_icon_and_excludes_leashed_monster() {
+        assert!(super::boss_signal(
+            "metadata/monsters/pinnacle/arbiter@82",
+            ""
+        ));
+        assert!(super::boss_signal(
+            "metadata/monsters/arbiter@82",
+            "mapboss"
+        ));
+        assert!(!super::boss_signal("metadata/monsters/unique", ""));
+        assert!(!super::boss_signal(
+            "metadata/monsters/chawmongrel/chawmongrelleashboss@82",
+            "mapboss"
+        ));
     }
 }

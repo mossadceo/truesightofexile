@@ -268,3 +268,4 @@ MapSwampTower	Metadata/Terrain/Maps/SwampTower/Tiles/Mid_Exterior/SwampTower_Out
 *	Metadata/Terrain/islands/tiles/kalguurship/kalguurship_town_01_ghost.tdt	0	0	Boat
 *	Metadata/Terrain/islands/tiles/kalguurship/kalguurship_town_02.tdt	0	0	Kalguur town?
 *	Metadata/Terrain/Woods/Woods/AzmeriLeague/Features/arenaTransition_01.tdt	0	0	Boss stronghold
+MapRockpools	Metadata/Terrain/Maps/RockPools/Tiles/BossArena_01.tdt	8	8	Boss Arena 01

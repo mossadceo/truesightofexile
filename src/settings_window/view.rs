@@ -58,6 +58,7 @@ pub struct View {
     atlas_colors: HashMap<String, Entity<ColorPickerState>>,
     atlas_sliders: HashMap<String, Entity<SliderState>>,
     atlas_reward_weights: bool,
+    hideout_filter_limit: usize,
     ritual_popup: bool,
 }
 
@@ -75,6 +76,9 @@ impl View {
         match path {
             "search" | "target-search" => lang.text("Поиск по названию", "Search by name"),
             "preset-name" => lang.text("Имя личного пресета", "Personal preset name"),
+            "hideout-reward-search" => {
+                lang.text("Поиск по названию награды", "Search reward names")
+            }
             "atlas-new-group" => lang.text("Новая категория", "New category"),
             "/atlas_revealer/search" => lang.text(
                 "Поиск по картам и содержимому через запятую",
@@ -127,6 +131,7 @@ impl View {
             atlas_colors: HashMap::new(),
             atlas_sliders: HashMap::new(),
             atlas_reward_weights: false,
+            hideout_filter_limit: 64,
             ritual_popup: false,
         }
     }
@@ -254,10 +259,8 @@ impl View {
             self.apply_language(window, cx);
             self.sync_size_slider(window, cx);
             for (path, input) in &self.inputs {
-                if let Some(value) = self.data.pointer(path) {
-                    input.update(cx, |input, cx| {
-                        input.set_value(field_text(value), window, cx)
-                    });
+                if let Some(text) = input_text(&self.data, path) {
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
                 }
             }
             self.reload_atlas(&settings);
@@ -607,7 +610,7 @@ impl View {
         if let Some(input) = self.inputs.get(path) {
             return input.clone();
         }
-        let text = self.data.pointer(path).map(field_text).unwrap_or_default();
+        let text = input_text(&self.data, path).unwrap_or_default();
         let placeholder = self.placeholder(path);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -628,12 +631,28 @@ impl View {
                 }
                 if matches!(
                     input_path.as_str(),
-                    "search" | "target-search" | "preset-name" | "atlas-new-group"
+                    "search"
+                        | "target-search"
+                        | "preset-name"
+                        | "atlas-new-group"
+                        | "hideout-reward-search"
                 ) {
                     cx.notify();
                     return;
                 }
                 let text = input.read(cx).value();
+                if let Some(key) = input_path.strip_prefix("hideout-min:") {
+                    if let Ok(minimum) = text.parse::<u32>()
+                        && minimum > 0
+                    {
+                        let mut rules = view.current_settings().atlas_revealer.hideout_rules;
+                        let mut rule = rules.rule(key);
+                        rule.minimum = minimum;
+                        rules.items.insert(key.into(), rule);
+                        view.edit("/atlas_revealer/hideout_rules", json!(rules), cx);
+                    }
+                    return;
+                }
                 let value = if view.data.pointer(&input_path).is_some_and(Value::is_string) {
                     json!(text.as_str())
                 } else if text.trim().is_empty() {
@@ -934,6 +953,18 @@ fn calibration_hint(path: &str, lang: Language) -> Option<&'static str> {
     })
 }
 
+fn input_text(data: &Value, path: &str) -> Option<String> {
+    if let Some(key) = path.strip_prefix("hideout-min:") {
+        return Some(
+            data["atlas_revealer"]["hideout_rules"]["items"][key]["minimum"]
+                .as_u64()
+                .unwrap_or(1)
+                .to_string(),
+        );
+    }
+    data.pointer(path).map(field_text)
+}
+
 fn field_text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -1029,10 +1060,21 @@ fn restore_icon_visibility(style: &mut Value, before: &Value, after: &Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ICON_CATEGORIES, Settings, icon_category, icon_visible, input_value,
+        ICON_CATEGORIES, Settings, icon_category, icon_visible, input_text, input_value,
         restore_icon_visibility, set_icon_visibility,
     };
     use serde_json::json;
+
+    #[test]
+    fn reward_minimum_input_reads_the_reloaded_profile_and_defaults_to_one() {
+        let mut data = json!(Settings::default());
+        let input = "hideout-min:divine orb";
+        assert_eq!(input_text(&data, input).as_deref(), Some("1"));
+        data["atlas_revealer"]["hideout_rules"]["items"]["divine orb"] =
+            json!({ "enabled": true, "minimum": 5 });
+        assert_eq!(input_text(&data, input).as_deref(), Some("5"));
+        assert!(input_text(&data, "hideout-reward-search").is_none());
+    }
 
     #[test]
     fn calibration_accepts_plain_clip_coordinates_and_keeps_the_other_offset() {
@@ -1971,7 +2013,7 @@ impl Render for View {
     }
 }
 
-const PAGES: [(&str, &str, IconName); 7] = [
+const PAGES: [(&str, &str, IconName); 8] = [
     ("Карта и видимость", "Map and visibility", IconName::Map),
     ("Калибровка", "Calibration", IconName::Settings),
     ("Иконки", "Icons", IconName::Star),
@@ -1979,6 +2021,7 @@ const PAGES: [(&str, &str, IconName); 7] = [
     ("Atlas Revealer", "Atlas Revealer", IconName::Map),
     ("Категории карт", "Map categories", IconName::ArrowRight),
     ("Ритуал", "Ritual", IconName::Star),
+    ("Убежища игроков", "Player Hideouts", IconName::Map),
 ];
 
 pub type Fields = &'static [(&'static str, &'static str, &'static str)];
