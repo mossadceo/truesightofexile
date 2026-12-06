@@ -88,13 +88,6 @@ impl Panel {
             .array::<1>(self.address + PANEL_LINE_MODE)
             .is_some_and(|[mode]| mode != 0)
     }
-
-    pub fn right_panel_visible(game: &Game, session: Session) -> bool {
-        game.mem
-            .pointer(session.state + IN_GAME_UI)
-            .and_then(|root| game.mem.pointer(root + 0x6d8))
-            .is_some_and(|panel| game.ui_visibility(panel) == Some(true))
-    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -204,6 +197,7 @@ fn ui_scale(data: &[u8], [sx, sy]: [f32; 2]) -> [f32; 2] {
 pub enum State {
     Locked,
     Accessible,
+    InProgress,
     Completed,
 }
 

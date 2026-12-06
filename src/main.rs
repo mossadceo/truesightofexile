@@ -13,6 +13,7 @@ mod navigation;
 mod offsets;
 mod overlay;
 mod poi;
+mod radar_encounters;
 mod resources;
 mod route_presets;
 mod settings;
@@ -164,6 +165,8 @@ fn run_radar(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut atlas = load_atlas(&settings, &config);
     let mut overlay = Overlay::new(&config)?;
+    #[cfg(feature = "diagnostics")]
+    bug_reports::start_run();
     let mut tray_presentation = (settings.language, false);
     overlay.set_tray_presentation(tray_presentation.0, tray_presentation.1);
     let mut connection = connection::Connection::default();
@@ -193,6 +196,8 @@ fn run_radar(
             toggle_radar,
             #[cfg(feature = "diagnostics")]
             bug_report,
+            #[cfg(feature = "diagnostics")]
+            run_mark,
         }) = overlay.pump()
         else {
             break;
@@ -259,6 +264,8 @@ fn run_radar(
         let attached = connection.game();
         let current_window = attached.map(|(window, _)| window);
         #[cfg(feature = "diagnostics")]
+        let diagnostic_window = current_window.or_else(memory::game_window);
+        #[cfg(feature = "diagnostics")]
         {
             use serde_json::json;
             if let Some(result) = report_save.as_ref().map(mpsc::Receiver::try_recv) {
@@ -278,7 +285,11 @@ fn run_radar(
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
-            if bug_report && report_save.is_none() && !editor.report_open() {
+            let run_mark = run_mark
+                && diagnostic_window.is_some_and(overlay::active)
+                && !editor.capturing_hotkey();
+            let report = bug_report && report_save.is_none() && !editor.report_open();
+            if run_mark || report {
                 let context = attached.and_then(|(window, game)| {
                     let session = game.session()?;
                     let area = game.area(session)?;
@@ -298,12 +309,13 @@ fn run_radar(
                         .as_ref()
                         .is_some_and(|(session, _)| *session == scene.session)
                 });
-                let report_window = current_window.or_else(memory::game_window);
+                let report_window = diagnostic_window;
                 let bounds = report_window.and_then(overlay::visible_game_bounds);
                 let state = json!({
                     "connection": format!("{:?}", editor.presentation().0),
                     "area": context.as_ref().map(|(_, area)| area),
                     "terrain_candidates": context.as_ref().and_then(|(session, _)| bug_reports::current_terrain(session.hash)),
+                    "entity_scan": context.as_ref().and_then(|(session, _)| bug_reports::current_scan(session.hash)),
                     "bounds": bounds.map(|b| [b.x, b.y, b.width, b.height]),
                     "radar_paused": radar_paused,
                     "radar_frame_visible": last_frame.is_some(),
@@ -317,10 +329,17 @@ fn run_radar(
                         "total": frame.marks.len(), "sample": frame.marks.iter().take(128).map(|mark| format!("{mark:?}")).collect::<Vec<_>>(),
                     })),
                 });
-                let screenshot = report_window
+                let mut screenshot = report_window
                     .zip(bounds)
                     .map(|(window, bounds)| overlay.report_window(window, bounds));
-                report_save = Some(bug_reports::Capture::new(&settings, state).save(screenshot));
+                if report {
+                    report_save = Some(
+                        bug_reports::Capture::new(&settings, state.clone()).save(screenshot.take()),
+                    );
+                }
+                if run_mark {
+                    bug_reports::mark(state, screenshot);
+                }
             }
         }
         if last_window != current_window {
@@ -328,6 +347,8 @@ fn run_radar(
                 editor.game_lost();
             }
             last_window = current_window;
+            #[cfg(feature = "diagnostics")]
+            bug_reports::event("area", serde_json::Value::Null);
             scene = None;
             area = None;
             editor.set_radar_in_hub(false);
@@ -358,8 +379,11 @@ fn run_radar(
         editor.sync_visibility();
         let active = game_focused || editor.focused_overlay() || ritual_focused;
         #[cfg(feature = "diagnostics")]
-        overlay
-            .set_report_hotkey(game_focused && !editor.capturing_hotkey() && !editor.report_open());
+        overlay.set_report_hotkey(
+            diagnostic_window.is_some_and(overlay::active)
+                && !editor.capturing_hotkey()
+                && !editor.report_open(),
+        );
         if settings.atlas_revealer.enabled {
             editor.sync_ritual_visibility(active);
         }
@@ -472,6 +496,15 @@ fn run_radar(
                 }
                 area = session.and_then(|session| game.area(session));
                 area_session = session;
+                #[cfg(feature = "diagnostics")]
+                bug_reports::event(
+                    "area",
+                    serde_json::json!(area.as_ref().map(|area| serde_json::json!({
+                        "code": area.code, "name": area.name, "hub": area.hub,
+                        "instance": session.map(|session| session.hash),
+                        "client": game.diagnostic_client(),
+                    }))),
+                );
                 #[cfg(feature = "diagnostics")]
                 if let Some(area) = &area
                     && area.hub
@@ -588,6 +621,11 @@ fn run_radar(
                     "instance": area_session.map(|session| session.hash),
                     "visible": last_frame.is_some(),
                     "tiles_ready": scene.as_ref().is_some_and(|scene| scene.tiles_ready),
+                    "terrain": scene.as_ref().map(|scene| [scene.grid.width, scene.grid.height]),
+                    "targets": scene.as_ref().map(|scene| scene.points.iter()
+                        .filter(|point| matches!(point.kind, Kind::Exit | Kind::Quest | Kind::Boss | Kind::Landmark))
+                        .map(|point| (point.kind.style(), point.name.as_str()))
+                        .collect::<std::collections::BTreeSet<_>>()),
                     "counts": scene.as_ref().map(|scene| bug_reports::point_counts(&scene.points)),
                 }),
             );

@@ -48,11 +48,6 @@ const ATLAS_DISPLAY: Fields = &[
         "Коды содержимого",
         "Raw content codes",
     ),
-    (
-        "/atlas_revealer/controller_mode",
-        "Режим геймпада",
-        "Controller mode",
-    ),
 ];
 
 const ATLAS_LAYOUT: Fields = &[

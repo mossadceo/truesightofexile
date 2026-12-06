@@ -63,6 +63,8 @@ For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from
 
 ## PoE2 diagnostics
 
+DEV starts a new local journal in `target/diagnostics/radar-runs/` for each run. It records zone transitions, connection status, and changes in radar state and detected targets. With the game focused, press **F9** to add a scene snapshot without opening a form. A Windows notification sound confirms the mark was written. A separate error sound indicates a write failure. DEV also attempts a screenshot beside the journal. **F9** is reserved for marking in DEV.
+
 In DEV, press **Ctrl+Shift+F9** while the game is focused or choose **Report a problem** from the tray menu. The capture is saved before the description window opens. Add what happened and what you expected, then return to the game. Closing the window keeps the capture.
 
 Reports are stored locally in `dist/dev/bug-reports/`, one folder per report. Each contains the effective settings, a Radar and Atlas state snapshot, and up to two minutes of recent diagnostic events in memory. The screenshot captures the game window directly and adds the TrueSight overlay when it is visible over the same client area. Images are limited to 1366 × 768. If capture is unavailable, the report records the error. The directory holds up to 32 captures. Move or remove old report folders to free space. Reports and their descriptions stay on disk until you move or remove them.

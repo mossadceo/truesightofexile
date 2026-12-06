@@ -17,6 +17,110 @@ const POINT_LIMIT: usize = 512;
 static HISTORY: Mutex<VecDeque<Event>> = Mutex::new(VecDeque::new());
 static TERRAIN: Mutex<Option<Value>> = Mutex::new(None);
 static SCREENSHOT: Mutex<()> = Mutex::new(());
+static RUN: Mutex<Option<RunJournal>> = Mutex::new(None);
+
+struct RunJournal {
+    path: PathBuf,
+    file: File,
+    last: BTreeMap<&'static str, Value>,
+}
+
+impl RunJournal {
+    fn open(root: &Path) -> io::Result<Self> {
+        fs::create_dir_all(root)?;
+        let path = root.join(format!("{}-{}.jsonl", timestamp(), std::process::id()));
+        let file = File::options().create_new(true).write(true).open(&path)?;
+        Ok(Self {
+            path,
+            file,
+            last: BTreeMap::new(),
+        })
+    }
+
+    fn record(&mut self, topic: &'static str, data: Value, at: u128) -> io::Result<()> {
+        if topic != "mark" && self.last.get(topic) == Some(&data) {
+            return Ok(());
+        }
+        let line = json!({"unix_ms": at, "topic": topic, "data": data});
+        let mut bytes = serde_json::to_vec(&line)?;
+        bytes.push(b'\n');
+        self.file.write_all(&bytes)?;
+        if topic != "mark" {
+            self.last.insert(topic, data);
+        }
+        Ok(())
+    }
+}
+
+pub fn start_run() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/diagnostics/radar-runs");
+    match RunJournal::open(&root).and_then(|mut run| {
+        run.record(
+            "start",
+            json!({"version": env!("CARGO_PKG_VERSION")}),
+            timestamp(),
+        )?;
+        Ok(run)
+    }) {
+        Ok(run) => {
+            eprintln!("Radar run journal: {}", run.path.display());
+            *RUN.lock().unwrap() = Some(run);
+        }
+        Err(error) => eprintln!("Radar run journal unavailable: {error}"),
+    }
+}
+
+pub fn mark(state: Value, screenshot: Option<ReportWindow>) {
+    use windows_sys::Win32::{
+        System::Diagnostics::Debug::MessageBeep,
+        UI::WindowsAndMessaging::{MB_ICONASTERISK, MB_ICONHAND},
+    };
+
+    let at = timestamp();
+    let saved = (|| {
+        let mut run = RUN.lock().unwrap();
+        let run = run
+            .as_mut()
+            .ok_or_else(|| io::Error::other("journal unavailable"))?;
+        let image = screenshot.as_ref().map(|_| {
+            let stem = run.path.file_stem().unwrap().to_string_lossy();
+            run.path.with_file_name(format!("{stem}-mark-{at}.png"))
+        });
+        run.record(
+            "mark",
+            json!({
+                "state": state,
+                "screenshot": image.as_ref().and_then(|path| path.file_name()?.to_str()),
+            }),
+            at,
+        )?;
+        Ok::<_, io::Error>(image)
+    })();
+    let sound = match saved {
+        Ok(image) => {
+            if let Some((window, path)) = screenshot.zip(image) {
+                std::thread::spawn(move || {
+                    let result = SCREENSHOT
+                        .try_lock()
+                        .map_err(|_| io::Error::other("another screenshot is still running"))
+                        .and_then(|_guard| {
+                            let (width, height, pixels) = window.screenshot()?;
+                            write_image(&path, width, height, &pixels)
+                        });
+                    if let Err(error) = result {
+                        eprintln!("F9 screenshot unavailable: {error}");
+                    }
+                });
+            }
+            MB_ICONASTERISK
+        }
+        Err(error) => {
+            eprintln!("F9 mark failed: {error}");
+            MB_ICONHAND
+        }
+    };
+    unsafe { MessageBeep(sound) };
+}
 
 struct Event {
     at: u128,
@@ -37,6 +141,16 @@ pub fn current_terrain(instance: u32) -> Option<Value> {
         .as_ref()
         .filter(|value| value["instance"] == instance)
         .cloned()
+}
+
+pub fn current_scan(instance: u32) -> Option<Value> {
+    HISTORY
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|event| event.topic == "radar_scan" && event.value["instance"] == instance)
+        .map(|event| event.value.clone())
 }
 
 fn timestamp() -> u128 {
@@ -61,6 +175,24 @@ pub fn event(topic: &'static str, value: Value) {
     let bytes = value.to_string().len();
     if bytes > HISTORY_BYTES {
         return;
+    }
+    if matches!(
+        topic,
+        "connection"
+            | "connection_error"
+            | "area"
+            | "radar"
+            | "terrain"
+            | "overlay_hidden"
+            | "hotkey_error"
+    ) {
+        let mut run = RUN.lock().unwrap();
+        if let Some(journal) = run.as_mut()
+            && let Err(error) = journal.record(topic, value.clone(), now)
+        {
+            eprintln!("Radar run journal stopped: {error}");
+            *run = None;
+        }
     }
     let mut total = bytes + history.iter().map(|event| event.bytes).sum::<usize>();
     while total > HISTORY_BYTES || history.len() >= HISTORY_LIMIT {
@@ -252,6 +384,35 @@ fn write_image(path: &Path, width: u32, height: u32, pixels: &[u8]) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_preserves_area_transitions_and_repeated_manual_marks() {
+        let root = Path::new("target/diagnostics").join(format!(
+            "run-test-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        let mut run = RunJournal::open(&root).unwrap();
+        for area in ["first", "first", "second", "first"] {
+            run.record("area", json!(area), 1).unwrap();
+        }
+        run.record("mark", json!("same scene"), 2).unwrap();
+        run.record("mark", json!("same scene"), 3).unwrap();
+        let path = run.path.clone();
+        drop(run);
+        let events: Vec<Value> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.len(), 5);
+        assert_eq!(events[1]["data"], "second");
+        assert_eq!(events[2]["data"], "first");
+        assert_eq!(events[3]["topic"], "mark");
+        assert_eq!(events[4]["unix_ms"], 3);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn saves_report_when_screenshot_is_unavailable() {

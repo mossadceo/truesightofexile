@@ -37,6 +37,8 @@ pub struct Scene {
     preview: Option<(Grid, BTreeMap<Grid, [Option<usize>; 2]>)>,
     picture: Option<Picture>,
     hideout_projection: Option<(Session, usize, Bounds, [f64; 2], AtlasProjection)>,
+    hideout_paths: (u64, BTreeMap<Grid, Vec<Grid>>),
+    map_starts: (u64, Option<Session>, BTreeSet<Grid>),
     snapshot_job: Option<SnapshotJob>,
     last_request: Option<(Session, Panel, Instant)>,
 }
@@ -173,14 +175,6 @@ impl Scene {
             self.clear();
             return None;
         };
-        if !settings.controller_mode && Panel::right_panel_visible(game, session) {
-            #[cfg(feature = "diagnostics")]
-            crate::bug_reports::event("atlas", serde_json::json!({"state": "right_panel"}));
-            editor.set_ritual(None);
-            self.reset_ritual();
-            self.invalidate_picture();
-            return Some(FrameUpdate::Draw(Frame::default()));
-        }
         if self
             .cache
             .as_ref()
@@ -197,12 +191,41 @@ impl Scene {
         {
             let (job_session, job_panel, requested, job) = self.snapshot_job.take().unwrap();
             let snapshot = job.join().ok().flatten();
-            if let Some(snapshot) = snapshot
+            if let Some(mut snapshot) = snapshot
                 && self.last_request == Some((job_session, job_panel, requested))
                 && job_session == session
                 && job_panel == panel
                 && game.is_current(session)
             {
+                let binding = editor.hideout_binding().0;
+                if self.map_starts.0 != binding {
+                    self.map_starts = (binding, None, BTreeSet::new());
+                }
+                if let Some(area) = game.area(session).filter(|area| !area.hub) {
+                    mark_running_map(&mut snapshot, &area.code, &self.map_starts.2);
+                }
+                if self.map_starts.1 != Some(session)
+                    || snapshot
+                        .nodes
+                        .iter()
+                        .any(|node| node.state == State::InProgress)
+                {
+                    self.map_starts.1 = Some(session);
+                    self.map_starts.2 = snapshot
+                        .nodes
+                        .iter()
+                        .filter(|node| matches!(node.state, State::Accessible | State::InProgress))
+                        .map(|node| node.grid)
+                        .collect();
+                } else {
+                    self.map_starts.2.extend(
+                        snapshot
+                            .nodes
+                            .iter()
+                            .filter(|node| node.state == State::Accessible)
+                            .map(|node| node.grid),
+                    );
+                }
                 self.cache = Some(Cache::new(session, panel, now, snapshot, self.cache.take()));
                 #[cfg(feature = "diagnostics")]
                 crate::bug_reports::event(
@@ -268,7 +291,10 @@ impl Scene {
             });
             cache.journal_binding = Some(binding);
         }
-        let (_, targets) = editor.hideout_binding();
+        let (binding, targets) = editor.hideout_binding();
+        if self.hideout_paths.0 != binding {
+            self.hideout_paths = (binding, BTreeMap::new());
+        }
         let cursor = cursor(bounds);
         let ritual_active =
             (settings.predict_ritual || settings.ritual_planner) && panel.ritual(game);
@@ -294,7 +320,20 @@ impl Scene {
         }
 
         let rects = cache.project(game, bounds, picture.projection.as_ref(), &picture.anchors);
-        cache.ensure_prepared(settings, lang, &targets);
+        if cache.ensure_prepared(settings, lang, &targets) {
+            let paths = &mut self.hideout_paths.1;
+            paths.retain(|grid, _| targets.contains(grid));
+            let prepared = cache.prepared.as_mut().unwrap();
+            for &grid in &targets {
+                if cache.states.get(&grid) == Some(&State::Completed) {
+                    paths.remove(&grid);
+                } else if let Some(path) = cache.routes.path(grid, u16::MAX) {
+                    paths.insert(grid, path);
+                } else if let Some(path) = paths.get(&grid) {
+                    prepared.restore_loaded_hideout_segments(path, &cache.routes);
+                }
+            }
+        }
         let mut frame = cache.paint(
             game,
             bounds,
@@ -425,6 +464,19 @@ impl Scene {
         self.planner = None;
         self.last_ritual = None;
         self.preview = None;
+    }
+}
+
+fn mark_running_map(snapshot: &mut Snapshot, code: &str, previous_starts: &BTreeSet<Grid>) {
+    let mut candidates = snapshot.nodes.iter_mut().filter(|node| {
+        node.state != State::Completed
+            && node.id.eq_ignore_ascii_case(code)
+            && previous_starts.contains(&node.grid)
+    });
+    if let Some(node) = candidates.next()
+        && candidates.next().is_none()
+    {
+        node.state = State::InProgress;
     }
 }
 
@@ -892,7 +944,7 @@ impl Cache {
         let mut chevrons = Vec::new();
         for (&[from, to], &color) in &prepared.segments {
             if let (Some(from), Some(to)) = (graph_center(from), graph_center(to))
-                && segment_visible(from, to, bounds)
+                && route_segment_visible(from, to, bounds)
             {
                 frame.marks.push(Mark::Line {
                     from,
@@ -1168,6 +1220,18 @@ struct PreparedMap {
 }
 
 impl Prepared {
+    fn restore_loaded_hideout_segments(&mut self, path: &[Grid], routes: &Routes) {
+        for edge in path.windows(2) {
+            if routes
+                .links
+                .get(&edge[0])
+                .is_some_and(|links| links.contains(&edge[1]))
+            {
+                self.segments.insert([edge[0], edge[1]], HIDEOUT_COLOR);
+            }
+        }
+    }
+
     fn add_path(&mut self, path: &[Grid], color: Rgba, hide_intermediate: bool) {
         let Some((&target, steps)) = path.split_last() else {
             return;
@@ -1203,6 +1267,12 @@ fn segment_visible(a: Screen, b: Screen, bounds: Bounds) -> bool {
         && a[0].max(b[0]) >= -64
         && a[1].min(b[1]) <= bounds.height + 64
         && a[1].max(b[1]) >= -64
+}
+
+fn route_segment_visible(from: Screen, to: Screen, bounds: Bounds) -> bool {
+    [from, to]
+        .into_iter()
+        .any(|[x, y]| (0..bounds.width).contains(&x) && (0..bounds.height).contains(&y))
 }
 
 fn route_chevron(from: Screen, to: Screen, width: i32) -> Option<[Screen; 3]> {
@@ -1636,6 +1706,37 @@ mod tests {
     use crate::atlas_revealer::reader::{Node, Widget};
 
     #[test]
+    fn remembered_route_draws_only_links_present_after_returning() {
+        let path = [[0, 0], [1, 0], [2, 0]];
+        let snapshot = Snapshot {
+            nodes: Vec::new(),
+            edges: vec![[path[0], path[1]]],
+            ships: Vec::new(),
+        };
+        let mut prepared = Prepared::default();
+        prepared.restore_loaded_hideout_segments(&path, &Routes::build(&snapshot));
+        assert_eq!(
+            prepared.segments.into_keys().collect::<Vec<_>>(),
+            vec![[path[0], path[1]]]
+        );
+    }
+
+    #[test]
+    fn route_segment_requires_a_map_on_screen() {
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        let from = [1800, -100];
+        let to = [2800, 1500];
+        assert!(segment_visible(from, to, bounds));
+        assert!(!route_segment_visible(from, to, bounds));
+        assert!(route_segment_visible([2400, 900], to, bounds));
+    }
+
+    #[test]
     fn unloaded_target_direction_uses_live_atlas_axes() {
         let bounds = Bounds {
             x: 0,
@@ -1732,6 +1833,16 @@ mod tests {
         assert_eq!(cache.route_status(target), RouteStatus::Unloaded);
         assert!(cache.ensure_prepared(&settings, Language::En, &[target]));
         assert!(cache.prepared.as_ref().unwrap().segments.is_empty());
+
+        let mut running = snapshot(vec![[start, target]]);
+        running.nodes[0].state = State::Locked;
+        assert!(Routes::build(&running).path(target, 1).is_none());
+        mark_running_map(&mut running, "Map", &BTreeSet::from([start]));
+        assert_eq!(running.nodes[0].state, State::InProgress);
+        assert_eq!(
+            Routes::build(&running).path(target, 1),
+            Some(vec![start, target])
+        );
 
         let mut cache = Cache::new(
             session,

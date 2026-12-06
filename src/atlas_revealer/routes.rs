@@ -23,7 +23,10 @@ impl Routes {
                     .filter(|node| matches(node))
                     .map(|node| node.grid))
         };
-        left.edges == right.edges && same(terminal_node) && same(accessible)
+        left.edges == right.edges
+            && same(terminal_node)
+            && same(accessible)
+            && same(|node| node.state == State::InProgress)
     }
 
     pub fn distance(&self, grid: Grid) -> Option<usize> {
@@ -46,7 +49,14 @@ impl Routes {
         let sources = snapshot
             .nodes
             .iter()
-            .filter(|node| accessible(node) && !terminal.contains(&node.grid))
+            .filter(|node| node.state == State::InProgress)
+            .chain(
+                snapshot
+                    .nodes
+                    .iter()
+                    .filter(|node| node.state == State::Accessible),
+            )
+            .filter(|node| !terminal.contains(&node.grid))
             .map(|node| node.grid);
         let parent = Self::trace(&links, sources, &terminal);
         Self { links, parent }

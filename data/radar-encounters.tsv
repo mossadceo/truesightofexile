@@ -1,0 +1,903 @@
+# PoE2 Steam build 26744644 | tools/generate-radar-encounters.cjs
+*	boss	metadata/monsters/act2/forsakenson	Azarian, the Forsaken Son
+*	boss	metadata/monsters/act2/forsakensoncampaignstandalone	Azarian, the Forsaken Son
+*	boss	metadata/monsters/act2/forsakensonmap	Hask, the Fallen Son
+*	boss	metadata/monsters/act2/forsakensonstandalone	Hask, the Fallen Son
+*	boss	metadata/monsters/apparitionboss/silentspiresapparition	Zarokh, the Temporal
+*	boss	metadata/monsters/apparitionboss/silentspiresapparitionstandalone	Zarokh, the Temporal
+*	boss	metadata/monsters/atlasbosses/arbiterofdivinityboss/arbiterofdivinity_	The Arbiter of Divinity
+*	boss	metadata/monsters/atlasbosses/arbiterofdivinityboss/arbiterofdivinitystandalone	The Arbiter of Divinity
+*	boss	metadata/monsters/atlasbosses/demonclawboss/demonclawboss	The Arbiter of Ash
+*	boss	metadata/monsters/atlasbosses/demonclawboss/demonclawbossstandalone	The Arbiter of Ash
+*	boss	metadata/monsters/balbala/balbala	Balbala, the Traitor
+*	boss	metadata/monsters/balbala/balbalacampaignstandalone_	Balbala, the Traitor
+*	boss	metadata/monsters/balbala/balbalamap	Pirasha, the Forgotten Prisoner
+*	boss	metadata/monsters/balbala/balbalastandalone_	Pirasha, the Forgotten Prisoner
+*	boss	metadata/monsters/baron/baronbosscorruptedwolfform	Geonor, the Putrid Wolf
+*	boss	metadata/monsters/baron/baronbosscorruptedwolfformmap	Geonor, the Putrid Wolf
+*	boss	metadata/monsters/baron/baronbosscorruptedwolfformstandalone	Geonor, the Putrid Wolf
+*	boss	metadata/monsters/baron/baronbosscorruptedwolfformstandaloneinvasion	Geonor, the Putrid Wolf
+*	boss	metadata/monsters/baron/baronbosshumanform	Count Geonor
+*	boss	metadata/monsters/baron/baronbosshumanformmap	Count Geonor
+*	boss	metadata/monsters/baron/baronbosshumanformwolf	Count Geonor
+*	boss	metadata/monsters/baron/baronbosshumanformwolfmap	Count Geonor
+*	boss	metadata/monsters/beehivebehemoth/fungusbehemoth	The Rotten Druid
+*	boss	metadata/monsters/beehivebehemoth/fungusbehemothcampaignstandalone	The Rotten Druid
+*	boss	metadata/monsters/beehivebehemoth/fungusbehemothmap	The Fungus Behemoth
+*	boss	metadata/monsters/beehivebehemoth/fungusbehemothstandalone	The Fungus Behemoth
+*	boss	metadata/monsters/bird2/mutantbird2	Chetza, the Feathered Plague
+*	boss	metadata/monsters/bird2/mutantbird2map	Chetza, the Feathered Plague
+*	boss	metadata/monsters/bird2/mutantbird2noultimatum	Scourge of the Skies
+*	boss	metadata/monsters/bird2/mutantbird2noultimatumcampaignstandalone	Scourge of the Skies
+*	boss	metadata/monsters/bird2/mutantbird2standalone	Chetza, the Feathered Plague
+*	boss	metadata/monsters/bird2/mutantbirddog2_	Plagueling
+*	boss	metadata/monsters/bird2/mutantbirddog2_minion	Plagueling
+*	boss	metadata/monsters/bird2/mutantbirddog2_standalone	Plagueling
+*	boss	metadata/monsters/bitterguy/bitterguyboss	Lachlann of Endless Lament
+*	boss	metadata/monsters/bitterguy/bitterguybosscampaignstandalone	Lachlann of Endless Lament
+*	boss	metadata/monsters/bitterguy/bitterguybosscruel	Lachlann of Endless Lament
+*	boss	metadata/monsters/bitterguy/bitterguybossmap	Connal, the Tormented
+*	boss	metadata/monsters/bitterguy/bitterguybossstandalone	Connal, the Tormented
+*	boss	metadata/monsters/blackjawsuperunique/blackjaw	Blackjaw, the Remnant
+*	boss	metadata/monsters/blackjawsuperunique/blackjawcampaignstandalone	Blackjaw, the Remnant
+*	boss	metadata/monsters/blackjawsuperunique/blackjawlightning	Stormgore, the Guardian
+*	boss	metadata/monsters/blackjawsuperunique/blackjawlightningcampaignstandalone	Stormgore, the Guardian
+*	boss	metadata/monsters/blackjawsuperunique/blackjawlightningmap	Stormgore, the Guardian
+*	boss	metadata/monsters/blackjawsuperunique/blackjawlightningstandalone	Stormgore, the Guardian
+*	boss	metadata/monsters/blackjawsuperunique/blackjawmap	Oloton, the Remorseless
+*	boss	metadata/monsters/blackjawsuperunique/blackjawstandalone	Oloton, the Remorseless
+*	boss	metadata/monsters/blackjawsuperunique/blackjawstandaloneexpedition	Oloton, the Remorseless
+*	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerboss	Iktab, the Deathlord
+*	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbosscampaignstandalone	Iktab, the Deathlord
+*	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbossmap	Lord of the Pit
+*	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbossmapsolo	Lord of the Pit
+*	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbossstandalone	Lord of the Pit
+*	boss	metadata/monsters/breach/breachoverseerboss/itthatreturned	Xesht, We That Are One
+*	boss	metadata/monsters/breach/wildbreachboss/wildbreachboss	Vruun, Marshal of Xesht
+*	boss	metadata/monsters/breachbossfallenknight/fallenknight	It That Was Tul
+*	boss	metadata/monsters/breachbossfallenknight/fallenknightstandalone	It That Was Tul
+*	boss	metadata/monsters/breachbosshandmage/handmage	It That Was Esh
+*	boss	metadata/monsters/breachbosshandmage/handmagestandalone	It That Was Esh
+*	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforest_	The Brambleghast
+*	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforestcampaignstandalone	The Brambleghast
+*	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforestkotmminion	The Brambleghast
+*	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforestmap	Rootgrasp, the Hateful Forest
+*	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforeststandalone	Rootgrasp, the Hateful Forest
+*	boss	metadata/monsters/chaosgodowlboss/chaosgodowlboss__	Bahlak, the Sky Seer
+*	boss	metadata/monsters/chaosgodowlboss/chaosgodowlboss__standalone	Bahlak, the Sky Seer
+*	boss	metadata/monsters/chaosgodowlboss/chaosgodowlbossmap_	Bahlak, the Sky Seer
+*	boss	metadata/monsters/chaosgodowlboss/icyowlboss	Rakkar, the Frozen Talon
+*	boss	metadata/monsters/chaosgodowlboss/icyowlbosscampaignstandalone	Rakkar, the Frozen Talon
+*	boss	metadata/monsters/chaosgodowlboss/icyowlbossmap	Thraeven, Wing of Winter
+*	boss	metadata/monsters/chaosgodowlboss/icyowlbossstandalone	Thraeven, Wing of Winter
+*	boss	metadata/monsters/chimerawetlandsboss/chimerawetlandsboss	Xyclucian, the Chimera
+*	boss	metadata/monsters/chimerawetlandsboss/chimerawetlandsbosscampaignstandalone	Xyclucian, the Chimera
+*	boss	metadata/monsters/chimerawetlandsboss/chimerawetlandsbossstandalone	Xilozoma, the Maw-Beast
+*	boss	metadata/monsters/chimerawetlandsboss/chimerawetlandsbossstandaloneexpedition	Xilozoma, the Maw-Beast
+*	boss	metadata/monsters/crowbell/crowbellboss_	The Crowbell
+*	boss	metadata/monsters/crowbell/crowbellbossenragedmap_	The Black Crow
+*	boss	metadata/monsters/crowbell/crowbellbossenragedstandalone	The Black Crow
+*	boss	metadata/monsters/crowbell/crowbellbossmap_	The Black Crow
+*	boss	metadata/monsters/crowbell/crowbellbossstandalone	The Black Crow
+*	boss	metadata/monsters/cyclopsspiderboss/cyclopsspiderboss	The Aberration
+*	boss	metadata/monsters/cyclopsspiderboss/verisiumwall	[DNT] VerisiumWall
+*	boss	metadata/monsters/deliriumtangmazu/tangmazuboss	The Raven Trickster
+*	boss	metadata/monsters/doryani/doryaniinthepast/doryanipast	Doryani, Royal Thaumaturge
+*	boss	metadata/monsters/doryani/doryaniinthepast/doryanipastmap	Doryani, Royal Thaumaturge
+*	boss	metadata/monsters/doryani/doryaniinthepast/doryanipaststandalone_	Doryani, Royal Thaumaturge
+*	boss	metadata/monsters/doryanimechsuit/doryanimech	Doryani's Triumph
+*	boss	metadata/monsters/doryanimechsuit/doryanimechmap	Doryani's Triumph
+*	boss	metadata/monsters/doryanimechsuit/doryanimechstandalone_	Doryani's Triumph
+*	boss	metadata/monsters/doryanimechsuit/doryanimechstandalone_invasion	Doryani's Triumph
+*	boss	metadata/monsters/dummy/d_boss	-|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|-
+*	boss	metadata/monsters/dummy/d_bosslarge	-|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|- -|-
+*	boss	metadata/monsters/fallengodminiboss/fallengodminiboss_	Phanos, Last Disciple of Auria
+*	boss	metadata/monsters/fallengodminiboss/fallengodminibosssanctified	The Immured Fury
+*	boss	metadata/monsters/faridunolroth/faridunolroth_	Azmadi, the Faridun Prince
+*	boss	metadata/monsters/faridunolroth/faridunolrothclonemap	Zahmir, the Blade Sovereign
+*	boss	metadata/monsters/faridunolroth/faridunolrothmap	Zahmir, the Blade Sovereign
+*	boss	metadata/monsters/faridunolroth/faridunolrothstandalone	Zahmir, the Blade Sovereign
+*	boss	metadata/monsters/forsakenson/frozenoneboss	Oswin, the Dread Warden
+*	boss	metadata/monsters/forsakenson/frozenonebosscampaignstandalone	Oswin, the Dread Warden
+*	boss	metadata/monsters/forsakenson/frozenonebossmap_	Veynar, the Frostbane
+*	boss	metadata/monsters/forsakenson/frozenonebossstandalone__	Veynar, the Frostbane
+*	boss	metadata/monsters/gargoyle/gargoyleboss/manorgargoyleboss	Candlemass, the Living Rite
+*	boss	metadata/monsters/gargoyle/gargoyleboss/manorgargoylebosscruel	Candlemass, the Living Rite
+*	boss	metadata/monsters/gargoyle/gargoyleboss/manorgargoylebossmap	Meltwax, Mockery of Faith
+*	boss	metadata/monsters/gargoyle/gargoyleboss/manorgargoylebossstandalone	Meltwax, Mockery of Faith
+*	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakeboss_	Tor Gul, the Defiler
+*	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakebosscampaignstandalone	Tor Gul, the Defiler
+*	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakebossmap	Zar Wali, the Bone Tyrant
+*	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakebossstandalone	Zar Wali, the Bone Tyrant
+*	boss	metadata/monsters/goblins/beast/arenabeastboss	The Blind Beast
+*	boss	metadata/monsters/goblins/beast/arenabeastbosscampaignstandalone	The Blind Beast
+*	boss	metadata/monsters/goblins/beast/arenabeastbossmap_	The Ravenous Fang
+*	boss	metadata/monsters/goblins/beast/arenabeastbossstandalone	The Ravenous Fang
+*	boss	metadata/monsters/goblins/beast/firebeastboss/firebeastboss	Vornas, the Fell Flame
+*	boss	metadata/monsters/goblins/beast/firebeastboss/firebeastbosscampaignstandalone	Vornas, the Fell Flame
+*	boss	metadata/monsters/goblins/beast/firebeastboss/firebeastbossmap__	Morvak, the Infernal
+*	boss	metadata/monsters/goblins/beast/firebeastboss/firebeastbossstandalone	Morvak, the Infernal
+*	boss	metadata/monsters/goblins/goblingiantboss/goblingiantboss	Krutog, Lord of Kin
+*	boss	metadata/monsters/goblins/goblingiantboss/goblingiantbosscampaignstandalone	Krutog, Lord of Kin
+*	boss	metadata/monsters/goblins/goblingiantboss/goblingiantbossmap_	Brughor, the Insatiable
+*	boss	metadata/monsters/goblins/goblingiantboss/goblingiantbossstandalone_	Brughor, the Insatiable
+*	boss	metadata/monsters/greatwhiteone/greatwhiteone	Great White One
+*	boss	metadata/monsters/greatwhiteone/greatwhiteonecampaignstandalone	Great White One
+*	boss	metadata/monsters/greatwhiteone/greatwhiteonemap_	The Sandstrider
+*	boss	metadata/monsters/greatwhiteone/greatwhiteonestandalone_	The Sandstrider
+*	boss	metadata/monsters/guillotineexecutioner/guillotineexecutioner	The Executioner
+*	boss	metadata/monsters/guillotineexecutioner/guillotineexecutionercampaignstandalone	The Executioner
+*	boss	metadata/monsters/guillotineexecutioner/guillotineexecutionercruel	The Executioner
+*	boss	metadata/monsters/guillotineexecutioner/guillotineexecutionermap	Incarnation of Death
+*	boss	metadata/monsters/guillotineexecutioner/guillotineexecutionerstandalone	Incarnation of Death
+*	boss	metadata/monsters/hags/urchinhagboss	Beira of the Rotten Pack
+*	boss	metadata/monsters/hags/urchinhagbosscampaignstandalone	Beira of the Rotten Pack
+*	boss	metadata/monsters/hags/urchinhagbosshagbattleinterlude	Isolde of the White Shroud
+*	boss	metadata/monsters/hags/urchinhagbosshagbattleinterludecampaignstandalone	Isolde of the White Shroud
+*	boss	metadata/monsters/hags/urchinhagbosshagbattlemap	Gelida, the Frost-Tongue
+*	boss	metadata/monsters/hags/urchinhagbosshagbattlemap2	Rael, the Frost Hand
+*	boss	metadata/monsters/hags/urchinhagbosshagbattlestandalone	Gelida, the Frost-Tongue
+*	boss	metadata/monsters/hags/urchinhagbossmap	Riona, Winter's Cackle
+*	boss	metadata/monsters/hags/urchinhagbossstandalone	Riona, Winter's Cackle
+*	boss	metadata/monsters/husbandmonster/bloodknightboss	Thane Wulfric
+*	boss	metadata/monsters/husbandmonster/bloodknightbossmap2_	Varloch, the Ashen Lord
+*	boss	metadata/monsters/husbandmonster/bloodknightbossmap_	Varloch, the Ashen Lord
+*	boss	metadata/monsters/husbandmonster/bloodknightbossstandalone	Thane Wulfric
+*	boss	metadata/monsters/husbandmonster/husbandmonster	Draven, the Eternal Praetor
+*	boss	metadata/monsters/husbandmonster/husbandmonsterapparition	Draven, the Eternal Praetor
+*	boss	metadata/monsters/husbandmonster/husbandmonstercampaignstandalone	Draven, the Eternal Praetor
+*	boss	metadata/monsters/husbandmonster/husbandmonstermap	Tycho, the Black Praetor
+*	boss	metadata/monsters/husbandmonster/husbandmonsterstandalone	Tycho, the Black Praetor
+*	boss	metadata/monsters/hyenamonster/rathbreakerboss	Rathbreaker
+*	boss	metadata/monsters/hyenamonster/rathbreakerbosscampaignstandalone	Rathbreaker
+*	boss	metadata/monsters/hyenamonster/rathbreakerbossmap	Caedron, the Hyena Lord
+*	boss	metadata/monsters/hyenamonster/rathbreakerbossstandalone	Caedron, the Hyena Lord
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitch	Ignagduk, the Bog Witch
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchcampaignstandalone	Ignagduk, the Bog Witch
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattleinterlude	Heldra of the Black Pyre
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattleinterludecampaignstandalone	Heldra of the Black Pyre
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattlemap	Ignatia, the Flame-Sworn
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattlemap2	Elvara, the Savage Flame
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattlemapstandalone	Ignatia, the Flame-Sworn
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchmap	Brakka, the Withered Crone
+*	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchstandalone	Brakka, the Withered Crone
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss	Tavakai, the Chieftain
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss_2	Tavakai, the Fallen
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss_2map	Manoki, the Fevered
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss_3	Tavakai, the Consumed
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss_3map	Manoki, the Defiled
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss_3standalone	Manoki, the Defiled
+*	boss	metadata/monsters/karuichieftain/karuicaptainboss_map	Manoki, the Chosen
+*	boss	metadata/monsters/leagueabyss/blackblood/doomboss	Vandroth, Blackblooded Enslaver
+*	boss	metadata/monsters/leagueabyss/blackblood/doombossstandalone	Vandroth, Blackblooded Enslaver
+*	boss	metadata/monsters/leagueabyss/lichboss/kulemakboss	Vessel of Kulemak
+*	boss	metadata/monsters/leagueabyss/lightless/consumeboss	Tasgul, Swallower of Light
+*	boss	metadata/monsters/leagueabyss/lightless/consumebossstandalone	Tasgul, Swallower of Light
+*	boss	metadata/monsters/leagueabyss/pit/primordialmonster/monolithicslug_	Igrulog, the Incubator Queen
+*	boss	metadata/monsters/leagueabyss/pit/primordialmonster/monolithicslugstandalone_	Igrulog, the Incubator Queen
+*	boss	metadata/monsters/leagueaffliction/journeyendafflictiondemonboss	Omniphobia, Fear Manifest
+*	boss	metadata/monsters/leaguedelirium/deliriumdemonbossfinal	Kosis, The Revelation
+*	boss	metadata/monsters/leaguedelirium/deliriumdemonbossfinalwild	Kosis, The Revelation
+*	boss	metadata/monsters/leaguedelirium/deliriumdemonbossphysical	Omniphobia, Fear Manifest
+*	boss	metadata/monsters/leaguedelirium/deliriumdemonbossphysicalwild	Omniphobia, Fear Manifest
+*	boss	metadata/monsters/leagueexpeditionnew/expedition2/minibosses/jetpackminiboss	The Improbable Spawn
+*	boss	metadata/monsters/leagueexpeditionnew/expedition2/starfallknightboss	Styrn, Fallen Knight of Aldur
+*	boss	metadata/monsters/leagueexpeditionnew/expedition2/starfallknightbossstandalone	Styrn, Fallen Knight of Aldur
+*	boss	metadata/monsters/leagueexpeditionnew/medved/medvedboss	Medved, the Fallen Seer
+*	boss	metadata/monsters/leagueexpeditionnew/olroth/olroth	Olroth, Origin of the Fall
+*	boss	metadata/monsters/leagueexpeditionnew/uhtred/uhtredboss	Uhtred, the Stardrinker
+*	boss	metadata/monsters/leagueexpeditionnew/vorana	Vorana, Last to Fall
+*	boss	metadata/monsters/leaguehellscape/demonfaction/hellscapedemonboss	The Skittermind
+*	boss	metadata/monsters/leaguehellscape/fleshfaction/hellscapefleshboss	The Eater of Flesh
+*	boss	metadata/monsters/leaguehellscape/palefaction/hellscapepaleboss	The Pale Angel
+*	boss	metadata/monsters/leagueincursionnew/alchemylab/statuebossincursion_	Menmek, Guardian Construct
+*	boss	metadata/monsters/leagueincursionnew/architectboss/thearchitect	Xipocado, Royal Architect
+*	boss	metadata/monsters/leagueincursionnew/architectboss/thearchitectstandalone_	Xipocado, Royal Architect
+*	boss	metadata/monsters/leagueincursionnew/atziribossphaseone	Atziri, the Red Queen
+*	boss	metadata/monsters/leagueincursionnew/atziribossphasetwo______	Atziri, the Fell Serpent
+*	boss	metadata/monsters/leagueincursionnew/commandernew/blackjawincursionpasttier3	Xolotl, Royal Commander
+*	boss	metadata/monsters/leagueincursionnew/commanderold/blackjawincursionpresenttier3	Xolotl, the Forgotten
+*	boss	metadata/monsters/leagueincursionnew/doctor/doctorincursiontier3	Pakteni, Flesh Surgeon
+*	boss	metadata/monsters/leagueincursionnew/doctor/mechaqueenoffilfthtier3	Micata, the Remade
+*	boss	metadata/monsters/leagueincursionnew/doctor/mechaqueenoffilfthtiermap_	Micata, the Remade
+*	boss	metadata/monsters/leagueincursionnew/garrison/shakaripinata	Anub, the Pinata
+*	boss	metadata/monsters/leagueincursionnew/golemworks/doryanimechminiincursion	Imitation Triumph
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionchainedbeastboss/chainedbeastboss	Unchained Beast
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionchainedbeastboss/chainedbeastbossstandalone	Unchained Beast
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionsunpriestboss/vaalsunpriestboss	High Priest
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionsunpriestboss/vaalsunpriestbossstandalone	High Priest
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionvaalcolossusboss/vaalcolossusboss	Royal Colossus
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionvaalcolossusboss/vaalcolossusbossstandalone	Royal Colossus
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionvaalsentinelboss/vaalsentinelboss	Royal Sentinel
+*	boss	metadata/monsters/leagueincursionnew/minibosses/incursionvaalsentinelboss/vaalsentinelbossstandalone	Royal Sentinel
+*	boss	metadata/monsters/leagueincursionnew/minibosses/soulcorefusedskeletonboss/soulcorefusedskeleton	Corrupted Abomination
+*	boss	metadata/monsters/leagueincursionnew/minibosses/soulcorefusedskeletonboss/soulcorefusedskeletonstandalone_	Corrupted Abomination
+*	boss	metadata/monsters/leagueincursionnew/minibosses/soulcorequadrillaboss/soulcorequadrilla	Quadrilla Sergeant
+*	boss	metadata/monsters/leagueincursionnew/minibosses/soulcorequadrillaboss/soulcorequadrillastandalone	Quadrilla Sergeant
+*	boss	metadata/monsters/leagueincursionnew/sacrificialchamber/bloodpriestbossincursiontier3	Huitzil, Royal Blood Priest
+*	boss	metadata/monsters/leagueincursionnew/smithy/forgemasterincursiontier3	Cualli, Kamasan Smith
+*	boss	metadata/monsters/leagueincursionnew/thaumaturge/doryaniincursiontier3	Kulka, Vaal Thaumaturge
+*	boss	metadata/monsters/leagueincursionnew/viperlegionnaires/viperlegionnairespymastertier3_	Xalapa, Spy Master
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelmaceboss__	Rafiq of the Frozen Spring
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelmacebossgothic	Sigbert of the Sullied Oath
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelmacebossgothiccampaignstandalone	Sigbert of the Sullied Oath
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelmacebossgothicstandalone	Sigbert of the Sullied Oath
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelmacebossstandalone	Rafiq of the Frozen Spring
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelunarmedboss__	Hadi of the Flaming River
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelunarmedbossgothic	Godwin of the Shattered Creed
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelunarmedbossgothiccampaignstandalone	Godwin of the Shattered Creed
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelunarmedbossgothicstandalone	Godwin of the Shattered Creed
+*	boss	metadata/monsters/marakethsanctumtrial/boss/sentinelunarmedbossstandalone	Hadi of the Flaming River
+*	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakari_	Ashar, the Sand Mother
+*	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakariduo	Akthi, the Final Sting
+*	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakariduomap_	Akthi, the Final Sting
+*	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakariduostandalone	Akthi, the Final Sting
+*	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakarimap_	Karash, The Dune Dweller
+*	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakaristandalone	Karash, The Dune Dweller
+*	boss	metadata/monsters/mastodonboss/mastodonboss	Ekbab, Ancient Steed
+*	boss	metadata/monsters/mastodonboss/mastodonbosscampaignstandalone	Ekbab, Ancient Steed
+*	boss	metadata/monsters/mastodonboss/mastodonbossmap	The Bone Colossus
+*	boss	metadata/monsters/mastodonboss/mastodonbossstandalone	The Bone Colossus
+*	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduohead	Anundr, the Sandworm
+*	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduoheadmap_	Anundr, the Sandworm
+*	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduoheadminion	Anundr, the Sandworm
+*	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduoheadstandalone	Anundr, the Sandworm
+*	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduotailmap_	Anundr, the Sandworm
+*	boss	metadata/monsters/mudburrower/mudburrowerheadboss	The Devourer
+*	boss	metadata/monsters/mudburrower/mudburrowerheadbosscampaignstandalone_	The Devourer
+*	boss	metadata/monsters/mudburrower/mudburrowerheadbossmap2__	Gorian, the Moving Earth
+*	boss	metadata/monsters/mudburrower/mudburrowerheadbossmap_	Gorian, the Moving Earth
+*	boss	metadata/monsters/mudburrower/mudburrowerheadbossmap_clone_	Gorian, the Moving Earth
+*	boss	metadata/monsters/mudburrower/mudburrowerheadbossstandalone	Gorian, the Moving Earth
+*	boss	metadata/monsters/mudburrower/mudburrowerheadbosstamed	Gorian, the Moving Earth
+*	boss	metadata/monsters/mudburrower/mudburrowerheadtrap	The Devourer
+*	boss	metadata/monsters/mudburrower/mudburrowerheadtrap2	The Devourer
+*	boss	metadata/monsters/parasitehostminiboss/parasitehostboss	[DNT-UNUSED] Parasite Host
+*	boss	metadata/monsters/perennialkinghumanboss	Jamanra, the Risen King
+*	boss	metadata/monsters/perennialkinghumanbosscampaignstandalone	Jamanra, the Risen King
+*	boss	metadata/monsters/perennialkinghumanbossmap	Ishtaroth, the Perennial
+*	boss	metadata/monsters/perennialkinghumanbossstandalone	Ishtaroth, the Perennial
+*	boss	metadata/monsters/perennialkingstage2/perennialking	Jamanra, the Abomination
+*	boss	metadata/monsters/perennialkingstage2/perennialkingmap	Jamanra, the Abomination
+*	boss	metadata/monsters/perennialkingstage2/perennialkingstandalone_	Jamanra, the Abomination
+*	boss	metadata/monsters/perennialkingstage2/perennialkingstandalone_invasion	Jamanra, the Abomination
+*	boss	metadata/monsters/pirates/captainrothboss	Captain Hartlin
+*	boss	metadata/monsters/pirates/captainrothbosscampaignstandalone	Captain Hartlin
+*	boss	metadata/monsters/pirates/captainrothbosscastaway_	Torrek of the Drowned Fleet
+*	boss	metadata/monsters/pirates/captainrothbossmap	Malgor, the Nautilord
+*	boss	metadata/monsters/pirates/captainrothbossstandalone	Torrek of the Drowned Fleet
+*	boss	metadata/monsters/pirates/captainsandstorm_	Elzarah, the Cobra Lord
+*	boss	metadata/monsters/pirates/captainsandstormcampaignstandalone	Elzarah, the Cobra Lord
+*	boss	metadata/monsters/pirates/captainsandstormmap_	Serath, the Scaled One
+*	boss	metadata/monsters/pirates/captainsandstormstandalone	Serath, the Scaled One
+*	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian1_	Precursor Separator
+*	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+*	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor1	Precursor Refiner
+*	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+*	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistfemale	Phya, Sentinel of the Cradle
+*	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistfemalestandalone	Phya, Sentinel of the Cradle
+*	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistmale__	Phyx, Sentinel of the Spark
+*	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistmalestandalone	Phyx, Sentinel of the Spark
+*	boss	metadata/monsters/prisonerboss/prisonerboss	The Prisoner
+*	boss	metadata/monsters/prisonerboss/prisonerbosscampaignstandalone	The Prisoner
+*	boss	metadata/monsters/prisonerboss/prisonerbossmap_	The Shackled Horror
+*	boss	metadata/monsters/prisonerboss/prisonerbossstandalone_	The Shackled Horror
+*	boss	metadata/monsters/quadrilla/icyquadrillaboss	The Abominable Yeti
+*	boss	metadata/monsters/quadrilla/icyquadrillabosscampaignstandalone	The Abominable Yeti
+*	boss	metadata/monsters/quadrilla/icyquadrillabossmap	The Frostborn Fiend
+*	boss	metadata/monsters/quadrilla/icyquadrillabossstandalone	The Frostborn Fiend
+*	boss	metadata/monsters/quadrilla/quadrillaboss	Mighty Silverfist
+*	boss	metadata/monsters/quadrilla/quadrillabosscampaignstandalone	Mighty Silverfist
+*	boss	metadata/monsters/quadrilla/quadrillabossmap	Zekoa, the Headcrusher
+*	boss	metadata/monsters/quadrilla/quadrillabossstandalone	Zekoa, the Headcrusher
+*	boss	metadata/monsters/quadrilla/quadrillabossstandaloneexpedition	Zekoa, the Headcrusher
+*	boss	metadata/monsters/queenoffilth/queenoffilfthboss_	The Queen of Filth
+*	boss	metadata/monsters/queenoffilth/queenoffilfthbosscampaignstandalone	The Queen of Filth
+*	boss	metadata/monsters/queenoffilth/queenoffilfthbossmap	Yaota, the Loathsome
+*	boss	metadata/monsters/queenoffilth/queenoffilfthbossstandalone	Yaota, the Loathsome
+*	boss	metadata/monsters/queenoffilth/queenoffilfthbossstandaloneexpedition	Yaota, the Loathsome
+*	boss	metadata/monsters/reaperboss/ezomytereaperboss	Siora, Blade of the Mists
+*	boss	metadata/monsters/reaperboss/ezomytereaperbosscampaignstandalone	Siora, Blade of the Mists
+*	boss	metadata/monsters/reaperboss/ezomytereaperbossmap	Thariel, the Umbral Wraith
+*	boss	metadata/monsters/reaperboss/ezomytereaperbossstandalone	Thariel, the Umbral Wraith
+*	boss	metadata/monsters/ritualwendigo/ritualwendigoboss	The Bodach
+*	boss	metadata/monsters/rudjadreadengineer/rudjadreadengineer	Rudja, the Dread Engineer
+*	boss	metadata/monsters/rudjadreadengineer/rudjadreadengineercampaignstandalone	Rudja, the Dread Engineer
+*	boss	metadata/monsters/rudjadreadengineer/rudjadreadengineermap	Vorrik, The Infernal Engineer
+*	boss	metadata/monsters/rudjadreadengineer/rudjadreadengineerstandalone	Vorrik, The Infernal Engineer
+*	boss	metadata/monsters/rustking/therustkingboss	The Rust King
+*	boss	metadata/monsters/rustking/therustkingbosscampaignstandalone	The Rust King
+*	boss	metadata/monsters/rustking/therustkingbossmap	Gozen, Rebellious Rustlord
+*	boss	metadata/monsters/rustking/therustkingbossstandalone	Gozen, Rebellious Rustlord
+*	boss	metadata/monsters/saltgolem/saltgolemboss	Rattlecage, the Earthbreaker
+*	boss	metadata/monsters/saltgolem/saltgolembossmap	Volkhar, the Emberborn
+*	boss	metadata/monsters/saltgolem/saltgolembossstandalone	Volkhar, the Emberborn
+*	boss	metadata/monsters/serpentclanmonster/serpentclancasterboss	Kabala, Constrictor Queen
+*	boss	metadata/monsters/serpentclanmonster/serpentclancasterbossmap	Manassa, the Serpent Queen
+*	boss	metadata/monsters/serpentclanmonster/serpentclancasterbossmapspring	Manassa, the Serpent Queen
+*	boss	metadata/monsters/serpentclanmonster/serpentclancasterbossstandalone	Manassa, the Serpent Queen
+*	boss	metadata/monsters/sirenmonster/sirenboss	Diamora, Song of Death
+*	boss	metadata/monsters/sirenmonster/sirenbosscampaignstandalone	Diamora, Song of Death
+*	boss	metadata/monsters/sirenmonster/sirenbossmap_	Syvora, Daughter of the Deep
+*	boss	metadata/monsters/sirenmonster/sirenbosspretty	Diamora, Song of Death
+*	boss	metadata/monsters/sirenmonster/sirenbossstandalone	Diamora, Song of Death
+*	boss	metadata/monsters/sudokutotemboss/sudokuboss	Tawhani, the Ancestral Guardian
+*	boss	metadata/monsters/swollenmiller/swollenmillerboss	The Bloated Miller
+*	boss	metadata/monsters/swollenmiller/swollenmillerbossmap	Tierney, the Hateful
+*	boss	metadata/monsters/swollenmiller/swollenmillerbossmapduo2_	Colm, the Rancorous
+*	boss	metadata/monsters/swollenmiller/swollenmillerbossmapduo_	Murtagh, the Engorged
+*	boss	metadata/monsters/swollenmiller/swollenmillerbossstandalone	Tierney, the Hateful
+*	boss	metadata/monsters/thebeast/phase3/thebeastphase3	[DNT] TheBeastPhase3
+*	boss	metadata/monsters/titanboss/titanboss	Zalmarath, the Colossus
+*	boss	metadata/monsters/titanboss/titanbosscampaignstandalone_	Zalmarath, the Colossus
+*	boss	metadata/monsters/titanboss/titanbossmap	Vastweld, the Colossal Guardian
+*	boss	metadata/monsters/titanboss/titanbossstandalone	Vastweld, the Colossal Guardian
+*	boss	metadata/monsters/trialmaster/thetrialmaster_	The Trialmaster
+*	boss	metadata/monsters/trialmaster/thetrialmasterstandalone	The Trialmaster
+*	boss	metadata/monsters/twigmonsters/dredgefiendshamanboss	Rootdredge
+*	boss	metadata/monsters/twigmonsters/dredgefiendshamanbosscampaignstandalone	Rootdredge
+*	boss	metadata/monsters/twigmonsters/dredgefiendshamanbossmap	Grudgelash, Vile Thorn
+*	boss	metadata/monsters/twigmonsters/dredgefiendshamanbossstandalone	Grudgelash, Vile Thorn
+*	boss	metadata/monsters/twilightorder/twilightorderexcavationoverlord/twilightorderoverlord	Benedictus, First Herald of Utopia
+*	boss	metadata/monsters/twilightorder/twilightorderexcavationoverlord/twilightorderoverlordmap_	Aurelian, the Grand Adjudicator
+*	boss	metadata/monsters/twilightorder/twilightorderexcavationoverlord/twilightorderoverlordstandalone	Aurelian, the Grand Adjudicator
+*	boss	metadata/monsters/twilightordersoldiers/twilightorderguardboss	Torvian, Hand of the Saviour
+*	boss	metadata/monsters/twilightordersoldiers/twilightorderguardbossmap	Brakkus, the Juggernaut
+*	boss	metadata/monsters/twilightordersoldiers/twilightorderguardbossstandalone	Brakkus, the Juggernaut
+*	boss	metadata/monsters/ultimatum/chimeraultimatumboss__	Uxmal, the Beastlord
+*	boss	metadata/monsters/ultimatum/chimeraultimatumbossmap	Gressor-Kul, the Apex
+*	boss	metadata/monsters/ultimatum/chimeraultimatumbossstandalone	Gressor-Kul, the Apex
+*	boss	metadata/monsters/vaalbossstatue/vaalstatueboss	Zicoatl, Warden of the Core
+*	boss	metadata/monsters/vaalbossstatue/vaalstatuebosscampaignstandalone	Zicoatl, Warden of the Core
+*	boss	metadata/monsters/vaalbossstatue/vaalstatuebossmap	Tetzcatl, the Blazing Guardian
+*	boss	metadata/monsters/vaalbossstatue/vaalstatuebossmap2	Tetzcatl, the Blazing Guardian
+*	boss	metadata/monsters/vaalbossstatue/vaalstatuebossstandalone	Tetzcatl, the Blazing Guardian
+*	boss	metadata/monsters/vaalbossstatue/vaalstatuebossstandaloneexpedition	Tetzcatl, the Blazing Guardian
+*	boss	metadata/monsters/vaalforgemaster/vaalforgemaster	Mektul, the Forgemaster
+*	boss	metadata/monsters/vaalforgemaster/vaalforgemastermap	Gulzal, the Living Furnace
+*	boss	metadata/monsters/vaalforgemaster/vaalforgemasterstandalone_	Gulzal, the Living Furnace
+*	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestboss_	Zolin, Blood Priest
+*	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestbossmap_	Maztli, Flesh-Shaper
+*	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestbossstandalone	Maztli, Flesh-Shaper
+*	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestessboss_	Zelina, Blood Priestess
+*	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestessbossmap_	Ytzara, Blood Oracle
+*	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestessbossstandalone	Ytzara, Blood Oracle
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatzi	Viper Napuatzi
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmeri	Lythara, the Wayward Spear
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmericampaignstandalone	Lythara, the Wayward Spear
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmerimap_	Morwyn, the Kinslayer
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmeriritual	Queen in the Mists
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmeristandalone	Morwyn, the Kinslayer
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatzimap	Viper Napuatzi
+*	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatzistandalone	Viper Napuatzi
+*	boss	metadata/monsters/vaalsunworshipper/vaalsunworshipperboss	Ketzuli, High Priest of the Sun
+*	boss	metadata/monsters/vaalsunworshipper/vaalsunworshipperbosscampaignstandalone	Ketzuli, High Priest of the Sun
+*	boss	metadata/monsters/vaalsunworshipper/vaalsunworshippermap	Tonqui, Seer of the Sun
+*	boss	metadata/monsters/vaalsunworshipper/vaalsunworshipperstandalone	Tonqui, Seer of the Sun
+*	boss	metadata/monsters/voodooking/voodookingboss2	The King in the Mists
+*	boss	metadata/monsters/voodooking/voodookingboss2map	The King in the Mists
+*	boss	metadata/monsters/voodooking/voodookingboss3	The King in the Mists
+*	boss	metadata/monsters/voodooking/voodookingboss3map	The King in the Mists
+*	boss	metadata/monsters/voodooking/voodookingboss3standalone	The King in the Mists
+*	boss	metadata/monsters/wifemonster/vampirequeenboss	Lady Elswyth
+*	boss	metadata/monsters/wifemonster/vampirequeenbossmap_	Avelyne, the Withered Rose
+*	boss	metadata/monsters/wifemonster/vampirequeenbossstandalone	Avelyne, the Withered Rose
+*	boss	metadata/monsters/wifemonster/wifemonster	Asinia, the Praetor's Consort
+*	boss	metadata/monsters/wifemonster/wifemonsterapparition_	Asinia, the Praetor's Consort
+*	boss	metadata/monsters/wifemonster/wifemonstercampaignstandalone	Asinia, the Praetor's Consort
+*	boss	metadata/monsters/wifemonster/wifemonstermap_	Saphira, The Dread Consort
+*	boss	metadata/monsters/wifemonster/wifemonsterstandalone	Saphira, The Dread Consort
+*	boss	metadata/monsters/yamaboss/yamaboss	Yama The White
+*	boss	metadata/monsters/yamaboss/yamabosscampaignstandalone	Yama The White
+*	boss	metadata/monsters/yamaboss/yamabossmap_	Yama The White
+*	boss	metadata/monsters/yamaboss/yamabossstandalone	Yama The White
+Abyss_Boss1	area
+Abyss_Boss1	arena	metadata/terrain/gallows/leagues/abyss/abyssalcity/tiles/feature/abyssaldepths_ballarena.tdt
+Abyss_Boss1	arena	metadata/terrain/gallows/leagues/abyss/abyssalcity/tiles/feature/abyssaldepths_vaalbowlingarena.tdt
+Abyss_Boss1	boss	metadata/monsters/leagueabyss/lightless/consumeboss	Tasgul, Swallower of Light
+Abyss_Boss2	area
+Abyss_Boss2	arena	metadata/terrain/gallows/leagues/abyss/abyssalcity/tiles/feature/abyssaldepths_ballarena.tdt
+Abyss_Boss2	arena	metadata/terrain/gallows/leagues/abyss/abyssalcity/tiles/feature/abyssaldepths_vaalbowlingarena.tdt
+Abyss_Boss2	boss	metadata/monsters/leagueabyss/blackblood/doomboss	Vandroth, Blackblooded Enslaver
+Abyss_Pinnacle	area
+Abyss_Pinnacle	arena	metadata/terrain/gallows/leagues/abyss/abysspinnacle/tiles/abyssarena.tdt
+Abyss_Pinnacle	boss	metadata/monsters/leagueabyss/lichboss/kulemakboss	Vessel of Kulemak
+BossRush_Area1	area
+BossRush_Area1	boss	metadata/monsters/act2/forsakenson	Azarian, the Forsaken Son
+BossRush_Area1	boss	metadata/monsters/blackjawsuperunique/blackjaw	Blackjaw, the Remnant
+BossRush_Area1	boss	metadata/monsters/goblins/beast/arenabeastboss	The Blind Beast
+BossRush_Area1	boss	metadata/monsters/greatwhiteone/greatwhiteone	Great White One
+BossRush_Area1	boss	metadata/monsters/pirates/captainrothboss	Captain Hartlin
+BossRush_Area2	area
+BossRush_Area2	boss	metadata/monsters/chimerawetlandsboss/chimerawetlandsboss	Xyclucian, the Chimera
+BossRush_Area2	boss	metadata/monsters/goblins/goblingiantboss/goblingiantboss	Krutog, Lord of Kin
+BossRush_Area2	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitch	Ignagduk, the Bog Witch
+BossRush_Area2	boss	metadata/monsters/quadrilla/quadrillaboss	Mighty Silverfist
+BossRush_Area2	boss	metadata/monsters/sirenmonster/sirenboss	Diamora, Song of Death
+BossRush_Area3	area
+BossRush_Area3	boss	metadata/monsters/breach/breachoverseerboss/itthatreturned	Xesht, We That Are One
+BossRush_Area3	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakeboss_	Tor Gul, the Defiler
+BossRush_Area3	boss	metadata/monsters/prisonerboss/prisonerboss	The Prisoner
+BossRush_Area3	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatzimap	Viper Napuatzi
+BossRush_Area3	boss	metadata/monsters/yamaboss/yamaboss	Yama The White
+BreachDomain_01	area
+BreachDomain_01	boss	metadata/monsters/breach/breachoverseerboss/itthatreturned	Xesht, We That Are One
+ChayulaLeague	area
+ChayulaLeague_Tower	area
+ChayulaLeague_Tower	arena	metadata/terrain/leagues/breach/breachtower/tiles/towerarena_01.tdt
+ChayulaLeague_TowerBoss	area
+ChayulaLeague_TowerBoss	arena	metadata/terrain/leagues/breach/breachtower/tiles/towerarena_01.tdt
+ChayulaLeague_TowerBoss	boss	metadata/monsters/breachbossfallenknight/fallenknight	It That Was Tul
+ChayulaLeague_TowerBoss	boss	metadata/monsters/breachbosshandmage/handmage	It That Was Esh
+Delirium_Act1Town	area
+Delirium_Act1Town	arena	metadata/terrain/gallows/leagues/delirium/act1town/tiles/villagearena_delirium_02.tdt
+Delirium_Act1Town_Quest	area
+Delirium_Act1Town_Quest	arena	metadata/terrain/gallows/leagues/delirium/act1town/tiles/villagearena_delirium_02.tdt
+Delirium_Act2Reveal	area
+Delirium_Act3Town	area
+Delirium_Act3Town	arena	metadata/terrain/gallows/leagues/delirium/act3town/tiles/dungeon/doryanissanctum/features/doryani_arena_01.tdt
+Delirium_Act3Town	arena	metadata/terrain/gallows/leagues/delirium/act3town/tiles/jungleexterior/sandtowater/junglegroundpuddle_bossroom.tdt
+Delirium_HungerBoss	area
+Delirium_HungerBoss	arena	metadata/terrain/gallows/leagues/delirium/hungerboss/tiles/arena_platform.tdt
+Delirium_VastiriOutskirts	area
+EndgameDoodad_BeastGroundZero	area
+EndgameDoodad_MeteorCrater	area
+ExpeditionLeagueBoss	area
+ExpeditionLeagueBoss	boss	metadata/monsters/leagueexpeditionnew/olroth/olroth	Olroth, Origin of the Fall
+ExpeditionLeagueBoss	room_arena	metadata/terrain/leagues/expedition/tiles/kalguurdungeon/feature/olrotharena_02.tdt
+ExpeditionLogBook_Atoll	area
+ExpeditionLogBook_Basin	area
+ExpeditionLogBook_Basin	arena	metadata/terrain/gallows/leagues/expedition/logbook_basin/tiles/pit_arena_01.tdt
+ExpeditionLogBook_Digsite	area
+ExpeditionLogBook_Digsite	arena	metadata/terrain/gallows/leagues/expedition/logbook_digsite/tiles/arenalookout_01.tdt
+ExpeditionLogBook_Gully	area
+ExpeditionLogBook_Heath	area
+ExpeditionLogBook_Peninsula	area
+ExpeditionLogBook_Peninsula	arena	metadata/terrain/gallows/leagues/expedition/logbook_peninsula/tiles/goblintownarena_01.tdt
+ExpeditionLogBook_Prairie	area
+ExpeditionLogBook_Reef	area
+ExpeditionLogBook_Tropical	area
+ExpeditionLogBook_Tundra	area
+ExpeditionLogBook_Wastes	area
+ExpeditionSubArea_BlackKnightBoss	area
+ExpeditionSubArea_BlackKnightBoss	arena	metadata/terrain/gallows/leagues/expedition/subarea_blackknight_boss/arena_black_knight.tdt
+ExpeditionSubArea_BlackKnightBoss	boss	metadata/monsters/leagueexpeditionnew/expedition2/starfallknightboss	Styrn, Fallen Knight of Aldur
+ExpeditionSubArea_Catacomb	area
+ExpeditionSubArea_Cavern	area
+ExpeditionSubArea_Fissure	area
+ExpeditionSubArea_Kalguur	area
+ExpeditionSubArea_Laboratory	area
+ExpeditionSubArea_Lair	area
+ExpeditionSubArea_MedvedBoss	area
+ExpeditionSubArea_MedvedBoss	boss	metadata/monsters/leagueexpeditionnew/medved/medvedboss	Medved, the Fallen Seer
+ExpeditionSubArea_MedvedBoss	room_arena	metadata/terrain/leagues/expedition/tiles/kalguurdungeon/feature/medvedarena_01.tdt
+ExpeditionSubArea_OlrothBoss	area
+ExpeditionSubArea_OlrothBoss	boss	metadata/monsters/leagueexpeditionnew/olroth/olroth	Olroth, Origin of the Fall
+ExpeditionSubArea_OlrothBoss	room_arena	metadata/terrain/leagues/expedition/tiles/kalguurdungeon/feature/olrotharena_02.tdt
+ExpeditionSubArea_Pond	area
+ExpeditionSubArea_Precursor	area
+ExpeditionSubArea_Sanctuary	area
+ExpeditionSubArea_Siren	area
+ExpeditionSubArea_UhtredBoss	area
+ExpeditionSubArea_UhtredBoss	boss	metadata/monsters/leagueexpeditionnew/uhtred/uhtredboss	Uhtred, the Stardrinker
+ExpeditionSubArea_UhtredBoss	room_arena	metadata/terrain/leagues/expedition/tiles/kalguurdungeon/feature/uhtredarena.tdt
+ExpeditionSubArea_Vein	area
+ExpeditionSubArea_Volcano	area
+ExpeditionSubArea_VoranaBoss	area
+ExpeditionSubArea_VoranaBoss	boss	metadata/monsters/leagueexpeditionnew/vorana	Vorana, Last to Fall
+ExpeditionSubArea_VoranaBoss	room_arena	metadata/terrain/leagues/expedition/tiles/kalguurdungeon/feature/voranaarena_01.tdt
+G_Endgame_Town	area
+IncursionHubEndgame	area
+IncursionTemplePresent	area
+MapAlpineRidge	area
+MapAlpineRidge	arena	metadata/terrain/maps/alpineridge/tiles/features/boss_room_01.tdt
+MapAlpineRidge	boss	metadata/monsters/hags/urchinhagbosshagbattlemap	Gelida, the Frost-Tongue
+MapAlpineRidge	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattlemap	Ignatia, the Flame-Sworn
+MapAridPlains	area
+MapAridPlains	arena	metadata/terrain/maps/aridplains/tiles/arid_plains_bossroom.tdt
+MapAridPlains	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakariduomap_	Akthi, the Final Sting
+MapAridPlains	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduoheadmap_	Anundr, the Sandworm
+MapArroyo	area
+MapArroyo	arena	metadata/terrain/maps/arroyo/tiles/arroyo_bossroom.tdt
+MapArroyo	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakariduo	Akthi, the Final Sting
+MapArroyo	boss	metadata/monsters/mudburrower/devourerduo/devourerbossduohead	Anundr, the Sandworm
+MapAugury	area
+MapAugury	boss	metadata/monsters/ultimatum/chimeraultimatumbossmap	Gressor-Kul, the Apex
+MapAzmerianRanges	area
+MapAzmerianRanges	arena	metadata/terrain/maps/azmerianranges/tiles/azmerianarena_01.tdt
+MapAzmerianRanges	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmerimap_	Morwyn, the Kinslayer
+MapBackwash	area
+MapBackwash	boss	metadata/monsters/queenoffilth/queenoffilfthbossmap	Yaota, the Loathsome
+MapBackwash	room_arena	metadata/terrain/maps/backwash/tiles/backwashbosspool_01.tdt
+MapBastille	area
+MapBastille	boss	metadata/monsters/forsakenson/frozenonebossmap_	Veynar, the Frostbane
+MapBastille	room_arena	metadata/terrain/interlude/part1/p1_5/holten_prison_bossroom.tdt
+MapBazaar	area
+MapBazaar	arena	metadata/terrain/maps/bazaar/tiles/bazaar_boss_01.tdt
+MapBazaar	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatzimap	Viper Napuatzi
+MapBloodwood	area
+MapBloodwood	boss	metadata/monsters/mudburrower/mudburrowerheadbossmap2__	Gorian, the Moving Earth
+MapBloomingField	area
+MapBloomingField	boss	metadata/monsters/crowbell/crowbellbossmap_	The Black Crow
+MapBluff	area
+MapBluff	boss	metadata/monsters/ultimatum/chimeraultimatumbossmap	Gressor-Kul, the Apex
+MapBurialBog	area
+MapBurialBog	boss	metadata/monsters/twigmonsters/dredgefiendshamanbossmap	Grudgelash, Vile Thorn
+MapCaldera	area
+MapCaldera	boss	metadata/monsters/goblins/beast/arenabeastbossmap_	The Ravenous Fang
+MapCaldera	room_arena	metadata/terrain/islands/tiles/island/volcano/goblins/features/goblintownarena_01.tdt
+MapCanyon	area
+MapCanyon	boss	metadata/monsters/goblins/beast/firebeastboss/firebeastbossmap__	Morvak, the Infernal
+MapCavernCity	area
+MapCavernCity	boss	metadata/monsters/faridunolroth/faridunolrothmap	Zahmir, the Blade Sovereign
+MapCavernCity	room_arena	metadata/terrain/interlude/part2/p2_7/qimah_bossroom.tdt
+MapCenotes	area
+MapCenotes	arena	metadata/terrain/maps/cenotes/tiles/cenotesarena01.tdt
+MapCenotes	boss	metadata/monsters/chaosgodowlboss/chaosgodowlbossmap_	Bahlak, the Sky Seer
+MapChannel	area
+MapChannel	boss	metadata/monsters/act2/forsakensonmap	Hask, the Fallen Son
+MapChasm	area
+MapChasm	boss	metadata/monsters/sirenmonster/sirenboss	Diamora, Song of Death
+MapChasm	room_arena	metadata/terrain/maps/chasm/tiles/features/sirendonut_01.tdt
+MapCliffside	area
+MapCliffside	boss	metadata/monsters/twilightordersoldiers/twilightorderguardbossmap	Brakkus, the Juggernaut
+MapCliffside	room_arena	metadata/terrain/islands/tiles/twilightisland/feature/twilightarena.tdt
+MapCreek	area
+MapCreek	boss	metadata/monsters/swollenmiller/swollenmillerbossmap	Tierney, the Hateful
+MapCrimsonShores	area
+MapCrimsonShores	boss	metadata/monsters/saltgolem/saltgolembossmap	Volkhar, the Emberborn
+MapCrypt	area
+MapCrypt	boss	metadata/monsters/gargoyle/gargoyleboss/manorgargoylebossmap	Meltwax, Mockery of Faith
+MapDecay	area
+MapDecay	boss	metadata/monsters/beehivebehemoth/fungusbehemothmap	The Fungus Behemoth
+MapDecay	room_arena	metadata/terrain/woods/grimtangle/feature/bossarena_01.tdt
+MapDeforestation	area
+MapDeforestation	arena	metadata/terrain/maps/deforestation/tiles/deforestation_boss_01.tdt
+MapDeforestation	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatziazmerimap_	Morwyn, the Kinslayer
+MapDerelictMansion	area
+MapDerelictMansion	arena	metadata/terrain/maps/derelict/tiles/holton_bossroom.tdt
+MapDerelictMansion	boss	metadata/monsters/husbandmonster/bloodknightbossmap_	Varloch, the Ashen Lord
+MapDerelictMansion	boss	metadata/monsters/wifemonster/vampirequeenbossmap_	Avelyne, the Withered Rose
+MapDeserted	area
+MapDeserted	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbossmapsolo	Lord of the Pit
+MapEpitaph	area
+MapEpitaph	arena	metadata/terrain/maps/epitaph/tiles/feature/tombboss_arenafloor.tdt
+MapEpitaph	boss	metadata/monsters/wifemonster/wifemonstermap_	Saphira, The Dread Consort
+MapExcavation	area
+MapExcavation	boss	metadata/monsters/twilightorder/twilightorderexcavationoverlord/twilightorderoverlordmap_	Aurelian, the Grand Adjudicator
+MapExcavation	room_arena	metadata/terrain/islands/tiles/twilightisland/precursorruins/arena/bossarena_forge_pcr_01.tdt
+MapFlotsam	area
+MapFlotsam	arena	metadata/terrain/maps/flotsam/tiles/features/bossarena_02.tdt
+MapFlotsam	boss	metadata/monsters/pirates/captainrothbossmap	Malgor, the Nautilord
+MapForge	area
+MapForge	arena	metadata/terrain/maps/forge/tiles/titan_arena_01.tdt
+MapForge	boss	metadata/monsters/titanboss/titanbossmap	Vastweld, the Colossal Guardian
+MapFortress	area
+MapFortress	boss	metadata/monsters/balbala/balbalamap	Pirasha, the Forgotten Prisoner
+MapFortress	room_arena	metadata/terrain/desert/buriedcity/features/fortress/fortress_boss_01.tdt
+MapFrozenFalls	area
+MapFrozenFalls	boss	metadata/monsters/chaosgodowlboss/icyowlbossmap	Thraeven, Wing of Winter
+MapFrozenFalls	room_arena	metadata/terrain/interlude/part3/p3_3/glacialtarn_bossroom.tdt
+MapGeode	area
+MapGeode	arena	metadata/terrain/maps/geode/tiles/geodearena_01.tdt
+MapGeode	boss	metadata/monsters/saltgolem/saltgolemboss	Rattlecage, the Earthbreaker
+MapGreenhouse	area
+MapGreenhouse	arena	metadata/terrain/maps/greenhouse/tiles/greenhouse_arena_01.tdt
+MapGreenhouse	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforestmap	Rootgrasp, the Hateful Forest
+MapGrimhaven	area
+MapGrimhaven	arena	metadata/terrain/maps/gothiccity/tiles/tombboss_arenafloor.tdt
+MapGrimhaven	boss	metadata/monsters/wifemonster/wifemonstermap_	Saphira, The Dread Consort
+MapHeadland	area
+MapHeadland	boss	metadata/monsters/act2/forsakensonmap	Hask, the Fallen Son
+MapHiddenGrotto	area
+MapHiddenGrotto	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakebossmap	Zar Wali, the Bone Tyrant
+MapHideoutCanal_Claimable	area
+MapHideoutFarmlands_Claimable	area
+MapHideoutFelled_Claimable	area
+MapHideoutLimestone_Claimable	area
+MapHideoutPrison_Claimable	area
+MapHideoutShrine_Claimable	area
+MapHive	area
+MapHive	arena	metadata/terrain/maps/hive/tiles/hivearena_01.tdt
+MapHive	boss	metadata/monsters/beehivebehemoth/fungusbehemothmap	The Fungus Behemoth
+MapIceCave	area
+MapIceCave	boss	metadata/monsters/quadrilla/icyquadrillabossmap	The Frostborn Fiend
+MapIceCave	room_arena	metadata/terrain/interlude/part3/p3_4/cave_bossroom.tdt
+MapInferno	area
+MapInferno	boss	metadata/monsters/npc/dogtrader_	[DNT-UNUSED] Dog Trader
+MapKarst	area
+MapLeaguePortal	area
+MapLoftySummit	area
+MapLoftySummit	boss	metadata/monsters/blackjawsuperunique/blackjawmap	Oloton, the Remorseless
+MapLostTowers	area
+MapLostTowers	boss	metadata/monsters/bird2/mutantbird2map	Chetza, the Feathered Plague
+MapLostTowers	room_arena	metadata/terrain/maps/losttowers/tiles/pillararena02.tdt
+MapMarrow	area
+MapMarrow	boss	metadata/monsters/giantsnakeskeletonboss/giantskeletonsnakebossmap	Zar Wali, the Bone Tyrant
+MapMesa	area
+MapMesa	arena	metadata/terrain/maps/mesa/tiles/peakarena_01.tdt
+MapMesa	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakarimap_	Karash, The Dune Dweller
+MapMezzanine	area
+MapMineshaft	area
+MapMineshaft	boss	metadata/monsters/rudjadreadengineer/rudjadreadengineermap	Vorrik, The Infernal Engineer
+MapMineshaft	room_arena	metadata/terrain/desert/foundry/features/foundry_bossroom_01.tdt
+MapMire	area
+MapMire	arena	metadata/terrain/maps/mire/tiles/mirearena.tdt
+MapMire	boss	metadata/monsters/hags/urchinhagbossmap	Riona, Winter's Cackle
+MapMonument	area
+MapMortuary	area
+MapMortuary	boss	metadata/monsters/leagueincursionnew/doctor/mechaqueenoffilfthtiermap_	Micata, the Remade
+MapMortuary	room_arena	metadata/terrain/maps/mortuary/tiles/mortuarygeneratorsunhole_01.tdt
+MapMothersoul_Female	area
+MapMothersoul_Female	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistfemale	Phya, Sentinel of the Cradle
+MapMothersoul_Female	room_arena	metadata/terrain/maps/mothersoul/tiles/female/features/forge/precursor_forge.tdt
+MapMothersoul_Female	room_arena	metadata/terrain/maps/mothersoul/tiles/male/features/forge/precursor_forge.tdt
+MapMothersoul_Female_Quest	area
+MapMothersoul_Female_Quest	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistfemale	Phya, Sentinel of the Cradle
+MapMothersoul_Female_Quest	room_arena	metadata/terrain/maps/mothersoul/tiles/female/features/forge/precursor_forge.tdt
+MapMothersoul_Female_Quest	room_arena	metadata/terrain/maps/mothersoul/tiles/male/features/forge/precursor_forge.tdt
+MapMothersoul_Male	area
+MapMothersoul_Male	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistmale__	Phyx, Sentinel of the Spark
+MapMothersoul_Male	room_arena	metadata/terrain/maps/mothersoul/tiles/female/features/forge/precursor_forge.tdt
+MapMothersoul_Male	room_arena	metadata/terrain/maps/mothersoul/tiles/male/features/forge/precursor_forge.tdt
+MapMothersoul_Male_Quest	area
+MapMothersoul_Male_Quest	boss	metadata/monsters/precursorreactorguardians/geneticsscientists/geneticsscientistmale__	Phyx, Sentinel of the Spark
+MapMothersoul_Male_Quest	room_arena	metadata/terrain/maps/mothersoul/tiles/female/features/forge/precursor_forge.tdt
+MapMothersoul_Male_Quest	room_arena	metadata/terrain/maps/mothersoul/tiles/male/features/forge/precursor_forge.tdt
+MapNecropolis	area
+MapNecropolis	arena	metadata/terrain/maps/necropolis/tiles/boss_arenafloor.tdt
+MapNecropolis	boss	metadata/monsters/husbandmonster/husbandmonstermap	Tycho, the Black Praetor
+MapOasis	area
+MapOasis	boss	metadata/monsters/perennialkinghumanbossmap	Ishtaroth, the Perennial
+MapOasis	room_arena	metadata/terrain/desert/oasis/features/oasisarena01.tdt
+MapOrbalasCrossing	area
+MapOrbalasCrossing	boss	metadata/monsters/pirates/captainsandstormmap_	Serath, the Scaled One
+MapOrnateChambers	area
+MapOrnateChambers	boss	metadata/monsters/pirates/captainsandstormmap_	Serath, the Scaled One
+MapOrnateChambers	room_arena	metadata/terrain/interlude/part2/p2_3/bossroomtile.tdt
+MapOutlands	area
+MapOvergrown	area
+MapOvergrown	arena	metadata/terrain/maps/overgrown/tiles/overgrownruinarena_01.tdt
+MapOvergrown	boss	metadata/monsters/vaalbossstatue/vaalstatuebossmap2	Tetzcatl, the Blazing Guardian
+MapPenitentiary	area
+MapPenitentiary	arena	metadata/terrain/maps/penitentiary/tiles/villagearena_garrison.tdt
+MapPenitentiary	boss	metadata/monsters/guillotineexecutioner/guillotineexecutionermap	Incarnation of Death
+MapPit	area
+MapPit	arena	metadata/terrain/maps/pit/tiles/pit_boss.tdt
+MapPit	boss	metadata/monsters/twilightordersoldiers/twilightorderguardbossmap	Brakkus, the Juggernaut
+MapPlantation	area
+MapPlantation	arena	metadata/terrain/maps/plantation/tiles/plantaton_boss_01.tdt
+MapPlantation	boss	metadata/monsters/husbandmonster/bloodknightbossmap2_	Varloch, the Ashen Lord
+MapPort	area
+MapPort	arena	metadata/terrain/maps/port/tiles/port_boss_01.tdt
+MapPort	boss	metadata/monsters/pirates/captainrothbossmap	Malgor, the Nautilord
+MapPrecipice	area
+MapPrecipice	arena	metadata/terrain/maps/precipice/tiles/feature/twilightarena.tdt
+MapPrecipice	boss	metadata/monsters/goblins/beast/firebeastboss/firebeastbossmap__	Morvak, the Infernal
+MapPrecursorTower	area
+MapPrecursorTower	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+MapPrecursorTower	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+MapPrecursorTowerDesert	area
+MapPrecursorTowerDesert	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+MapPrecursorTowerDesert	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+MapPrecursorTowerForest	area
+MapPrecursorTowerForest	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+MapPrecursorTowerForest	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+MapPrecursorTowerGrass	area
+MapPrecursorTowerGrass	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+MapPrecursorTowerGrass	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+MapPrecursorTowerMountain	area
+MapPrecursorTowerMountain	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+MapPrecursorTowerMountain	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+MapPrecursorTowerSwamp	area
+MapPrecursorTowerSwamp	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian2	Precursor Extractor
+MapPrecursorTowerSwamp	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor2	Precursor Displacer
+MapRavine	area
+MapRavine	arena	metadata/terrain/maps/ravine/tiles/ravinearena.tdt
+MapRavine	boss	metadata/monsters/vaalbossstatue/vaalstatuebossmap	Tetzcatl, the Blazing Guardian
+MapRazedFields	area
+MapRazedFields	boss	metadata/monsters/hags/urchinhagbosshagbattlemap2	Rael, the Frost Hand
+MapRazedFields	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchhagbattlemap2	Elvara, the Savage Flame
+MapReservoir	area
+MapReservoir	arena	metadata/terrain/maps/reservoir/tiles/arena_02.tdt
+MapReservoir	arena	metadata/terrain/maps/reservoir/tiles/reservoir_boss.tdt
+MapReservoir	boss	metadata/monsters/twigmonsters/dredgefiendshamanbossmap	Grudgelash, Vile Thorn
+MapRiverhold	area
+MapRiverhold	boss	metadata/monsters/reaperboss/ezomytereaperbossmap	Thariel, the Umbral Wraith
+MapRiverside	area
+MapRiverside	boss	metadata/monsters/quadrilla/quadrillabossmap	Zekoa, the Headcrusher
+MapRockpools	area
+MapRockpools	arena	metadata/terrain/maps/rockpools/tiles/bossarena_01.tdt
+MapRockpools	boss	metadata/monsters/goblins/goblingiantboss/goblingiantbossmap_	Brughor, the Insatiable
+MapRugosa	area
+MapRugosa	boss	metadata/monsters/sirenmonster/sirenbossmap_	Syvora, Daughter of the Deep
+MapRupture	area
+MapRupture	arena	metadata/terrain/maps/rupture/tiles/arena_01.tdt
+MapRupture	boss	metadata/monsters/quadrilla/quadrillabossmap	Zekoa, the Headcrusher
+MapRustbowl	area
+MapRustbowl	boss	metadata/monsters/rustking/therustkingbossmap	Gozen, Rebellious Rustlord
+MapSanctuary	area
+MapSanctuary	arena	metadata/terrain/maps/sanctuary/tiles/bossroomtile.tdt
+MapSanctuary	boss	metadata/monsters/balbala/balbalamap	Pirasha, the Forgotten Prisoner
+MapSandspit	area
+MapSandspit	boss	metadata/monsters/greatwhiteone/greatwhiteonemap_	The Sandstrider
+MapSandspit	room_arena	metadata/terrain/islands/tiles/tropicalisland/features/shark_arena_02.tdt
+MapSavanna	area
+MapSavanna	boss	metadata/monsters/hyenamonster/rathbreakerbossmap	Caedron, the Hyena Lord
+MapSeepage	area
+MapSeepage	arena	metadata/terrain/maps/seepage/tiles/seepagearenacenter.tdt
+MapSeepage	boss	metadata/monsters/beehivebehemoth/fungusbehemothmap	The Fungus Behemoth
+MapSevenWaters	area
+MapSevenWaters	boss	metadata/monsters/serpentclanmonster/serpentclancasterbossmap	Manassa, the Serpent Queen
+MapSinkhole	area
+MapSinkhole	boss	metadata/monsters/yamaboss/yamabossmap_	Yama The White
+MapSinkhole	room_arena	metadata/terrain/islands/tiles/coraldungeon/thickwall/coralsinkhole/arena/yamaarena_01.tdt
+MapSinterRift	area
+MapSinterRift	boss	metadata/monsters/goblins/goblingiantboss/goblingiantbossmap_	Brughor, the Insatiable
+MapSinterRift	room_arena	metadata/terrain/maps/sinterrift/tiles/boss_01.tdt
+MapSlash	area
+MapSlash	arena	metadata/terrain/maps/slash/tiles/slash_boss_01.tdt
+MapSlash	boss	metadata/monsters/crowbell/crowbellbossenragedmap_	The Black Crow
+MapSlick	area
+MapSlick	arena	metadata/terrain/maps/slick/tiles/slickarena01.tdt
+MapSlick	boss	metadata/monsters/rudjadreadengineer/rudjadreadengineermap	Vorrik, The Infernal Engineer
+MapSnowfall	area
+MapSnowfall	arena	metadata/terrain/maps/snowfall/tiles/snowfall_boss_01.tdt
+MapSnowfall	boss	metadata/monsters/reaperboss/ezomytereaperbossmap	Thariel, the Umbral Wraith
+MapSpiderWoods	area
+MapSpiderWoods	boss	metadata/monsters/carnivorousplanteater/oldforest/carnivorousplanteateroldforestmap	Rootgrasp, the Hateful Forest
+MapSpiderWoods	room_arena	metadata/terrain/maps/spiderwoods/tiles/plantboss_02.tdt
+MapSpring_	area
+MapSpring_	arena	metadata/terrain/maps/spring/tiles/springarena_01.tdt
+MapSpring_	boss	metadata/monsters/serpentclanmonster/serpentclancasterbossmapspring	Manassa, the Serpent Queen
+MapSteamingSprings	area
+MapSteamingSprings	arena	metadata/terrain/maps/steamingsprings/tiles/steamingsprings_boss_01.tdt
+MapSteamingSprings	boss	metadata/monsters/serpentclanmonster/serpentclancasterbossmap	Manassa, the Serpent Queen
+MapSteppe	area
+MapSteppe	arena	metadata/terrain/maps/steppe/tiles/arena/steppearena03.tdt
+MapSteppe	arena	metadata/terrain/maps/steppe/tiles/steppearena01.tdt
+MapSteppe	arena	metadata/terrain/maps/steppe/tiles/steppearena02.tdt
+MapSteppe	arena	metadata/terrain/maps/steppe/tiles/steppearena03.tdt
+MapSteppe	boss	metadata/monsters/rustking/therustkingbossmap	Gozen, Rebellious Rustlord
+MapStronghold	area
+MapStronghold	arena	metadata/terrain/maps/stronghold/tiles/oceanedge/strongholdarena_01.tdt
+MapStronghold	arena	metadata/terrain/maps/stronghold/tiles/oceanedge/strongholdarena_02.tdt
+MapStronghold	boss	metadata/monsters/prisonerboss/prisonerbossmap_	The Shackled Horror
+MapSulphuricCaverns	area
+MapSulphuricCaverns	arena	metadata/terrain/maps/sulphuriccaverns/tiles/features/sulphuriccaverns_boss_01.tdt
+MapSulphuricCaverns	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbossmap	Lord of the Pit
+MapSulphuricCaverns	boss	metadata/monsters/mastodonboss/mastodonbossmap	The Bone Colossus
+MapSump	area
+MapSump	arena	metadata/terrain/maps/sump/tiles/sumparena.tdt
+MapSump	boss	metadata/monsters/ignagdukbogwitch/ignagdukbogwitchmap	Brakka, the Withered Crone
+MapSunTemple	area
+MapSunTemple	arena	metadata/terrain/maps/suntemple/zigguratarena.tdt
+MapSunTemple	arena	metadata/terrain/maps/suntemple/zigguratarena_flip.tdt
+MapSunTemple	boss	metadata/monsters/vaalsunworshipper/vaalsunworshippermap	Tonqui, Seer of the Sun
+MapSwampTower	area
+MapSwampTower	boss	metadata/monsters/blackjawsuperunique/blackjawlightningmap	Stormgore, the Guardian
+MapSwarm	area
+MapSwarm	boss	metadata/monsters/saltgolem/saltgolembossmap	Volkhar, the Emberborn
+MapSwarm	room_arena	metadata/terrain/maps/swarm/tiles/bosstile_01.tdt
+MapTerrace	area
+MapTerrace	boss	metadata/monsters/twilightorder/twilightorderexcavationoverlord/twilightorderoverlord	Benedictus, First Herald of Utopia
+MapTrenches	area
+MapTrenches	boss	metadata/monsters/mudburrower/mudburrowerheadbossmap_	Gorian, the Moving Earth
+MapTrenches	room_arena	metadata/terrain/maps/trenches/tiles/mudburrow_devourertrap_01.tdt
+MapTrenches	room_arena	metadata/terrain/maps/trenches/tiles/mudburrow_devourertrap_02.tdt
+MapUberBoss_CopperCitadel	area
+MapUberBoss_CopperCitadel	boss	metadata/monsters/perennialkingstage2/perennialkingmap	Jamanra, the Abomination
+MapUberBoss_CopperCitadel	room_arena	metadata/terrain/desert/farudincarts/features/dreadnoughtarena_02.tdt
+MapUberBoss_CopperCitadel	room_arena	metadata/terrain/desert/farudincarts/features/dreadnoughtarena_03.tdt
+MapUberBoss_CopperCitadel_Quest	area
+MapUberBoss_CopperCitadel_Quest	boss	metadata/monsters/perennialkingstage2/perennialkingmap	Jamanra, the Abomination
+MapUberBoss_CopperCitadel_Quest	room_arena	metadata/terrain/desert/farudincarts/features/dreadnoughtarena_02.tdt
+MapUberBoss_CopperCitadel_Quest	room_arena	metadata/terrain/desert/farudincarts/features/dreadnoughtarena_03.tdt
+MapUberBoss_Delirium	area
+MapUberBoss_Delirium	arena	metadata/terrain/gallows/endgame/deliriumpinnacle/tiles/delirium_pinnacle_boss.tdt
+MapUberBoss_Delirium	boss	metadata/monsters/deliriumtangmazu/tangmazuboss	The Raven Trickster
+MapUberBoss_Divinity	area
+MapUberBoss_Divinity	arena	metadata/terrain/gallows/endgame/divinity/tiles/divinity_bossroom.tdt
+MapUberBoss_Divinity	boss	metadata/monsters/atlasbosses/arbiterofdivinityboss/arbiterofdivinity_	The Arbiter of Divinity
+MapUberBoss_FallenStar	area
+MapUberBoss_FallenStar	arena	metadata/terrain/gallows/endgame/fallenstar/tiles/fallenstararena_quarter_01.tdt
+MapUberBoss_FallenStar	arena	metadata/terrain/gallows/endgame/fallenstar/tiles/fallenstararena_quarter_02.tdt
+MapUberBoss_FallenStar	arena	metadata/terrain/gallows/endgame/fallenstar/tiles/fallenstararena_quarter_03.tdt
+MapUberBoss_FallenStar	arena	metadata/terrain/gallows/endgame/fallenstar/tiles/fallenstararena_quarter_04.tdt
+MapUberBoss_FallenStar	boss	metadata/monsters/cyclopsspiderboss/cyclopsspiderboss	The Aberration
+MapUberBoss_IronCitadel	area
+MapUberBoss_IronCitadel	arena	metadata/terrain/maps/ubercount/tiles/features/arenabottom_01.tdt
+MapUberBoss_IronCitadel	boss	metadata/monsters/baron/baronbosscorruptedwolfformmap	Geonor, the Putrid Wolf
+MapUberBoss_IronCitadel	boss	metadata/monsters/baron/baronbosshumanformmap	Count Geonor
+MapUberBoss_IronCitadel_Quest	area
+MapUberBoss_IronCitadel_Quest	arena	metadata/terrain/maps/ubercount/tiles/features/arenabottom_01.tdt
+MapUberBoss_IronCitadel_Quest	boss	metadata/monsters/baron/baronbosscorruptedwolfformmap	Geonor, the Putrid Wolf
+MapUberBoss_IronCitadel_Quest	boss	metadata/monsters/baron/baronbosshumanformmap	Count Geonor
+MapUberBoss_JadeCitadel	area
+MapUberBoss_JadeCitadel	boss	metadata/monsters/karuichieftain/karuicaptainboss_2map	Manoki, the Fevered
+MapUberBoss_JadeCitadel	boss	metadata/monsters/karuichieftain/karuicaptainboss_3map	Manoki, the Defiled
+MapUberBoss_JadeCitadel	boss	metadata/monsters/karuichieftain/karuicaptainboss_map	Manoki, the Chosen
+MapUberBoss_JadeCitadel	room_arena	metadata/terrain/islands/tiles/bloodfever/features/arenacombined/arenacombined_01.tdt
+MapUberBoss_Monolith	area
+MapUberBoss_Monolith	arena	metadata/terrain/gallows/endgame/sacredflame/tiles/arena/sacredflamearena_01.tdt
+MapUberBoss_Monolith	boss	metadata/monsters/atlasbosses/demonclawboss/demonclawboss	The Arbiter of Ash
+MapUberBoss_Ritual	area
+MapUberBoss_Ritual	arena	metadata/terrain/gallows/endgame/ritualpinnacle/tiles/ritrualpinniacle_boss.tdt
+MapUberBoss_Ritual	arena	metadata/terrain/gallows/endgame/ritualpinnacle/tiles/ritrualpinniacle_boss_02.tdt
+MapUberBoss_Ritual	arena	metadata/terrain/gallows/endgame/ritualpinnacle/tiles/ritrualpinniacle_boss_03.tdt
+MapUberBoss_Ritual	boss	metadata/monsters/ritualwendigo/ritualwendigoboss	The Bodach
+MapUberBoss_StoneCitadel	area
+MapUberBoss_StoneCitadel	arena	metadata/terrain/maps/uberdoryani/tiles/doryani_arena_01.tdt
+MapUberBoss_StoneCitadel	boss	metadata/monsters/doryani/doryaniinthepast/doryanipastmap	Doryani, Royal Thaumaturge
+MapUberBoss_StoneCitadel	boss	metadata/monsters/doryanimechsuit/doryanimechmap	Doryani's Triumph
+MapUberBoss_StoneCitadel_Quest	area
+MapUberBoss_StoneCitadel_Quest	arena	metadata/terrain/maps/uberdoryani/tiles/doryani_arena_01.tdt
+MapUberBoss_StoneCitadel_Quest	boss	metadata/monsters/doryani/doryaniinthepast/doryanipastmap	Doryani, Royal Thaumaturge
+MapUberBoss_StoneCitadel_Quest	boss	metadata/monsters/doryanimechsuit/doryanimechmap	Doryani's Triumph
+MapUniqueCastaway	area
+MapUniqueCastaway	boss	metadata/monsters/pirates/captainrothbosscastaway_	Torrek of the Drowned Fleet
+MapUniqueCastaway	room_arena	metadata/terrain/islands/tiles/island/journeysend/bossarena_jne_01.tdt
+MapUniqueFreight_	area
+MapUniqueFreight_	boss	metadata/monsters/npc/dogtrader_	[DNT-UNUSED] Dog Trader
+MapUniqueInitialTower	area
+MapUniqueInitialTower	arena	metadata/terrain/maps/mesa/tiles/peakarena_01.tdt
+MapUniqueInitialTower	boss	metadata/monsters/marakethsanctumtrial/boss/shakari/shakarimap_	Karash, The Dune Dweller
+MapUniqueLake	area
+MapUniqueMegalith	area
+MapUniqueMerchant01_Chimeral	area
+MapUniqueMerchant01_Oasis	area
+MapUniqueMerchant01_Sandswept	area
+MapUniqueMerchant02_Crimson	area
+MapUniqueMerchant02_Farmland	area
+MapUniqueMerchant03_Beach	area
+MapUniqueMerchant03_Raft	area
+MapUniqueMerchant03_Tropical	area
+MapUniqueMerchant04_PirateShip	area
+MapUniqueReactor_01	area
+MapUniqueReactor_01	arena	metadata/terrain/maps/uniquereactor_01/tiles/reactorarena_01.tdt
+MapUniqueReactor_01	boss	metadata/monsters/precursorreactorguardians/centipedes/centipedereactorguardian1_	Precursor Separator
+MapUniqueReactor_02	area
+MapUniqueReactor_03	area
+MapUniqueReactor_03	boss	metadata/monsters/precursorreactorguardians/corruptionprocessors/corruptionprocessor1	Precursor Refiner
+MapUniqueReactor_03	room_arena	metadata/terrain/maps/uniquereactor_01/tiles/reactorarena_01.tdt
+MapUniqueReactor_04	area
+MapUniqueSelenite	area
+MapUniqueUntaintedParadise	area
+MapUniqueVault	area
+MapUniqueWildwood	area
+MapVaalCity	area
+MapVaalCity	boss	metadata/monsters/vaalmonsters/vipernapuatzi/vipernapuatzimap	Viper Napuatzi
+MapVaalFactory	area
+MapVaalFactory	boss	metadata/monsters/vaalbossstatue/vaalstatuebossmap	Tetzcatl, the Blazing Guardian
+MapVaalFoundry	area
+MapVaalFoundry	boss	metadata/monsters/vaalforgemaster/vaalforgemastermap	Gulzal, the Living Furnace
+MapVaalVault	area
+MapVaalVault	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestbossmap_	Maztli, Flesh-Shaper
+MapVaalVault	boss	metadata/monsters/vaalmonsters/living/bloodpriests/vaalbloodpriestessbossmap_	Ytzara, Blood Oracle
+MapVaalVillage	area
+MapVaalVillage	boss	metadata/monsters/npc/dogtrader_	[DNT-UNUSED] Dog Trader
+MapVoidReliquary	area
+MapWaywardIsle	area
+MapWaywardIsle	arena	metadata/terrain/maps/waywardisle/tiles/bossarena_01.tdt
+MapWaywardIsle	boss	metadata/monsters/bonecultists/bonecultist_necromancer/bonecultist_necromancerbossmapsolo	Lord of the Pit
+MapWetlands	area
+MapWetlands	arena	metadata/terrain/maps/wetlands/tiles/wetlands_boss_01.tdt
+MapWetlands	arena	metadata/terrain/maps/wetlands/tiles/wetlandsarena01.tdt
+MapWetlands	boss	metadata/monsters/hyenamonster/rathbreakerbossmap	Caedron, the Hyena Lord
+MapWillow	area
+MapWillow	arena	metadata/terrain/maps/willow/tiles/arena_flat.tdt
+MapWillow	arena	metadata/terrain/maps/willow/tiles/arena_flat2.tdt
+MapWillow	boss	metadata/monsters/bitterguy/bitterguybossmap	Connal, the Tormented
+MapWoodland	area
+MapWoodland	boss	metadata/monsters/swollenmiller/swollenmillerbossmapduo2_	Colm, the Rancorous
+MapWoodland	boss	metadata/monsters/swollenmiller/swollenmillerbossmapduo_	Murtagh, the Engorged
+Map_HildaCampsite	area
+PlayerAtlasHideout	area
+PlayerAtlasHideoutInert	area
+PrecursorVault	area
+RitualLeagueBoss	area
+RitualLeagueBoss	boss	metadata/monsters/voodooking/voodookingboss2map	The King in the Mists
+RitualLeagueBoss	boss	metadata/monsters/voodooking/voodookingboss3map	The King in the Mists
+RitualLeagueBoss	room_arena	metadata/terrain/woods/woods/azmerileague/features/arena_01.tdt
+RitualLeagueBoss	room_arena	metadata/terrain/woods/woods/azmerileague/features/arena_02.tdt
+TN_WorldMap	area

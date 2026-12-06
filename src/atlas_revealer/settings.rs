@@ -43,6 +43,7 @@ pub struct AtlasSettings {
     pub ritual_reward_filter: Vec<String>,
     pub ritual_weights: BTreeMap<String, i32>,
     pub ritual_font_scale: f32,
+    // Older profiles store this flag even though Atlas visibility is automatic now.
     pub controller_mode: bool,
     pub base_size: [f32; 2],
     pub nudge: [f32; 2],

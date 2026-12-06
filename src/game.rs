@@ -437,8 +437,12 @@ impl Game {
         #[cfg(feature = "diagnostics")]
         let mut scan = crate::bug_reports::EntityScan::default();
         let coop = settings.auto_coop && self.controller(session);
+        let encounters = self
+            .area(session)
+            .and_then(|area| crate::radar_encounters::for_area(&area.code));
         for (map, offset) in ENTITY_MAPS.into_iter().enumerate() {
-            if map != 0 && settings.hide_sleeping {
+            let only_bosses = map != 0 && settings.hide_sleeping;
+            if only_bosses && encounters.is_none() {
                 break;
             }
             let Some(head) = self.mem.pointer(session.area + offset) else {
@@ -487,6 +491,8 @@ impl Game {
                     entity,
                     grid,
                     map != 0,
+                    only_bosses,
+                    encounters,
                     coop.then_some(session.render),
                     #[cfg(feature = "diagnostics")]
                     &mut scan,
@@ -543,6 +549,9 @@ impl Game {
             })
             .collect();
         let mut points = Vec::new();
+        let encounters = crate::radar_encounters::for_area(area_code);
+        let mut arena_tiles = std::collections::BTreeSet::new();
+        let mut room_tiles = std::collections::BTreeSet::new();
         #[cfg(feature = "diagnostics")]
         let mut arena_candidates = std::collections::BTreeMap::new();
         for (index, tile) in tiles.iter().enumerate() {
@@ -570,6 +579,7 @@ impl Game {
             let key = stem.to_ascii_lowercase();
             let has = |words: &[&str]| words.iter().any(|word| key.contains(word));
             let arena = arena_anchors.get(&(lower.clone(), tile_x, tile_y)).copied();
+            let indexed_arena = encounters.is_some_and(|catalog| catalog.arena(&lower));
             let label = catalog
                 .get(&lower)
                 .and_then(|anchors| {
@@ -580,7 +590,9 @@ impl Game {
                 })
                 .map(|entry| entry.2);
             #[cfg(feature = "diagnostics")]
-            if (arena == Some("boss_arena") || has(&["boss", "arena", "stronghold"]))
+            if (indexed_arena
+                || arena == Some("boss_arena")
+                || has(&["boss", "arena", "stronghold"]))
                 && arena_candidates.len() < 64
             {
                 arena_candidates
@@ -588,6 +600,11 @@ impl Game {
                     .or_insert((cell, arena, label));
             }
             let mut style = None;
+            if encounters.is_some_and(|catalog| catalog.room_arena(&lower)) {
+                room_tiles.insert(index);
+            } else if indexed_arena {
+                arena_tiles.insert(index);
+            }
             let (kind, name) = if let Some(key) = arena {
                 style = Some(key.to_owned());
                 if key == "boss_arena" {
@@ -627,7 +644,8 @@ impl Game {
                 }
                 style = Some("stairs".to_owned());
                 (Kind::Landmark, "Stairs".to_owned())
-            } else if !catalog.contains_key(&lower)
+            } else if !indexed_arena
+                && !catalog.contains_key(&lower)
                 && tile_x == 0
                 && tile_y == 0
                 && has(&[
@@ -656,6 +674,60 @@ impl Game {
                 motion: None,
             });
         }
+        for component in arena_components(arena_tiles, cols, 1)
+            .into_iter()
+            // shortcut: join nearby room slots until runtime room instance IDs are available.
+            .chain(arena_components(room_tiles, cols, 4))
+        {
+            let cell = |index: usize| {
+                [
+                    (index % cols) * TILE_CELLS + 11,
+                    (index / cols) * TILE_CELLS + 11,
+                ]
+            };
+            if points.iter().any(|point| {
+                point.kind == Kind::BossArena
+                    && component
+                        .binary_search(
+                            &((point.position.y as usize / TILE_CELLS) * cols
+                                + point.position.x as usize / TILE_CELLS),
+                        )
+                        .is_ok()
+            }) {
+                continue;
+            }
+            let midpoint: [usize; 2] = std::array::from_fn(|axis| {
+                component
+                    .iter()
+                    .map(|&index| cell(index)[axis])
+                    .sum::<usize>()
+                    / component.len()
+            });
+            let Some((index, at)) = component
+                .iter()
+                .copied()
+                .map(|index| (index, cell(index)))
+                .filter(|&(_, [x, y])| {
+                    grid.walkable
+                        .get(y * grid.width + x)
+                        .is_some_and(|&v| v != 0)
+                })
+                .min_by_key(|&(_, [x, y])| {
+                    x.abs_diff(midpoint[0]).pow(2) + y.abs_diff(midpoint[1]).pow(2)
+                })
+            else {
+                continue;
+            };
+            points.push(Point {
+                id: index | (1 << 31),
+                position: grid.at(at),
+                kind: Kind::BossArena,
+                name: "Boss Arena".to_owned(),
+                style: Kind::BossArena.style().to_owned(),
+                sockets: None,
+                motion: None,
+            });
+        }
         #[cfg(feature = "diagnostics")]
         if self.is_current(session) {
             let tile_paths: std::collections::BTreeSet<_> =
@@ -679,12 +751,18 @@ impl Game {
         entity: usize,
         grid: &Grid,
         sleeping: bool,
+        only_bosses: bool,
+        encounters: Option<&crate::radar_encounters::Encounters>,
         tracked_render: Option<usize>,
         #[cfg(feature = "diagnostics")] scan: &mut crate::bug_reports::EntityScan,
     ) -> Option<Point> {
         let details = self.mem.pointer(entity + ENTITY_DETAILS)?;
         let path = self.mem.wstring(details + 8)?;
         let lower = path.to_ascii_lowercase();
+        let known_boss = encounters.and_then(|catalog| catalog.boss(&lower));
+        if only_bosses && known_boss.is_none() {
+            return None;
+        }
         let currency_bell = lower == "metadata/terrain/gallows/act4/4_8b/objects/bellexalted";
         let deshar_quest_corpse = lower == "metadata/chests/spirecorpsechest";
         let hushed_urn = lower == "metadata/terrain/gallows/act2/2_9/objects/trappedchest";
@@ -721,7 +799,7 @@ impl Game {
         ];
         let Some(components) = self.components(entity, &names) else {
             #[cfg(feature = "diagnostics")]
-            if boss_signal(&lower, "") {
+            if known_boss.is_some() || boss_signal(&lower, "") {
                 scan.candidate(
                     id,
                     &lower,
@@ -752,7 +830,7 @@ impl Game {
         ] = components
         else {
             #[cfg(feature = "diagnostics")]
-            if boss_signal(&lower, "") {
+            if known_boss.is_some() || boss_signal(&lower, "") {
                 scan.candidate(id, &lower, "", sleeping, None, "no_render", None);
             }
             return None;
@@ -831,9 +909,14 @@ impl Game {
             && npc.is_none()
             && positioned.is_some()
             && (life.is_some() || rarity.is_some());
-        let boss = monster && !friendly && boss_signal(&lower, &icon_name);
+        let boss =
+            monster && !friendly && (known_boss.is_some() || boss_signal(&lower, &icon_name));
         #[cfg(feature = "diagnostics")]
-        let candidate = boss_signal(&lower, &icon_name) || monster && rarity == Some(3);
+        let candidate =
+            known_boss.is_some() || boss_signal(&lower, &icon_name) || monster && rarity == Some(3);
+        if only_bosses && !boss {
+            return None;
+        }
         #[cfg(feature = "diagnostics")]
         let mut outcome = |reason, position: Option<Position>| {
             if candidate {
@@ -876,7 +959,8 @@ impl Game {
             return None;
         }
         let named = crate::poi::mechanic(&lower, &icon_name, &model, &mod_names);
-        let mut special = named;
+        let mut special =
+            named.filter(|(style, _)| !boss || known_boss.is_none() || *style == "delirium_boss");
         let kind = if lower.contains("waypoint") {
             Kind::Waypoint
         } else if lower.contains("checkpoint") {
@@ -965,6 +1049,9 @@ impl Game {
         #[cfg(feature = "diagnostics")]
         outcome(kind.style(), Some(position));
         let name = match kind {
+            Kind::Boss => known_boss
+                .map(str::to_owned)
+                .unwrap_or_else(|| readable(path.rsplit('/').next().unwrap_or(&path))),
             Kind::Waypoint => "Waypoint".to_owned(),
             Kind::Checkpoint => "Checkpoint".to_owned(),
             Kind::Exit => "Area exit".to_owned(),
@@ -1092,6 +1179,33 @@ impl Game {
         }
         Some(result)
     }
+}
+
+fn arena_components(
+    mut tiles: std::collections::BTreeSet<usize>,
+    cols: usize,
+    gap: usize,
+) -> Vec<Vec<usize>> {
+    let mut groups = Vec::new();
+    while let Some(first) = tiles.pop_first() {
+        let mut group = vec![first];
+        let mut cursor = 0;
+        while let Some(&cell) = group.get(cursor) {
+            cursor += 1;
+            let col = cell % cols;
+            let row = cell / cols;
+            for y in row.saturating_sub(gap)..=row + gap {
+                for x in col.saturating_sub(gap)..=(col + gap).min(cols - 1) {
+                    if (gap > 1 || x == col || y == row) && tiles.remove(&(y * cols + x)) {
+                        group.push(y * cols + x);
+                    }
+                }
+            }
+        }
+        group.sort_unstable();
+        groups.push(group);
+    }
+    groups
 }
 
 fn tile_anchor(tile: &[u8; TILE_STRIDE]) -> (u8, u8) {
@@ -1574,5 +1688,13 @@ mod tests {
             "metadata/monsters/chawmongrel/chawmongrelleashboss@82",
             "mapboss"
         ));
+    }
+
+    #[test]
+    fn arena_cells_group_by_world_adjacency_without_wrapping_rows() {
+        let groups = super::arena_components([3, 4, 5, 9, 15].into_iter().collect(), 4, 1);
+        assert_eq!(groups, vec![vec![3], vec![4, 5, 9], vec![15]]);
+        let rooms = super::arena_components([0, 4, 88, 192].into_iter().collect(), 21, 4);
+        assert_eq!(rooms, vec![vec![0, 4, 88], vec![192]]);
     }
 }

@@ -52,6 +52,8 @@ const SETTINGS_ALTERNATE: usize = 6;
 const TOGGLE_RADAR: usize = 7;
 #[cfg(feature = "diagnostics")]
 const BUG_REPORT: usize = 8;
+#[cfg(feature = "diagnostics")]
+const RUN_MARK: usize = 9;
 const TRAY_ENGLISH: isize = 1;
 const TRAY_RADAR_PAUSED: isize = 2;
 
@@ -97,6 +99,8 @@ pub struct Actions {
     pub toggle_radar: bool,
     #[cfg(feature = "diagnostics")]
     pub bug_report: bool,
+    #[cfg(feature = "diagnostics")]
+    pub run_mark: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -247,14 +251,28 @@ impl Overlay {
                         serde_json::json!("Ctrl+Shift+F9 unavailable"),
                     );
                 }
+                if RegisterHotKey(
+                    self.window,
+                    RUN_MARK as i32,
+                    MOD_NOREPEAT,
+                    u32::from(VK_F1) + 8,
+                ) == 0
+                {
+                    eprintln!("F9 run marker unavailable");
+                    crate::bug_reports::event("hotkey_error", serde_json::json!("F9 unavailable"));
+                }
             } else {
                 UnregisterHotKey(self.window, BUG_REPORT as i32);
+                UnregisterHotKey(self.window, RUN_MARK as i32);
             }
         }
     }
 
     pub fn set_input_active(&mut self, active: bool, hotkey: &str) -> Option<bool> {
-        let binding = if active { parse_hotkey(hotkey) } else { None };
+        let requested = if active { parse_hotkey(hotkey) } else { None };
+        let binding = requested;
+        #[cfg(feature = "diagnostics")]
+        let binding = binding.filter(|binding| *binding != (0, u32::from(VK_F1) + 8));
         unsafe {
             if active != self.input_active {
                 if active {
@@ -295,7 +313,7 @@ impl Overlay {
                 }
             }
         }
-        binding.map(|requested| {
+        requested.map(|requested| {
             self.registered_hotkey.is_some() && self.last_working_hotkey == Some(requested)
         })
     }
@@ -323,6 +341,8 @@ impl Overlay {
                     (WM_COMMAND, TOGGLE_RADAR) => actions.toggle_radar = !actions.toggle_radar,
                     #[cfg(feature = "diagnostics")]
                     (WM_COMMAND | WM_HOTKEY, BUG_REPORT) => actions.bug_report = true,
+                    #[cfg(feature = "diagnostics")]
+                    (WM_HOTKEY, RUN_MARK) => actions.run_mark = true,
                     _ => {
                         TranslateMessage(&message);
                         DispatchMessageW(&message);
