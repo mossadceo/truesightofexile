@@ -28,6 +28,7 @@ const TRANSPARENT_PIXEL: u32 = rgb(1, 0, 1);
 const CONTOUR_CORE: u32 = rgb(147, 169, 184);
 
 mod atlas_surface;
+mod contour_layer;
 
 const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
     red as u32 | (green as u32) << 8 | (blue as u32) << 16
@@ -36,6 +37,10 @@ const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
 pub struct Overlay {
     window: HWND,
     surface: Option<Surface>,
+    contour_layer: Option<contour_layer::ContourLayer>,
+    split_enabled: bool,
+    #[cfg(feature = "diagnostics")]
+    dynamic_bounds: Option<(Bounds, [i32; 2])>,
     input_active: bool,
     requested_hotkey: Option<(u32, u32)>,
     last_working_hotkey: Option<(u32, u32)>,
@@ -220,6 +225,10 @@ impl Overlay {
             Ok(Self {
                 window,
                 surface: None,
+                contour_layer: None,
+                split_enabled: std::env::var_os("TSOE_LEGACY_RADAR").is_none(),
+                #[cfg(feature = "diagnostics")]
+                dynamic_bounds: None,
                 input_active: false,
                 requested_hotkey: None,
                 last_working_hotkey: None,
@@ -361,33 +370,70 @@ impl Overlay {
     }
 
     pub fn hide(&self) {
+        self.hide_contour();
         unsafe { ShowWindow(self.window, SW_HIDE) };
+    }
+
+    fn hide_contour(&self) {
+        if let Some(layer) = &self.contour_layer {
+            layer.hide();
+        }
     }
 
     #[cfg(feature = "diagnostics")]
     pub fn report_window(&self, game: HWND, bounds: Bounds) -> ReportWindow {
         let overlay = self.surface.as_ref().and_then(|surface| {
             let mut rect: RECT = unsafe { mem::zeroed() };
-            if surface.size != (bounds.width, bounds.height)
-                || unsafe {
-                    IsWindowVisible(self.window) == 0 || GetWindowRect(self.window, &mut rect) == 0
-                }
-                || (rect.left, rect.top) != (bounds.x, bounds.y)
+            if unsafe {
+                IsWindowVisible(self.window) == 0 || GetWindowRect(self.window, &mut rect) == 0
+            } {
+                return None;
+            }
+            let actual = Bounds {
+                x: rect.left,
+                y: rect.top,
+                width: rect.right - rect.left,
+                height: rect.bottom - rect.top,
+            };
+            let (expected, [source_x, source_y]) = self.dynamic_bounds.unwrap_or((
+                Bounds {
+                    width: surface.size.0,
+                    height: surface.size.1,
+                    ..actual
+                },
+                [0, 0],
+            ));
+            if actual != expected
+                || actual.x < bounds.x
+                || actual.y < bounds.y
+                || rect.right > bounds.x + bounds.width
+                || rect.bottom > bounds.y + bounds.height
             {
                 return None;
             }
             let (width, height) = report_size(bounds);
-            let pixels = unsafe {
-                std::slice::from_raw_parts(
-                    surface.pixels.cast::<[u8; 4]>(),
-                    bounds.width as usize * bounds.height as usize,
-                )
-            };
+            let contour = self.contour_layer.as_ref().filter(|layer| layer.visible());
             let mut scaled = Vec::with_capacity(width as usize * height as usize);
-            for y in 0..height as usize {
-                let row = y * bounds.height as usize / height as usize * bounds.width as usize;
-                for x in 0..width as usize {
-                    scaled.push(pixels[row + x * bounds.width as usize / width as usize]);
+            for y in 0..height {
+                let sy = bounds.y + y * bounds.height / height;
+                for x in 0..width {
+                    let sx = bounds.x + x * bounds.width / width;
+                    let mut above = if (actual.x..rect.right).contains(&sx)
+                        && (actual.y..rect.bottom).contains(&sy)
+                    {
+                        surface.pixel(sx - actual.x + source_x, sy - actual.y + source_y)
+                    } else {
+                        [0; 4]
+                    };
+                    if let Some(contour) = contour {
+                        let alpha = u16::from(above[3]);
+                        for (out, terrain) in above.iter_mut().zip(contour.pixel(sx, sy)) {
+                            *out = out.saturating_add(
+                                ((u16::from(terrain) * (255 - alpha) + 127) / 255) as u8,
+                            );
+                        }
+                    }
+                    scaled.push(above);
                 }
             }
             Some(scaled)
@@ -400,9 +446,49 @@ impl Overlay {
         }
     }
 
-    pub fn draw(&mut self, bounds: Bounds, frame: Frame<'_>) -> io::Result<()> {
-        self.present(bounds, false, |surface| {
-            surface.draw(frame);
+    pub fn draw(
+        &mut self,
+        bounds: Bounds,
+        frame: Frame<'_>,
+        contour: &std::sync::Arc<[[Position; 2]]>,
+    ) -> io::Result<()> {
+        if self.split_enabled && frame.view.large && frame.settings.contour && !contour.is_empty() {
+            match self.draw_split(bounds, &frame, contour) {
+                Ok(()) => return Ok(()),
+                Err(_) => {
+                    self.contour_layer = None;
+                    self.split_enabled = false;
+                }
+            }
+        }
+        self.hide_contour();
+        self.draw_combined(bounds, frame)
+    }
+
+    fn draw_combined(&mut self, mut bounds: Bounds, frame: Frame<'_>) -> io::Result<()> {
+        let mut origin = [0, 0];
+        // UpdateLayeredWindow copies the entire bitmap, including transparent pixels.
+        let settings = frame.settings;
+        if !frame.view.large
+            || (settings.poi_in_clip && (!settings.contour || settings.contour_in_clip))
+        {
+            let [l, t, r, b] = frame.view.clip;
+            let (x, y) = (l.max(0), t.max(0));
+            let (w, h) = (r.min(bounds.width) - x, b.min(bounds.height) - y);
+            if w <= 0 || h <= 0 {
+                self.hide();
+                return Ok(());
+            }
+            bounds = Bounds {
+                x: bounds.x + x,
+                y: bounds.y + y,
+                width: w,
+                height: h,
+            };
+            origin = [x, y];
+        }
+        self.present(bounds, false, frame.view.large, |surface| {
+            surface.draw(frame, origin, false);
             Ok(())
         })
     }
@@ -412,15 +498,21 @@ impl Overlay {
         bounds: Bounds,
         frame: &crate::atlas_revealer::Frame,
     ) -> io::Result<()> {
-        self.present(bounds, true, |surface| surface.draw_atlas(frame))
+        self.hide_contour();
+        self.present(bounds, true, false, |surface| surface.draw_atlas(frame))
     }
 
     fn present(
         &mut self,
         bounds: Bounds,
         _atlas: bool,
-        draw: impl FnOnce(&Surface) -> io::Result<()>,
+        partial_updates: bool,
+        draw: impl FnOnce(&mut Surface) -> io::Result<()>,
     ) -> io::Result<()> {
+        #[cfg(feature = "diagnostics")]
+        {
+            self.dynamic_bounds = None;
+        }
         if self
             .surface
             .as_ref()
@@ -428,8 +520,9 @@ impl Overlay {
         {
             self.surface = Some(Surface::new(bounds.width, bounds.height)?);
         }
-        let surface = self.surface.as_ref().unwrap();
+        let surface = self.surface.as_mut().unwrap();
         draw(surface)?;
+        let content = partial_updates.then(|| surface.content_rect());
         let position = POINT {
             x: bounds.x,
             y: bounds.y,
@@ -448,21 +541,47 @@ impl Overlay {
         #[cfg(feature = "diagnostics")]
         let _perf = _atlas.then(|| crate::atlas_revealer::perf::scope("present"));
         unsafe {
-            if UpdateLayeredWindow(
-                self.window,
-                ptr::null_mut(),
-                &position,
-                &size,
-                surface.dc,
-                &origin,
-                0,
-                &blend,
-                ULW_ALPHA,
-            ) == 0
+            let visible = IsWindowVisible(self.window) != 0;
+            // Include the previous content so moving shapes leave no stale pixels.
+            let partial = visible
+                && surface
+                    .presented_content
+                    .zip(content)
+                    .is_some_and(|(previous, current)| {
+                        let dirty = union_rect(previous, current);
+                        UpdateLayeredWindowIndirect(
+                            self.window,
+                            &UPDATELAYEREDWINDOWINFO {
+                                cbSize: mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                                hdcDst: ptr::null_mut(),
+                                pptDst: &position,
+                                psize: &size,
+                                hdcSrc: surface.dc,
+                                pptSrc: &origin,
+                                crKey: 0,
+                                pblend: &blend,
+                                dwFlags: ULW_ALPHA | ULW_EX_NORESIZE,
+                                prcDirty: &dirty,
+                            },
+                        ) != 0
+                    });
+            if !partial
+                && UpdateLayeredWindow(
+                    self.window,
+                    ptr::null_mut(),
+                    &position,
+                    &size,
+                    surface.dc,
+                    &origin,
+                    0,
+                    &blend,
+                    ULW_ALPHA,
+                ) == 0
             {
                 return Err(io::Error::last_os_error());
             }
-            if IsWindowVisible(self.window) == 0 {
+            surface.presented_content = content;
+            if !visible {
                 ShowWindow(self.window, SW_SHOWNOACTIVATE);
             }
         }
@@ -653,6 +772,7 @@ impl ReportWindow {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Frame<'a> {
     pub player: Position,
     pub view: View,
@@ -682,9 +802,27 @@ struct Surface {
     font_resource: HANDLE,
     font: HFONT,
     atlas_text: std::cell::RefCell<atlas_surface::AtlasText>,
+    segments: Vec<POINT>,
+    lengths: Vec<u32>,
+    presented_content: Option<RECT>,
 }
 
 impl Surface {
+    #[cfg(feature = "diagnostics")]
+    fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
+        if !(0..self.size.0).contains(&x) || !(0..self.size.1).contains(&y) {
+            return [0; 4];
+        }
+        let index = y as usize * self.size.0 as usize + x as usize;
+        unsafe { *self.pixels.cast::<[u8; 4]>().add(index) }
+    }
+
+    fn content_rect(&self) -> RECT {
+        let (width, height) = (self.size.0 as usize, self.size.1 as usize);
+        let pixels = unsafe { std::slice::from_raw_parts(self.pixels, width * height * 4) };
+        content_rect(pixels, width, height, false)
+    }
+
     fn new(width: i32, height: i32) -> io::Result<Self> {
         unsafe {
             let screen = GetDC(ptr::null_mut());
@@ -757,19 +895,22 @@ impl Surface {
                 font_resource,
                 font,
                 atlas_text: Default::default(),
+                segments: Vec::new(),
+                lengths: Vec::new(),
+                presented_content: None,
             })
         }
     }
 
-    fn draw(&self, frame: Frame<'_>) {
+    fn draw(&mut self, frame: Frame<'_>, [ox, oy]: [i32; 2], compact: bool) -> RECT {
         let [left, top, right, bottom] = frame.view.clip;
+        let full = [ox, oy, ox + self.size.0, oy + self.size.1];
         let clip = [
-            left.clamp(0, self.size.0),
-            top.clamp(0, self.size.1),
-            right.clamp(0, self.size.0),
-            bottom.clamp(0, self.size.1),
+            left.clamp(ox, full[2]),
+            top.clamp(oy, full[3]),
+            right.clamp(ox, full[2]),
+            bottom.clamp(oy, full[3]),
         ];
-        let full = [0, 0, self.size.0, self.size.1];
         let poi_clip = if frame.view.large && !frame.settings.poi_in_clip {
             full
         } else {
@@ -793,12 +934,15 @@ impl Surface {
             FillRect(self.dc, &bounds, fill);
             DeleteObject(fill);
             let save = SaveDC(self.dc);
+            // Keep projection, rounding and label collisions in game coordinates.
+            SetViewportOrgEx(self.dc, -ox, -oy, ptr::null_mut());
             SetBkMode(self.dc, TRANSPARENT as i32);
             if !self.font.is_null() {
                 SelectObject(self.dc, self.font);
             }
 
-            let mut segments = Vec::new();
+            let segments = &mut self.segments;
+            segments.clear();
             let contour_layer = SaveDC(self.dc);
             let [left, top, right, bottom] = contour_clip;
             IntersectClipRect(self.dc, left, top, right, bottom);
@@ -814,7 +958,8 @@ impl Surface {
                 }
             }
             if !segments.is_empty() {
-                let lengths = vec![2; segments.len() / 2];
+                let lengths = &mut self.lengths;
+                lengths.resize(segments.len() / 2, 2);
                 // The one-pixel pen avoids GDI widening every terrain segment.
                 let pen = CreatePen(PS_SOLID, 1, CONTOUR_CORE);
                 let old = SelectObject(self.dc, pen);
@@ -944,7 +1089,40 @@ impl Surface {
                 self.pixels,
                 self.size.0 as usize * self.size.1 as usize * 4,
             );
-            normalize_gdi_alpha(pixels);
+            let content = if compact {
+                let mut content =
+                    content_rect(pixels, self.size.0 as usize, self.size.1 as usize, true);
+                for (at, _, side) in &sprites {
+                    let x = at.x - side / 2;
+                    let y = at.y - side / 2;
+                    let sprite = RECT {
+                        left: x.max(left) - ox,
+                        top: y.max(top) - oy,
+                        right: (x + side).min(right) - ox,
+                        bottom: (y + side).min(bottom) - oy,
+                    };
+                    if sprite.left < sprite.right && sprite.top < sprite.bottom {
+                        content = if content.right == 0 {
+                            sprite
+                        } else {
+                            union_rect(content, sprite)
+                        };
+                    }
+                }
+                if content.right == 0 {
+                    content.right = 1;
+                    content.bottom = 1;
+                }
+                for row in content.top as usize..content.bottom as usize {
+                    let start = (row * self.size.0 as usize + content.left as usize) * 4;
+                    let bytes = (content.right - content.left) as usize * 4;
+                    normalize_gdi_alpha(&mut pixels[start..start + bytes]);
+                }
+                content
+            } else {
+                normalize_gdi_alpha(pixels);
+                bounds
+            };
             if let Some(atlas) = frame.atlas {
                 for (at, cell, side) in sprites.into_iter().rev() {
                     let x = at.x - side / 2;
@@ -957,14 +1135,16 @@ impl Surface {
                                 ((row - y) * 64 / side) as usize,
                             );
                             if source[3] != 0 {
-                                let index =
-                                    (row as usize * self.size.0 as usize + col as usize) * 4;
+                                let index = ((row - oy) as usize * self.size.0 as usize
+                                    + (col - ox) as usize)
+                                    * 4;
                                 blend(&mut pixels[index..index + 4], source);
                             }
                         }
                     }
                 }
             }
+            content
         }
     }
 
@@ -1081,10 +1261,73 @@ fn normalize_gdi_alpha(pixels: &mut [u8]) {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         let color = u32::from_le_bytes(*pixel) & 0x00ff_ffff;
         *pixel = match color {
-            TRANSPARENT_PIXEL => [0; 4],
-            CORE => [126, 116, 100, 174],
-            _ => (color | 0xff00_0000).to_le_bytes(),
+            TRANSPARENT_PIXEL => 0,
+            CORE => u32::from_le_bytes([126, 116, 100, 174]),
+            _ => color | 0xff00_0000,
+        }
+        .to_le_bytes();
+    }
+}
+
+fn union_rect(a: RECT, b: RECT) -> RECT {
+    RECT {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+fn content_rect(pixels: &[u8], width: usize, height: usize, gdi: bool) -> RECT {
+    const BLOCK: usize = 128;
+    let nonempty = |bytes: &[u8]| {
+        bytes
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .any(|block| *block != [0; 16])
+    };
+    let (mut left, mut top) = (width, height);
+    let (mut right, mut bottom) = (0, 0);
+    for (y, row) in pixels.chunks_exact(width * 4).enumerate() {
+        let blocks = row.chunks(BLOCK * 4);
+        let contains_content =
+            |block: &[u8]| {
+                if gdi {
+                    const RGB: u128 = 0x00ff_ffff_00ff_ffff_00ff_ffff_00ff_ffff;
+                    const CLEAR: u128 = 0x0001_0001_0001_0001_0001_0001_0001_0001;
+                    let (words, tail) = block.as_chunks::<16>();
+                    words
+                        .iter()
+                        .any(|word| u128::from_le_bytes(*word) & RGB != CLEAR)
+                        || tail.as_chunks::<4>().0.iter().any(|word| {
+                            u32::from_le_bytes(*word) & 0x00ff_ffff != TRANSPARENT_PIXEL
+                        })
+                } else {
+                    nonempty(block) || block[block.len() / 16 * 16..].iter().any(|&byte| byte != 0)
+                }
+            };
+        if let Some(first) = blocks.clone().position(contains_content) {
+            let trailing = blocks.rev().position(contains_content).unwrap();
+            left = left.min(first * BLOCK);
+            right = right.max((width.div_ceil(BLOCK) - trailing) * BLOCK);
+            top = top.min(y);
+            bottom = y + 1;
+        }
+    }
+    if bottom == 0 {
+        return RECT {
+            left: 0,
+            top: 0,
+            right: i32::from(!gdi),
+            bottom: i32::from(!gdi),
         };
+    }
+    RECT {
+        left: left as i32,
+        top: (top / BLOCK * BLOCK) as i32,
+        right: right.min(width) as i32,
+        bottom: (bottom.div_ceil(BLOCK) * BLOCK).min(height) as i32,
     }
 }
 
@@ -1212,8 +1455,42 @@ mod tests {
     }
 
     #[test]
+    fn partial_updates_cover_old_content_and_pixels_at_the_bitmap_edge() {
+        let (width, height) = (263, 137);
+        let mut pixels = vec![0; width * height * 4];
+        let coordinates = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        let first = (2 * width + 131) * 4 + 3;
+        pixels[first] = 174;
+        let previous = content_rect(&pixels, width, height, false);
+        assert_eq!(coordinates(previous), [128, 0, 256, 128]);
+        pixels[first] = 0;
+        *pixels.last_mut().unwrap() = 255;
+        let current = content_rect(&pixels, width, height, false);
+        assert_eq!(coordinates(current), [256, 128, 263, 137]);
+        assert_eq!(
+            coordinates(union_rect(previous, current)),
+            [128, 0, 263, 137]
+        );
+        pixels.fill(0);
+        let empty = content_rect(&pixels, width, height, false);
+        assert_eq!(coordinates(union_rect(current, empty)), [0, 0, 263, 137]);
+    }
+
+    #[test]
+    fn compact_bounds_ignore_gdi_clear_pixels_and_keep_black_at_the_right_edge() {
+        let mut pixels = [1, 0, 1, 255].repeat(129);
+        assert_eq!(content_rect(&pixels, 129, 1, true).right, 0);
+        pixels[128 * 4..].fill(0);
+        let visible = content_rect(&pixels, 129, 1, true);
+        assert_eq!(
+            [visible.left, visible.top, visible.right, visible.bottom],
+            [128, 0, 129, 1]
+        );
+    }
+
+    #[test]
     fn stale_clip_cannot_draw_outside_a_shrunk_surface() {
-        let surface = Surface::new(32, 32).unwrap();
+        let mut surface = Surface::new(32, 32).unwrap();
         let path = std::env::temp_dir().join(format!(
             "truesightofexile-sprite-{}.png",
             std::process::id()
@@ -1233,29 +1510,94 @@ mod tests {
             y: 0.0,
             z: 0.0,
         };
-        surface.draw(Frame {
-            player,
-            view: View {
-                clip: [0, 0, 128, 128],
-                center: [80.0, 80.0],
-                scale: 1.0,
-                large: true,
-                icon_scale: 1.0,
+        surface.draw(
+            Frame {
+                player,
+                view: View {
+                    clip: [0, 0, 128, 128],
+                    center: [80.0, 80.0],
+                    scale: 1.0,
+                    large: true,
+                    icon_scale: 1.0,
+                },
+                contour: &[],
+                points: &[Point::fixture(1, player, Kind::Quest)],
+                routes: &[],
+                selected: None,
+                atlas: Some(&atlas),
+                settings: &settings,
+                reached_sockets: &Default::default(),
+                reached: &Default::default(),
             },
-            contour: &[],
-            points: &[Point::fixture(1, player, Kind::Quest)],
-            routes: &[],
-            selected: None,
-            atlas: Some(&atlas),
-            settings: &settings,
-            reached_sockets: &Default::default(),
-            reached: &Default::default(),
-        });
+            [0, 0],
+            false,
+        );
         let pixels = unsafe { std::slice::from_raw_parts(surface.pixels, 32 * 32 * 4) };
         assert!(pixels.iter().all(|&channel| channel == 0));
     }
 
-    fn message_window() -> Overlay {
+    #[test]
+    fn minimap_crops_the_window_and_large_map_restores_it() {
+        let mut overlay = message_window();
+        unsafe {
+            SetWindowLongPtrW(overlay.window, GWL_EXSTYLE, WS_EX_LAYERED as isize);
+        }
+        let bounds = Bounds {
+            x: -12000,
+            y: -12000,
+            width: 320,
+            height: 180,
+        };
+        let player = Position {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+        };
+        let mut settings = Settings::default();
+        settings.contour = true;
+        settings.contour_in_clip = false;
+        let contour = [[player, Position { x: 20., ..player }]];
+        for large in [false, true, false] {
+            overlay
+                .draw_combined(
+                    bounds,
+                    Frame {
+                        player,
+                        view: View {
+                            clip: [200, 20, 300, 120],
+                            center: [250., 70.],
+                            scale: 1.,
+                            large,
+                            icon_scale: 1.,
+                        },
+                        contour: &contour,
+                        points: &[],
+                        routes: &[],
+                        selected: None,
+                        atlas: None,
+                        settings: &settings,
+                        reached_sockets: &Default::default(),
+                        reached: &Default::default(),
+                    },
+                )
+                .unwrap();
+            let surface = overlay.surface.as_ref().unwrap();
+            assert_eq!(surface.size, if large { (320, 180) } else { (100, 100) });
+            let index = if large { 70 * 320 + 250 } else { 50 * 100 + 50 };
+            assert_eq!(unsafe { *surface.pixels.add(index * 4 + 3) }, 174);
+            #[cfg(feature = "diagnostics")]
+            {
+                let pixels = overlay
+                    .report_window(overlay.window, bounds)
+                    .overlay
+                    .unwrap();
+                assert_eq!(pixels[70 * 320 + 250][3], 174);
+                assert_eq!(pixels[0], [0; 4]);
+            }
+        }
+    }
+
+    pub(super) fn message_window() -> Overlay {
         let window = unsafe {
             CreateWindowExW(
                 0,
@@ -1276,6 +1618,10 @@ mod tests {
         Overlay {
             window,
             surface: None,
+            contour_layer: None,
+            split_enabled: false,
+            #[cfg(feature = "diagnostics")]
+            dynamic_bounds: None,
             input_active: true,
             requested_hotkey: None,
             last_working_hotkey: None,

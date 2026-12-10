@@ -599,12 +599,13 @@ fn run_radar(
                     reached: &memory.reached,
                 },
                 updated || points_changed,
+                &scene.contour,
             ))
         });
-        if let Some((bounds, frame, updated)) = frame {
+        if let Some((bounds, frame, updated, contour)) = frame {
             let fingerprint = (bounds, frame.player, frame.view, frame.selected);
             if updated || last_frame != Some(fingerprint) {
-                overlay.draw(bounds, frame)?;
+                overlay.draw(bounds, frame, contour)?;
                 last_frame = Some(fingerprint);
             }
         } else {
@@ -657,7 +658,7 @@ struct Scene {
     session: Session,
     grid: Arc<Grid>,
     tiles_ready: bool,
-    contour: Vec<[Position; 2]>,
+    contour: Arc<[[Position; 2]]>,
     landmarks: Vec<Point>,
     points: Vec<Point>,
     doors: HashSet<[usize; 2]>,
@@ -668,6 +669,7 @@ struct Scene {
     scan_options: (bool, bool),
     motion_cursor: usize,
     job: Option<mpsc::Receiver<RouteBatch>>,
+    search: RouteSearch,
     last_job: Option<Instant>,
     last_full: Option<Instant>,
     cached: HashMap<usize, (Position, Vec<[usize; 2]>)>,
@@ -696,7 +698,7 @@ fn area_memory(areas: &mut VecDeque<(u32, Remembered)>, hash: u32) -> &mut Remem
 }
 
 struct RouteBatch {
-    complete: bool,
+    finished_search: Option<RouteSearch>,
     selected: Option<usize>,
     routes: Vec<Route>,
     cached: HashMap<usize, (Position, Vec<[usize; 2]>)>,
@@ -749,6 +751,7 @@ impl Scene {
             scan_options: (settings.hide_sleeping, settings.auto_coop),
             motion_cursor: 0,
             job: None,
+            search: RouteSearch::default(),
             last_job: None,
             last_full: None,
             cached: HashMap::new(),
@@ -965,11 +968,13 @@ impl Scene {
         if let Some(job) = &self.job {
             match job.try_recv() {
                 Ok(batch) => {
-                    if batch.complete {
+                    let complete = batch.finished_search.is_some();
+                    if let Some(search) = batch.finished_search {
+                        self.search = search;
                         self.job = None;
                     }
                     if batch.selected == self.selected && self.last_job.is_some() {
-                        if batch.complete {
+                        if complete {
                             updated = self.routes != batch.routes;
                             self.cached = batch.cached;
                             self.routes = batch.routes;
@@ -979,7 +984,7 @@ impl Scene {
                             updated = true;
                         }
                     }
-                    if !batch.complete {
+                    if !complete {
                         return updated;
                     }
                 }
@@ -1051,20 +1056,20 @@ impl Scene {
         let cached = if full {
             HashMap::new()
         } else {
-            self.cached.clone()
+            std::mem::take(&mut self.cached)
         };
+        let mut search = std::mem::take(&mut self.search);
         let options = options.clone();
         let budget = Duration::from_millis(options.interval_ms.clamp(80, 160));
         let (sender, job) = mpsc::channel();
         self.job = Some(job);
         std::thread::spawn(move || {
             let mut batch = RouteBatch {
-                complete: true,
+                finished_search: None,
                 selected,
                 routes: Vec::new(),
                 cached: HashMap::new(),
             };
-            let mut search = RouteSearch::default();
             let count = targets.len();
             for (id, target, color, chosen) in targets {
                 let share = if count == 1 {
@@ -1120,7 +1125,7 @@ impl Scene {
                     && count > 1
                     && sender
                         .send(RouteBatch {
-                            complete: false,
+                            finished_search: None,
                             selected,
                             routes: batch.routes.clone(),
                             cached: HashMap::new(),
@@ -1130,6 +1135,7 @@ impl Scene {
                     return;
                 }
             }
+            batch.finished_search = Some(search);
             let _ = sender.send(batch);
         });
         updated
@@ -1184,7 +1190,7 @@ mod tests {
                 sub_heights: vec![],
             }),
             tiles_ready: true,
-            contour: vec![],
+            contour: Arc::from([]),
             landmarks: vec![],
             points: vec![
                 Point::fixture(1, position(20.0), Kind::Quest),
@@ -1199,6 +1205,7 @@ mod tests {
             scan_options: (false, true),
             motion_cursor: 0,
             job: None,
+            search: RouteSearch::default(),
             last_job: None,
             last_full: None,
             cached: HashMap::new(),
@@ -1271,12 +1278,12 @@ mod tests {
             let job = scene.job.take().unwrap();
             let mut batch = job.recv_timeout(Duration::from_secs(1)).unwrap();
             if selected && multiple {
-                assert!(!batch.complete);
+                assert!(batch.finished_search.is_none());
                 assert_eq!(batch.routes.len(), 1);
                 assert_eq!(batch.routes[0].id, 2);
                 batch = job.recv_timeout(Duration::from_secs(1)).unwrap();
             }
-            assert!(batch.complete);
+            scene.search = batch.finished_search.unwrap();
             let actual: Vec<_> = batch
                 .routes
                 .iter()

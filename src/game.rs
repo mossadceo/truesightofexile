@@ -764,6 +764,8 @@ impl Game {
             return None;
         }
         let currency_bell = lower == "metadata/terrain/gallows/act4/4_8b/objects/bellexalted";
+        let first_skill_gem_chest =
+            lower.split('@').next() == Some("metadata/chests/gallowstutorialchest1");
         let deshar_quest_corpse = lower == "metadata/chests/spirecorpsechest";
         let hushed_urn = lower == "metadata/terrain/gallows/act2/2_9/objects/trappedchest";
         let dryadic_ritual = lower.split('@').next()
@@ -970,6 +972,7 @@ impl Game {
             || lower.contains("obeliskofrust")
             || lower.contains("treeofsouls")
             || currency_bell
+            || first_skill_gem_chest
             || deshar_quest_corpse
             || hushed_urn
             || dryadic_ritual
@@ -1056,6 +1059,7 @@ impl Game {
             Kind::Checkpoint => "Checkpoint".to_owned(),
             Kind::Exit => "Area exit".to_owned(),
             Kind::Quest if currency_bell => "Bell - Currency".to_owned(),
+            Kind::Quest if first_skill_gem_chest => "First Skill Gem".to_owned(),
             Kind::Quest if deshar_quest_corpse => "Quest Corpse (+2 Passive Points)".to_owned(),
             Kind::Quest if hushed_urn => "Shifting Vases (Hushed Urn)".to_owned(),
             Kind::Quest if dryadic_ritual => "Dryadic Ritual (Support gem)".to_owned(),

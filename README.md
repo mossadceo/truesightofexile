@@ -37,6 +37,8 @@ rustup toolchain install stable-x86_64-pc-windows-msvc
 
 Release is the default for `.\build.ps1`. It builds with optimizations and strips debug symbols. DEV enables diagnostics and keeps source line information for the application in Cargo's `target/` directory. DEV dependencies are built without debug information to reduce cache size. Both use the same Radar and Atlas Revealer code. Quit from the tray before replacing a running executable, and run only one copy at a time.
 
+The large map moves cached terrain contours in a separate window. Radar switches to the combined renderer if the layered windows cannot be updated. To force the combined renderer for one launch, set `$env:TSOE_LEGACY_RADAR = '1'` in PowerShell before starting TrueSight.
+
 Both builds verify bundled assets at startup. When intentionally editing a bundled asset, update its SHA-256 in `src/resources.rs` and run the resource tests. Hash text assets with LF line endings and binary assets as-is.
 
 Keep temporary captures and QA output under `target/diagnostics/`. After testing, reclaim disk space by removing `target/debug/`, `target/release/`, and `target/x86_64-pc-windows-msvc/`. Keep `target/diagnostics/` if it holds profiles or tools you still need, and keep the SDK and compiler outside the repository.
