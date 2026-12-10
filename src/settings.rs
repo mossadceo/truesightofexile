@@ -237,6 +237,29 @@ impl Settings {
         custom.atlas_revealer.groups.retain(|group| {
             group.kind != crate::atlas_revealer::settings::GroupKind::PlayerHideouts
         });
+        for group in &mut custom.atlas_revealer.groups {
+            if group.kind != crate::atlas_revealer::settings::GroupKind::Named {
+                continue;
+            }
+            let targets = match group.name.as_str() {
+                "Abyss" => "Abyssal Depths",
+                "Quests" => {
+                    for name in [
+                        "The Matriarch Halls",
+                        "The Patriarch Halls",
+                        "Corrupted Nexus",
+                        "Notable Location",
+                    ] {
+                        group.stock.remove(name);
+                    }
+                    crate::atlas_revealer::settings::QUEST_TARGETS
+                }
+                _ => continue,
+            };
+            for name in targets.split('|') {
+                group.stock.entry(name.into()).or_insert(true);
+            }
+        }
 
         custom.atlas_revealer.hideout_reward_filter.clear();
         custom.seed_route_presets();
@@ -416,6 +439,39 @@ mod tests {
         let loaded =
             Settings::from_profile(json!({"atlas_revealer": {"groups": migrated}})).unwrap();
         assert_eq!(loaded.atlas_revealer.groups, migrated);
+    }
+
+    #[test]
+    fn legacy_quest_category_gains_targets_and_preserves_existing_choices() {
+        let mut groups = Settings::default().atlas_revealer.groups;
+        let quests = groups
+            .iter_mut()
+            .find(|group| group.name == "Quests")
+            .unwrap();
+        quests.stock.clear();
+        quests.stock.insert("The Withered Willow".into(), false);
+        for name in [
+            "The Matriarch Halls",
+            "The Patriarch Halls",
+            "Corrupted Nexus",
+            "Notable Location",
+        ] {
+            quests.stock.insert(name.into(), true);
+        }
+        quests.route = true;
+        let settings =
+            Settings::from_profile(json!({"atlas_revealer": {"groups": groups}})).unwrap();
+        let quests = settings
+            .atlas_revealer
+            .groups
+            .iter()
+            .find(|group| group.name == "Quests")
+            .unwrap();
+        assert!(quests.route);
+        assert!(!quests.stock["The Withered Willow"]);
+        assert!(quests.stock["Hilda's Campsite"]);
+        assert!(quests.stock["Monastery of the Keepers"]);
+        assert_eq!(quests.stock.len(), 17);
     }
 
     #[test]

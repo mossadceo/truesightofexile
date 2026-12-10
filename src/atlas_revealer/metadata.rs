@@ -53,6 +53,7 @@ pub fn stock_name(id: &str) -> Option<&'static str> {
         "ExpeditionLogBook_Prairie" => "Grazed Prairie",
         "ChayulaLeague_TowerBoss" => "Hive Colony",
         "ChayulaLeague_Tower" => "Hive Fortress",
+        "Map_HildaCampsite" => "Hilda's Campsite",
         "MapIceCave" => "Ice Cave",
         "MapUniqueMerchant01_Oasis" => "Jado's Campsite",
         "MapLostTowers" => "Lost Towers",
@@ -62,6 +63,7 @@ pub fn stock_name(id: &str) -> Option<&'static str> {
         | "MapUniqueMerchant02_Crimson"
         | "MapUniqueMerchant02_Farmland" => "Merchant's Campsite",
         "MapMesa" => "Mesa",
+        "ChayulaLeague" => "Monastery of the Keepers",
         "MapUniqueMerchant03_Beach"
         | "MapUniqueMerchant03_Raft"
         | "MapUniqueMerchant03_Tropical" => "Moment of Zen",
@@ -78,6 +80,7 @@ pub fn stock_name(id: &str) -> Option<&'static str> {
         "MapVaalVault" => "Sealed Vault",
         "ExpeditionSubArea_UhtredBoss" => "Secluded Temple",
         "MapSwampTower" => "Sinking Spire",
+        "Delirium_Act1Town_Quest" => "Simulacrum of Delusion",
         "MapUniqueReactor_04" => "Site of the Chosen",
         "ExpeditionLogBook_Gully" => "Sloughed Gully",
         "ExpeditionSubArea_MedvedBoss" => "Sprawling Jungle",

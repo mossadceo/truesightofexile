@@ -110,6 +110,7 @@ pub const BIOME_NAMES: [(&str, &str); 13] = [
 
 const WHITE: Rgba = [255, 255, 255, 255];
 const DARK: Rgba = [0, 0, 0, 217];
+pub(crate) const QUEST_TARGETS: &str = "The Withered Willow|Monastery of the Keepers|Caer Tarth|The Well of Souls|Ruins of Kingsmarch|Vaal Ruins|Hilda's Campsite|Jado's Campsite|Great Beast|Immured Fury|The Fallen Star|The Chained Beast|Western Enigma Chamber|Eastern Enigma Chamber|The Origin Tower|The Burning Monolith|Simulacrum of Delusion";
 
 impl Default for AtlasSettings {
     fn default() -> Self {
@@ -244,13 +245,7 @@ fn stock_groups() -> Vec<Group> {
             DARK,
             "Precursor Tower|Ancient Gateway|The Burning Monolith|Western Gateway|Eastern Gateway|Western Enigma Chamber|Eastern Enigma Chamber|The Origin Tower",
         ),
-        (
-            "Quests",
-            Named,
-            [0, 255, 255, 255],
-            DARK,
-            "The Withered Willow",
-        ),
+        ("Quests", Named, [0, 255, 255, 255], DARK, QUEST_TARGETS),
         (
             "Ritual",
             Named,
@@ -272,7 +267,13 @@ fn stock_groups() -> Vec<Group> {
             DARK,
             "Barren Atoll|Bleached Shoals|Craggy Peninsula|Exhumed Ruins|Frigid Bluffs|Grazed Prairie|Lush Isle|Moor of Fallen Skies|Mournful Cliffside|Obscure Island|Scorched Cay|Secluded Temple|Sloughed Gully|Sprawling Jungle|Stagnant Basin|The Chained Beast|The Fallen Star|Tomb of the Fallen Knight|Ruins of Kingsmarch",
         ),
-        ("Abyss", Named, [38, 255, 0, 255], DARK, "The Well of Souls"),
+        (
+            "Abyss",
+            Named,
+            [38, 255, 0, 255],
+            DARK,
+            "The Well of Souls|Abyssal Depths",
+        ),
         ("Temple", Named, [222, 166, 0, 255], DARK, "Vaal Ruins"),
         (
             "Citadels",

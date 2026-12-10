@@ -21,7 +21,7 @@ use super::{
     reader::{Grid, NodeGeometry, Panel, Projection, Rect, Snapshot, State},
     ritual::{self, Live, Planner},
     routes::{Routes, group_targets, matches_group, matches_search, normalize, path_color, query},
-    settings::{AtlasSettings, Group, Rgba},
+    settings::{AtlasSettings, Group, GroupKind, Rgba},
 };
 
 const OUTLINE: Rgba = [18, 18, 18, 255];
@@ -820,10 +820,26 @@ impl Cache {
             let nexus = has("corruption") && has("powerful map boss") && !is_arbiter(&node.id);
             let names = [normalize(&node.id), normalize(name), normalize(stock)];
             let names = names.each_ref().map(String::as_str);
+            let abyssal_depths = tags.iter().any(|tag| tag.name == "Abyssal Depths");
+            let quest_content = tags.iter().filter_map(|tag| match tag.name.as_str() {
+                "Great Beast" => Some("great beast"),
+                "Immured Fury" => Some("immured fury"),
+                _ => None,
+            });
             let matches = |index: usize, group: &Group| {
+                let targets = &category_targets[index];
+                if abyssal_depths && group.name == "Abyss" && targets.contains("abyssal depths") {
+                    return true;
+                }
+                if group.name == "Quests"
+                    && group.kind == GroupKind::Named
+                    && quest_content.clone().any(|name| targets.contains(name))
+                {
+                    return true;
+                }
                 matches_group(
                     group,
-                    &category_targets[index],
+                    targets,
                     &names,
                     !query.is_empty(),
                     nexus,
