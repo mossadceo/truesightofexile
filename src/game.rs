@@ -153,8 +153,11 @@ fn boss_signal(path: &str, icon: &str) -> bool {
 }
 
 // Offset tables are qualified against these exact client images.
-const SUPPORTED_CLIENTS: &[&str] =
-    &["dfc10ef7e4e4411df7418779c5467d804def225e80814be6ee88f96cbd10dcca"];
+const SUPPORTED_CLIENTS: &[&str] = &[
+    "dfc10ef7e4e4411df7418779c5467d804def225e80814be6ee88f96cbd10dcca",
+    // PoE2 1.0 Steam build 27312575, included in the experimental release.
+    "fd0f0daacfa58992e8212c4b00afd9e0418d009df4f058934b3df6d84bea4842",
+];
 
 #[derive(Debug)]
 pub struct UnsupportedClient(pub(crate) String);

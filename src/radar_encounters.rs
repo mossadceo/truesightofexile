@@ -12,7 +12,10 @@ pub(crate) struct Encounters {
 
 static CATALOG: LazyLock<HashMap<&str, Encounters>> = LazyLock::new(|| {
     let mut catalog: HashMap<_, Encounters> = HashMap::new();
-    for line in include_str!("../data/radar-encounters.tsv").lines() {
+    for line in include_str!("../data/radar-encounters.tsv")
+        .lines()
+        .chain(include_str!("../data/radar-campaign-encounters.tsv").lines())
+    {
         let mut fields = line.split('\t');
         let (Some(area), Some(kind)) = (fields.next(), fields.next()) else {
             continue;
@@ -78,6 +81,23 @@ mod tests {
                 .arena("metadata/terrain/maps/mire/tiles/mirearena.tdt")
         );
         assert!(for_area("G1_2").is_none());
+    }
+
+    #[test]
+    fn matches_campaign_bosses_in_their_own_areas() {
+        let harbour = for_area("G5_1").unwrap();
+        let sergeant = "metadata/monsters/twilightorder/twilightorderharbourguard/harbourguardboss";
+        assert_eq!(harbour.boss(sergeant), Some("Odyg, the Watch Sergeant"));
+
+        let nexus = for_area("G6_6_2").unwrap();
+        assert_eq!(nexus.boss(sergeant), None);
+        for path in [
+            "metadata/monsters/thebeast/phase1/thebeastphase1",
+            "metadata/monsters/thebeast/phase2/thebeastphase2_@65",
+        ] {
+            assert_eq!(nexus.boss(path), Some("The Beast"));
+        }
+        assert!(for_area("G5_3_2").is_none());
     }
 
     #[test]
