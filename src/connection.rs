@@ -4,10 +4,7 @@ use std::{
 };
 use windows_sys::Win32::Foundation::HWND;
 
-use crate::{
-    game::{Game, UnsupportedClient},
-    memory, overlay,
-};
+use crate::{game::Game, memory, overlay};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ConnectionStatus {
@@ -15,14 +12,12 @@ pub enum ConnectionStatus {
     Disconnected,
     Connecting,
     Connected,
-    Incompatible,
 }
 
 #[derive(Default)]
 pub struct Connection {
     game: Option<(HWND, Arc<Game>)>,
     last_probe: Option<Instant>,
-    blocked_client: Option<(HWND, u32)>,
 }
 
 impl Connection {
@@ -39,7 +34,6 @@ impl Connection {
         if !auto_connect {
             self.game = None;
             self.last_probe = None;
-            self.blocked_client = None;
             publish(ConnectionStatus::Disconnected);
             return;
         }
@@ -61,32 +55,23 @@ impl Connection {
         self.last_probe = Some(now);
         if let Some(window) = memory::game_window() {
             let pid = memory::window_pid(window);
-            if self.blocked_client == Some((window, pid)) {
-                return;
-            }
-            self.blocked_client = None;
             match attempt_attach(|| Game::attach(pid), &mut publish) {
                 Ok(game) => {
                     #[cfg(feature = "diagnostics")]
                     eprintln!("Connected to PoE2 (PID {pid})");
                     self.game = Some((window, Arc::new(game)));
                 }
-                Err(error) => {
+                Err(_error) => {
                     #[cfg(feature = "diagnostics")]
                     {
-                        eprintln!("PoE2 connection failed (PID {pid}): {error}");
+                        eprintln!("PoE2 connection failed (PID {pid}): {_error}");
                         crate::bug_reports::event(
                             "connection_error",
-                            serde_json::json!(error.to_string()),
+                            serde_json::json!(_error.to_string()),
                         );
-                    }
-                    if error.is::<UnsupportedClient>() {
-                        self.blocked_client = Some((window, pid));
                     }
                 }
             }
-        } else if self.blocked_client.take().is_some() {
-            publish(ConnectionStatus::Disconnected);
         }
     }
 }
@@ -99,7 +84,6 @@ fn attempt_attach<T>(
     let result = attach();
     publish(match &result {
         Ok(_) => ConnectionStatus::Connected,
-        Err(error) if error.is::<UnsupportedClient>() => ConnectionStatus::Incompatible,
         Err(_) => ConnectionStatus::Disconnected,
     });
     result
@@ -119,10 +103,6 @@ mod tests {
             (
                 Err(std::io::Error::other("process unavailable").into()),
                 Disconnected,
-            ),
-            (
-                Err(UnsupportedClient("unapproved SHA-256".into()).into()),
-                Incompatible,
             ),
         ] {
             let updates = RefCell::new(Vec::new());

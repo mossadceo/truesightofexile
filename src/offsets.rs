@@ -10,8 +10,10 @@ pub const IN_GAME_AREA: usize = 0x290;
 pub const IN_GAME_UI: usize = 0x2f0;
 pub const IN_GAME_CONTROLLER_UI: usize = 0x318;
 pub const AREA_HASH: usize = 0x11c;
+#[cfg(test)]
 pub const LOCAL_PLAYER: usize = 0x5d8;
 pub const ENTITY_MAPS: [usize; 2] = [0x718, 0x728];
+#[cfg(test)]
 pub const TERRAIN: usize = 0x8f8;
 pub const WORLD_DATA: usize = 0x368;
 pub const WORLD_AREA_CHAIN: [usize; 2] = [0x98, 0xa0];

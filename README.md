@@ -71,9 +71,9 @@ In DEV, press **Ctrl+Shift+F9** while the game is focused or choose **Report a p
 
 Reports are stored locally in `dist/dev/bug-reports/`, one folder per report. Each contains the effective settings, a Radar and Atlas state snapshot, and up to two minutes of recent diagnostic events in memory. The screenshot captures the game window directly and adds the TrueSight overlay when it is visible over the same client area. Images are limited to 1366 × 768. If capture is unavailable, the report records the error. The directory holds up to 32 captures. Move or remove old report folders to free space. Reports and their descriptions stay on disk until you move or remove them.
 
-Both builds allow only approved PoE2 client executables. The client SHA-256 is checked before offset-based reads. An unrecognized build leaves the settings window available and reports **Unsupported client** in the connection status. The initial allowlist in `src/game.rs` covers the Steam client from build `26744644`. Other binaries, including other distribution variants, need their own validated entries.
+Both builds use the current game layout and locate game state using a client signature. If they cannot locate game state, they stay disconnected and retry. The executable hash is available in DEV diagnostics.
 
-Run the following DEV commands in PowerShell. `--client-build` prints the running client's SHA-256 without reading game state. For a new patch, use a local DEV build to qualify a candidate hash with the offset and signature checks, then verify Radar and Atlas Revealer in game before adding the hash to a Release build. Load a character into an area outside town for the Radar probes.
+Run the following DEV commands in PowerShell. `--client-build` prints the running client's SHA-256 without reading game state. After a patch, use a local DEV build to verify that the signature and offsets still work for Radar and Atlas Revealer. Load a character into an area outside town for the Radar probes.
 
 ```powershell
 .\dist\dev\tsoe.exe --client-build | Out-Host

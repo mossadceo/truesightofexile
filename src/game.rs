@@ -1,3 +1,4 @@
+#[cfg(feature = "diagnostics")]
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
@@ -164,43 +165,9 @@ fn boss_signal(path: &str, icon: &str) -> bool {
     ) && (path.contains("boss") || path.contains("/pinnacle/") || icon.contains("boss"))
 }
 
-// Offset tables are qualified against these exact client images.
-const SUPPORTED_CLIENTS: &[&str] = &[
-    "dfc10ef7e4e4411df7418779c5467d804def225e80814be6ee88f96cbd10dcca",
-    // PoE2 1.0 Steam build 27312575, included in the experimental release.
-    STEAM_1_0_CLIENT,
-    // PoE2 1.0 Steam hotfix build 27327997.
-    STEAM_1_0_HOTFIX_CLIENT,
-    STEAM_27331740_CLIENT,
-];
-const STEAM_1_0_CLIENT: &str = "fd0f0daacfa58992e8212c4b00afd9e0418d009df4f058934b3df6d84bea4842";
-const STEAM_1_0_HOTFIX_CLIENT: &str =
-    "f9a9c454cc7c698d1762fe01eb747d264a457e401cfb51559a93f04e3b94ee3a";
-const STEAM_27331740_CLIENT: &str =
-    "e14720a4095c395ad574bebd977f9c94fac00db06196e2cc7d7e74743e465646";
-
-#[derive(Debug)]
-pub struct UnsupportedClient(pub(crate) String);
-
-impl std::fmt::Display for UnsupportedClient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Unsupported PoE2 client build (SHA-256 {})", self.0)
-    }
-}
-
-impl std::error::Error for UnsupportedClient {}
-
+#[cfg(feature = "diagnostics")]
 pub fn client_digest(image: &[u8]) -> String {
     hex::encode(Sha256::digest(image))
-}
-
-fn require_supported_client(image: &[u8]) -> Result<String, UnsupportedClient> {
-    let digest = client_digest(image);
-    if SUPPORTED_CLIENTS.contains(&digest.as_str()) {
-        Ok(digest)
-    } else {
-        Err(UnsupportedClient(digest))
-    }
 }
 
 impl Game {
@@ -219,11 +186,6 @@ impl Game {
 
     pub fn attach(pid: u32) -> Result<Self, Box<dyn std::error::Error>> {
         let (mem, base, image) = Memory::open(pid)?;
-        let client = require_supported_client(&image)?;
-        let steam_1_0 = matches!(
-            client.as_str(),
-            STEAM_1_0_CLIENT | STEAM_1_0_HOTFIX_CLIENT | STEAM_27331740_CLIENT
-        );
         let (rva, _) = signature(&image, STATES_PATTERN, 3, 3)
             .ok_or("Game state signature missing or ambiguous")?;
         let rotation =
@@ -238,11 +200,11 @@ impl Game {
         Ok(Self {
             mem,
             slot: base + rva,
-            local_player: if steam_1_0 { 0x5e8 } else { LOCAL_PLAYER },
-            terrain: if steam_1_0 { 0x940 } else { TERRAIN },
+            local_player: 0x5e8,
+            terrain: 0x940,
             rotation,
             #[cfg(feature = "diagnostics")]
-            client,
+            client: client_digest(&image),
         })
     }
 
@@ -1386,11 +1348,6 @@ fn signature(image: &[u8], signature: &str, first: usize, second: usize) -> Opti
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn unknown_client_image_fails_compatibility_check() {
-        assert!(super::require_supported_client(b"unknown client build").is_err());
-    }
-
     #[test]
     fn moving_point_can_update_between_scans_and_rejects_reused_entities() {
         use super::*;
