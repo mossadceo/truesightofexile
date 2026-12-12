@@ -8,7 +8,7 @@ use crate::{
 
 use super::{
     metadata::{is_hideout, is_tower, is_unique},
-    reader::{Grid, Node, Panel, State, grid},
+    reader::{Grid, Node, Panel, State, grid, panel_data_offset},
 };
 
 const CANDIDATES: usize = 0x578;
@@ -45,13 +45,14 @@ pub struct Live {
 impl Live {
     pub fn read(game: &Game, panel: Panel, nodes: &[Node]) -> Option<Self> {
         let address = panel.address;
-        let seed = game.mem.u32(address + LINE_SEED)?;
-        let pending = read_grids(game, address + PENDING, 10_000)?;
-        let committed = read_grids(game, address + COMMITTED, MAX_DEPTH + 1)?;
+        let field = |offset| address + panel_data_offset(game, offset);
+        let seed = game.mem.u32(field(LINE_SEED))?;
+        let pending = read_grids(game, field(PENDING), 10_000)?;
+        let committed = read_grids(game, field(COMMITTED), MAX_DEPTH + 1)?;
         let stats = [0x308, 0x320]
             .into_iter()
             .find_map(|offset| stats_at(game, address + offset))?;
-        let data = span(game, address + CANDIDATES, 68, 65_536)?;
+        let data = span(game, field(CANDIDATES), 68, 65_536)?;
         let candidates: BTreeMap<_, _> = data
             .chunks_exact(68)
             .map(|row| {

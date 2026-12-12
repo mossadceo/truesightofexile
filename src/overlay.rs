@@ -27,6 +27,29 @@ use crate::{
 const TRANSPARENT_PIXEL: u32 = rgb(1, 0, 1);
 const CONTOUR_CORE: u32 = rgb(147, 169, 184);
 
+pub(crate) fn radar_monitor(window: HWND) -> HMONITOR {
+    unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }
+}
+
+pub(crate) fn radar_frame_interval(monitor: HMONITOR) -> std::time::Duration {
+    let mut info: MONITORINFOEXW = unsafe { mem::zeroed() };
+    info.monitorInfo.cbSize = mem::size_of::<MONITORINFOEXW>() as u32;
+    let mut mode: DEVMODEW = unsafe { mem::zeroed() };
+    mode.dmSize = mem::size_of::<DEVMODEW>() as u16;
+    let refresh = if !monitor.is_null()
+        && unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) } != 0
+        && unsafe { EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) }
+            != 0
+        && (30..=500).contains(&mode.dmDisplayFrequency)
+    {
+        mode.dmDisplayFrequency
+    } else {
+        60
+    };
+    // Keep an integer number of display refreshes per Radar frame, capped at 90 Hz.
+    std::time::Duration::from_secs_f64(f64::from(refresh.div_ceil(90)) / f64::from(refresh))
+}
+
 mod atlas_surface;
 mod contour_layer;
 

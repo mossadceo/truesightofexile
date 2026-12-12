@@ -16,8 +16,8 @@ pub struct Reward {
 }
 
 impl Reward {
-    pub fn read(game: &crate::game::Game, node: usize) -> Option<Self> {
-        let row = game.mem.pointer(node + NODE_REWARD)?;
+    pub fn read(game: &crate::game::Game, node: usize, node_shift: usize) -> Option<Self> {
+        let row = game.mem.pointer(node + NODE_REWARD + node_shift)?;
         let text = |offset| {
             game.mem
                 .pointer(row + offset)

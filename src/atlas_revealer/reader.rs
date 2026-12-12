@@ -3,8 +3,8 @@ use crate::{
     game::{Game, Session, float},
     memory::{dword, word},
     offsets::{
-        IN_GAME_CONTROLLER_UI, IN_GAME_UI, UI_CHILDREN, UI_FLAGS, UI_MODIFIER, UI_MULTIPLIER,
-        UI_PARENT, UI_POSITION, UI_SCALE_INDEX, UI_SIZE,
+        IN_GAME_CONTROLLER_UI, UI_CHILDREN, UI_FLAGS, UI_MODIFIER, UI_MULTIPLIER, UI_PARENT,
+        UI_POSITION, UI_SCALE_INDEX, UI_SIZE,
     },
     overlay::Bounds,
 };
@@ -12,7 +12,8 @@ use crate::{
 pub type Grid = [i32; 2];
 pub type Rect = ([f32; 2], [f32; 2]);
 
-const DESKTOP_WORLD_PATH: &[usize] = &[21];
+const DESKTOP_WORLD_PATHS: &[&[usize]] = &[&[21]];
+const STEAM_DESKTOP_WORLD_PATHS: &[&[usize]] = &[&[23], &[22]];
 const CONTROLLER_WORLD_PATH: &[usize] = &[17, 2, 3, 0];
 const CONTROLLER_ALTERNATE_WORLD_PATH: &[usize] = &[16, 2, 3, 0];
 const PANEL_EDGES: usize = 0x590;
@@ -49,11 +50,16 @@ impl Panel {
     }
 
     pub fn find(game: &Game, session: Session) -> Option<Self> {
-        for (offset, world_path) in [
-            (IN_GAME_UI, DESKTOP_WORLD_PATH),
+        let desktop = game.desktop_ui_offset();
+        let desktop_paths = if game.uses_steam_1_0_layout() {
+            STEAM_DESKTOP_WORLD_PATHS
+        } else {
+            DESKTOP_WORLD_PATHS
+        };
+        for (offset, world_path) in desktop_paths.iter().map(|&path| (desktop, path)).chain([
             (IN_GAME_CONTROLLER_UI, CONTROLLER_WORLD_PATH),
             (IN_GAME_CONTROLLER_UI, CONTROLLER_ALTERNATE_WORLD_PATH),
-        ] {
+        ]) {
             let Some(root) = game.mem.pointer(session.state + offset) else {
                 continue;
             };
@@ -71,7 +77,13 @@ impl Panel {
             let Some((children, count)) = game.mem.vector(address + UI_CHILDREN, 8, 10_000) else {
                 continue;
             };
-            if count > 0 {
+            if count > 0
+                && (!game.uses_steam_1_0_layout()
+                    || game
+                        .mem
+                        .vector(address + panel_data_offset(game, PANEL_EDGES), 20, 40_000)
+                        .is_some())
+            {
                 return Some(Self {
                     address,
                     world_ui,
@@ -85,9 +97,18 @@ impl Panel {
 
     pub fn ritual(self, game: &Game) -> bool {
         game.mem
-            .array::<1>(self.address + PANEL_LINE_MODE)
+            .array::<1>(self.address + panel_data_offset(game, PANEL_LINE_MODE))
             .is_some_and(|[mode]| mode != 0)
     }
+}
+
+pub(super) fn panel_data_offset(game: &Game, offset: usize) -> usize {
+    offset
+        + if game.uses_steam_1_0_layout() {
+            0x58
+        } else {
+            0
+        }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -285,7 +306,11 @@ impl Snapshot {
         if snapshot.nodes.is_empty() {
             return None;
         }
-        if let Some((start, count)) = game.mem.vector(panel.address + PANEL_EDGES, 20, 40_000) {
+        if let Some((start, count)) = game.mem.vector(
+            panel.address + panel_data_offset(game, PANEL_EDGES),
+            20,
+            40_000,
+        ) {
             let mut edges = vec![0; count * 20];
             if game.mem.read(start, &mut edges) {
                 for edge in edges.chunks_exact(20) {
@@ -305,17 +330,30 @@ impl Snapshot {
 
 fn read_node(game: &Game, widget: Widget) -> Option<Node> {
     let address = widget.address;
+    let node_shift = if game.uses_steam_1_0_layout() {
+        0x28
+    } else {
+        0
+    };
     let data = game
         .mem
-        .array::<{ NODE_BADGES + 16 - NODE_MAP_DATA }>(address + NODE_MAP_DATA)?;
+        .array::<{ NODE_BADGES + 16 - NODE_MAP_DATA }>(address + NODE_MAP_DATA + node_shift)?;
     let at = |offset| offset - NODE_MAP_DATA;
-    let id = game
-        .mem
-        .pointer(word(&data, at(NODE_MAP_DATA)))
-        .and_then(|header| game.mem.pointer(header))
+    let row = if game.uses_steam_1_0_layout() {
+        Some(word(&data, at(NODE_MAP_DATA + 8)))
+    } else {
+        game.mem.pointer(word(&data, at(NODE_MAP_DATA)))
+    };
+    let id = row
+        .and_then(|row| game.mem.pointer(row))
         .and_then(|text| game.mem.utf16(text, 128))
         .unwrap_or_default();
-    let name = word(&data, at(NODE_WORLD_AREA))
+    let name_row = if game.uses_steam_1_0_layout() {
+        row.unwrap_or_default()
+    } else {
+        word(&data, at(NODE_WORLD_AREA))
+    };
+    let name = name_row
         .checked_add(8)
         .and_then(|row| game.mem.pointer(row))
         .and_then(|text| game.mem.utf16(text, 128))
@@ -368,7 +406,7 @@ fn read_node(game: &Game, widget: Widget) -> Option<Node> {
         }
     }
     let reward = (id == PLAYER_HIDEOUT)
-        .then(|| Reward::read(game, address))
+        .then(|| Reward::read(game, address, node_shift))
         .flatten();
     Some(Node {
         widget,
@@ -398,5 +436,70 @@ mod tests {
         assert_eq!(State::from(0b11), State::Completed);
         assert_eq!(State::from(0b01), State::Accessible);
         assert_eq!(State::from(0b100), State::Locked);
+    }
+
+    #[test]
+    fn steam_atlas_reads_hideout_and_route_from_the_updated_layout() {
+        fn utf16(text: &str) -> [u16; 128] {
+            let mut buffer = [0; 128];
+            for (unit, value) in buffer.iter_mut().zip(text.encode_utf16()) {
+                *unit = value;
+            }
+            buffer
+        }
+
+        let game = Game::steam_layout_fixture();
+        let id = utf16(PLAYER_HIDEOUT);
+        let name = utf16("Apex of Divinity Hideout");
+        let area_row = [id.as_ptr() as usize, name.as_ptr() as usize];
+        let reward_id = utf16("CurrencyModValuesx1");
+        let reward_name = utf16("1x Divine Orb");
+        let mut reward_row = [0; 0x38];
+        reward_row[..8].copy_from_slice(&(reward_id.as_ptr() as usize).to_le_bytes());
+        reward_row[0x1e..0x26].copy_from_slice(&(reward_name.as_ptr() as usize).to_le_bytes());
+
+        let mut node = [0_u8; 0x450];
+        let address = node.as_ptr() as usize;
+        node[8..16].copy_from_slice(&address.to_le_bytes());
+        node[UI_FLAGS..UI_FLAGS + 4].copy_from_slice(&0x5426f3_u32.to_le_bytes());
+        node[0x320..0x328].copy_from_slice(&(area_row.as_ptr() as usize).to_le_bytes());
+        node[0x348..0x34c].copy_from_slice(&46_i32.to_le_bytes());
+        node[0x34c..0x350].copy_from_slice(&44_i32.to_le_bytes());
+        node[0x357] = 1;
+        node[0x3f8..0x400].copy_from_slice(&(reward_row.as_ptr() as usize).to_le_bytes());
+        let children = [address];
+        let edge = [0_u32, 46, 44, 49, 45];
+        let edge_start = edge.as_ptr() as usize;
+        let edge_end = edge_start + std::mem::size_of_val(&edge);
+        let mut panel = [0_usize; 0x600 / 8];
+        panel[0x5e8 / 8..][..3].copy_from_slice(&[edge_start, edge_end, edge_end]);
+        std::hint::black_box((
+            &id,
+            &name,
+            &area_row,
+            &reward_id,
+            &reward_name,
+            &reward_row,
+            &node,
+            &edge,
+            &panel,
+        ));
+        let snapshot = Snapshot::read(
+            &game,
+            Panel {
+                address: panel.as_ptr() as usize,
+                world_ui: 0,
+                children: children.as_ptr() as usize,
+                count: children.len(),
+            },
+        )
+        .unwrap();
+        let hideout = &snapshot.nodes[0];
+        assert_eq!(hideout.grid, [46, 44]);
+        assert_eq!(hideout.id, PLAYER_HIDEOUT);
+        assert_eq!(hideout.name, "Apex of Divinity Hideout");
+        assert_eq!(hideout.state, State::Accessible);
+        assert_eq!(hideout.reward.as_ref().unwrap().label(), "Divine Orb ×1");
+        assert_eq!(snapshot.edges, [[[46, 44], [49, 45]]]);
     }
 }

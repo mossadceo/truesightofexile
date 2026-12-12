@@ -1,4 +1,4 @@
-# area, tile path, tile x, tile y, label (tab-separated). Source: Sikaka/POE2Radar a23cdb6, MIT; see THIRD_PARTY_LICENSES.txt.
+# area, tile path, tile x, tile y, label, optional role (tab-separated). Source: Sikaka/POE2Radar a23cdb6, MIT; see THIRD_PARTY_LICENSES.txt.
 G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeSlash_in.tdt	2	1	Mud Burrow
 G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeSlash_out.tdt	2	1	Mud Burrow
 G1_2	Metadata/Terrain/Woods/AreaTransitions/FallenTreeWoods_in.tdt	2	1	Mud Burrow
@@ -22,9 +22,9 @@ G1_5	Metadata/Terrain/Woods/AreaTransitions/redvale_transition_02_redvale.tdt	1	
 G1_6	Metadata/Terrain/Woods/GrimTangle/feature/BossArena_01.tdt	5	7	Den of the Druid (Support Gem Level 1)
 G1_6	Metadata/Terrain/Woods/GrimTangle/areatransitions/GrimtangleTransitionUp_02.tdt	0	1	Cemetery of the Eternals
 G1_6	Metadata/Terrain/Woods/GrimTangle/areatransitions/IntroArea.tdt	7	0	The Grelwood
-G1_7	Metadata/Terrain/Woods/Graveyard/Feature/mausoleum_01.tdt	0	1	Mausoleum of the Praetor
-G1_7	Metadata/Terrain/Woods/Graveyard/Feature/tomb_02.tdt	0	0	Tomb of the Consort
-G1_7	Metadata/Terrain/Woods/Graveyard/Feature/tomb_01.tdt	0	0	Tomb of the Consort
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/mausoleum_01.tdt	0	1	Mausoleum of the Praetor	exit
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/tomb_02.tdt	0	0	Tomb of the Consort	exit
+G1_7	Metadata/Terrain/Woods/Graveyard/Feature/tomb_01.tdt	0	0	Tomb of the Consort	exit
 G1_7	Metadata/Terrain/Woods/Graveyard/Feature/GraveyardArena.tdt	3	10	Arena / Hunting Grounds
 G1_7	Metadata/Terrain/Woods/Graveyard/Feature/GraveyardToGrimTangle_transition_01.tdt	2	0	The Grim Tangle
 G1_8	Metadata/Terrain/Woods/GraveyardDungeons/Transitions/Transition_Mausoleum_to_Graveyard_02.tdt	0	2	Cemetery of the Eternals

@@ -178,6 +178,9 @@ fn run_radar(
     let mut last_refresh = None;
     let mut last_frame = None;
     let mut last_view = None;
+    let mut frame_deadline = None::<Instant>;
+    let mut frame_interval = Duration::from_millis(16);
+    let mut frame_monitor = None;
     let mut last_check = None;
     let mut atlas_scene = atlas_revealer::Scene::default();
     let mut atlas_frame = None;
@@ -300,8 +303,7 @@ fn run_radar(
                         "code": area.code, "name": area.name, "instance": session.hash, "hub": area.hub,
                         "client": game.diagnostic_client(),
                         "player": player.map(|p| [p.x, p.y, p.z]),
-                        "view": view.map(|view| json!({"large": view.large, "clip": view.clip,
-                            "center": view.center, "scale": view.scale, "icon_scale": view.icon_scale})),
+                        "view": view.map(map_ui::View::diagnostic),
                     })))
                 });
                 let radar = scene.as_ref().filter(|scene| {
@@ -489,6 +491,12 @@ fn run_radar(
 
         let refresh = last_refresh.is_none_or(|at| now - at >= Duration::from_millis(350));
         if refresh {
+            let monitor = overlay::radar_monitor(window);
+            if frame_monitor != Some(monitor) {
+                frame_monitor = Some(monitor);
+                frame_interval = overlay::radar_frame_interval(monitor);
+                frame_deadline = None;
+            }
             let session = game.session();
             if area_session != session || area.is_none() {
                 if area_session != session {
@@ -576,6 +584,11 @@ fn run_radar(
             )?;
             last_view = Some((bounds.width, bounds.height, view));
             let updated = scene.update_routes(player, memory, &settings, now);
+            // Draw from the latest position after preparing routes for this frame.
+            let player = game.position(scene.session.render)?;
+            if !scene.grid.contains(player) {
+                return None;
+            }
             Some((
                 bounds,
                 Frame {
@@ -621,6 +634,7 @@ fn run_radar(
                     "area": area.as_ref().map(|area| &area.code),
                     "instance": area_session.map(|session| session.hash),
                     "visible": last_frame.is_some(),
+                    "view": last_frame.map(|(_, _, view, _)| view.diagnostic()),
                     "tiles_ready": scene.as_ref().is_some_and(|scene| scene.tiles_ready),
                     "terrain": scene.as_ref().map(|scene| [scene.grid.width, scene.grid.height]),
                     "targets": scene.as_ref().map(|scene| scene.points.iter()
@@ -631,7 +645,17 @@ fn run_radar(
                 }),
             );
         }
-        std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
+        if last_frame.is_some() {
+            let deadline = frame_deadline
+                .map(|previous| previous + frame_interval)
+                .filter(|deadline| *deadline > now)
+                .unwrap_or(now + frame_interval);
+            frame_deadline = Some(deadline);
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        } else {
+            frame_deadline = None;
+            std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
+        }
     }
     #[cfg(feature = "diagnostics")]
     if let Some(save) = report_save {
@@ -674,6 +698,8 @@ struct Scene {
     last_full: Option<Instant>,
     cached: HashMap<usize, (Position, Vec<[usize; 2]>)>,
 }
+
+const EXIT_LANDMARK_RADIUS: f32 = 100.0;
 
 #[derive(Default)]
 struct Remembered {
@@ -840,7 +866,7 @@ impl Scene {
                 point.position = *position;
             }
         }
-        self.points = points;
+        let previous_points = std::mem::replace(&mut self.points, points);
         let mut party = self.points.extract_if(.., |point| point.style == "coop");
         let candidate = party.next();
         self.coop = candidate.filter(|_| party.next().is_none());
@@ -895,7 +921,7 @@ impl Scene {
                         } else {
                             distance(point.position, landmark.position)
                                 < if landmark.kind == Kind::Exit {
-                                    100.0
+                                    EXIT_LANDMARK_RADIUS
                                 } else {
                                     45.0
                                 }
@@ -910,7 +936,8 @@ impl Scene {
                     point.name.clone_from(&landmark.name);
                 }
             } else {
-                self.points.push(landmark.clone());
+                self.points
+                    .push(remembered_exit(landmark, &previous_points).clone());
             }
         }
         self.points
@@ -1142,6 +1169,26 @@ impl Scene {
     }
 }
 
+fn remembered_exit<'a>(landmark: &'a Point, previous: &'a [Point]) -> &'a Point {
+    if landmark.kind != Kind::Exit {
+        return landmark;
+    }
+    previous
+        .iter()
+        .filter(|point| {
+            point.kind == Kind::Exit
+                && !point.is_terrain_derived()
+                && point.id != landmark.id
+                && point.name == landmark.name
+                && distance(point.position, landmark.position) < EXIT_LANDMARK_RADIUS
+        })
+        .min_by(|a, b| {
+            distance(a.position, landmark.position)
+                .total_cmp(&distance(b.position, landmark.position))
+        })
+        .unwrap_or(landmark)
+}
+
 fn route_style(
     point: &Point,
     settings: &Settings,
@@ -1166,6 +1213,25 @@ fn distance(a: Position, b: Position) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_exit_keeps_the_last_entity_position_when_it_unloads() {
+        let point = |id, x, name: &str| {
+            let mut point = Point::fixture(id, Position { x, y: 0.0, z: 0.0 }, Kind::Exit);
+            point.name = name.to_owned();
+            point
+        };
+        let landmark = point(1 << 31, 150.0, "Cemetery of the Eternals");
+        let resolved = point(10, 124.0, &landmark.name);
+        let unrelated = point(11, 144.0, "Forgotten Riches");
+        let distant = point(12, 300.0, &landmark.name);
+        let other_tile = point((1 << 31) + 1, 142.0, &landmark.name);
+        let previous = [unrelated, distant, other_tile, resolved];
+        let pinned = remembered_exit(&landmark, &previous);
+        assert_eq!(pinned.id, 10);
+        assert_eq!(pinned.position.x, 124.0);
+        assert_eq!(remembered_exit(&landmark, &[]).id, landmark.id);
+    }
 
     #[test]
     fn routes_follow_visibility_and_independent_display_options() {

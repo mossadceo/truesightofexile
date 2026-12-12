@@ -94,6 +94,14 @@ pub fn probe(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let panel = reader::Panel::find(game, session).ok_or("Atlas panel is not visible")?;
     let snapshot = reader::Snapshot::read(game, panel).ok_or("Atlas snapshot is unavailable")?;
+    let node_positions: std::collections::BTreeSet<_> =
+        snapshot.nodes.iter().map(|node| node.grid).collect();
+    let connected = snapshot
+        .edges
+        .iter()
+        .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
+        .count();
+    println!("Atlas edges with both endpoints loaded: {connected}");
     let accessible = snapshot
         .nodes
         .iter()
@@ -152,11 +160,11 @@ pub fn probe(
     for node in snapshot
         .nodes
         .iter()
-        .filter(|node| node.id == rewards::PLAYER_HIDEOUT)
+        .filter(|node| metadata::is_hideout(&node.id) || metadata::is_hideout(&node.name))
     {
         println!(
-            "Player Hideout {:?} {:?} {} reward={:?}",
-            node.grid, node.state, node.name, node.reward
+            "Hideout {:?} {:?} {} ({}) reward={:?}",
+            node.grid, node.state, node.name, node.id, node.reward
         );
     }
     let reward_labels: std::collections::BTreeSet<_> = snapshot

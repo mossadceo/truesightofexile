@@ -52,7 +52,13 @@ pub struct Point {
     motion: Option<(usize, usize)>,
 }
 
+const TERRAIN_POINT_FLAG: usize = 1 << 31;
+
 impl Point {
+    pub fn is_terrain_derived(&self) -> bool {
+        self.id & TERRAIN_POINT_FLAG != 0
+    }
+
     #[cfg(test)]
     pub(crate) fn fixture(id: usize, position: Position, kind: Kind) -> Self {
         Self {
@@ -141,23 +147,37 @@ fn is_hub(code: &str, town: bool) -> bool {
 pub struct Game {
     pub mem: Memory,
     slot: usize,
+    local_player: usize,
+    terrain: usize,
     rotation: Option<([u8; 9], [u8; 27])>,
     #[cfg(feature = "diagnostics")]
     client: String,
 }
 
 fn boss_signal(path: &str, icon: &str) -> bool {
-    let path = path.split('@').next().unwrap_or(path);
-    path != "metadata/monsters/chawmongrel/chawmongrelleashboss"
-        && (path.contains("boss") || path.contains("/pinnacle/") || icon.contains("boss"))
+    let path = path.split('@').next().unwrap_or(path).trim_end();
+    !matches!(
+        path,
+        "metadata/monsters/chawmongrel/chawmongrelleashboss"
+            | "metadata/monsters/skeletonsoldier/rusted/rustedsoldieronehandswordboss"
+            | "metadata/monsters/skeletonsoldier/rusted/rustedsoldieronehandswordshieldboss_"
+    ) && (path.contains("boss") || path.contains("/pinnacle/") || icon.contains("boss"))
 }
 
 // Offset tables are qualified against these exact client images.
 const SUPPORTED_CLIENTS: &[&str] = &[
     "dfc10ef7e4e4411df7418779c5467d804def225e80814be6ee88f96cbd10dcca",
     // PoE2 1.0 Steam build 27312575, included in the experimental release.
-    "fd0f0daacfa58992e8212c4b00afd9e0418d009df4f058934b3df6d84bea4842",
+    STEAM_1_0_CLIENT,
+    // PoE2 1.0 Steam hotfix build 27327997.
+    STEAM_1_0_HOTFIX_CLIENT,
+    STEAM_27331740_CLIENT,
 ];
+const STEAM_1_0_CLIENT: &str = "fd0f0daacfa58992e8212c4b00afd9e0418d009df4f058934b3df6d84bea4842";
+const STEAM_1_0_HOTFIX_CLIENT: &str =
+    "f9a9c454cc7c698d1762fe01eb747d264a457e401cfb51559a93f04e3b94ee3a";
+const STEAM_27331740_CLIENT: &str =
+    "e14720a4095c395ad574bebd977f9c94fac00db06196e2cc7d7e74743e465646";
 
 #[derive(Debug)]
 pub struct UnsupportedClient(pub(crate) String);
@@ -174,19 +194,36 @@ pub fn client_digest(image: &[u8]) -> String {
     hex::encode(Sha256::digest(image))
 }
 
-fn require_supported_client(image: &[u8]) -> Result<(), UnsupportedClient> {
+fn require_supported_client(image: &[u8]) -> Result<String, UnsupportedClient> {
     let digest = client_digest(image);
     if SUPPORTED_CLIENTS.contains(&digest.as_str()) {
-        Ok(())
+        Ok(digest)
     } else {
         Err(UnsupportedClient(digest))
     }
 }
 
 impl Game {
+    #[cfg(test)]
+    pub(crate) fn steam_layout_fixture() -> Self {
+        Self {
+            mem: Memory::current_process(),
+            slot: 0,
+            local_player: 0x5e8,
+            terrain: 0x940,
+            rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
+        }
+    }
+
     pub fn attach(pid: u32) -> Result<Self, Box<dyn std::error::Error>> {
         let (mem, base, image) = Memory::open(pid)?;
-        require_supported_client(&image)?;
+        let client = require_supported_client(&image)?;
+        let steam_1_0 = matches!(
+            client.as_str(),
+            STEAM_1_0_CLIENT | STEAM_1_0_HOTFIX_CLIENT | STEAM_27331740_CLIENT
+        );
         let (rva, _) = signature(&image, STATES_PATTERN, 3, 3)
             .ok_or("Game state signature missing or ambiguous")?;
         let rotation =
@@ -201,9 +238,11 @@ impl Game {
         Ok(Self {
             mem,
             slot: base + rva,
+            local_player: if steam_1_0 { 0x5e8 } else { LOCAL_PLAYER },
+            terrain: if steam_1_0 { 0x940 } else { TERRAIN },
             rotation,
             #[cfg(feature = "diagnostics")]
-            client: client_digest(&image),
+            client,
         })
     }
 
@@ -237,12 +276,12 @@ impl Game {
     pub fn session(&self) -> Option<Session> {
         let state = self.active_game_state()?;
         let area = self.mem.pointer(state + IN_GAME_AREA)?;
-        let player = self.mem.pointer(area + LOCAL_PLAYER)?;
+        let player = self.mem.pointer(area + self.local_player)?;
         let components = self.components(player, &["Render", "Player"])?;
         let [Some(render), Some(_)] = components else {
             return None;
         };
-        let hash = self.mem.u32(area + AREA_HASH)?;
+        let hash = self.area_hash(area)?;
         self.position(render)?;
         Some(Session {
             state,
@@ -255,15 +294,38 @@ impl Game {
     pub fn is_current(&self, session: Session) -> bool {
         self.active_game_state() == Some(session.state)
             && self.mem.pointer(session.state + IN_GAME_AREA) == Some(session.area)
-            && self.mem.u32(session.area + AREA_HASH) == Some(session.hash)
+            && self.area_hash(session.area) == Some(session.hash)
+    }
+
+    fn area_hash(&self, area: usize) -> Option<u32> {
+        let offset = if self.uses_steam_1_0_layout() {
+            0x12c
+        } else {
+            AREA_HASH
+        };
+        self.mem.u32(area + offset)
     }
 
     pub fn controller(&self, session: Session) -> bool {
-        self.mem.pointer(session.state + IN_GAME_UI).is_none()
+        self.mem
+            .pointer(session.state + self.desktop_ui_offset())
+            .is_none()
             && self
                 .mem
                 .pointer(session.state + IN_GAME_CONTROLLER_UI)
                 .is_some()
+    }
+
+    pub(crate) fn desktop_ui_offset(&self) -> usize {
+        if self.uses_steam_1_0_layout() {
+            0x308
+        } else {
+            IN_GAME_UI
+        }
+    }
+
+    pub(crate) fn uses_steam_1_0_layout(&self) -> bool {
+        self.local_player == 0x5e8
     }
 
     #[cfg(feature = "diagnostics")]
@@ -285,18 +347,24 @@ impl Game {
     }
 
     pub fn tile_data(&self, session: Session) -> Option<Vec<u8>> {
-        let (start, count) =
-            self.mem
-                .vector(session.area + TERRAIN + TILE_VECTOR, TILE_STRIDE, 65_536)?;
+        let (start, count) = self.mem.vector(
+            session.area + self.terrain + TILE_VECTOR,
+            TILE_STRIDE,
+            65_536,
+        )?;
         let mut tiles = vec![0; count * TILE_STRIDE];
         self.mem.read(start, &mut tiles).then_some(tiles)
     }
 
     pub fn area(&self, session: Session) -> Option<Area> {
-        let world = self.mem.pointer(session.state + WORLD_DATA)?;
-        let row = WORLD_AREA_CHAIN
-            .into_iter()
-            .try_fold(world, |address, offset| self.mem.pointer(address + offset))?;
+        let row = if self.uses_steam_1_0_layout() {
+            self.mem.pointer(session.area + 0xa8)?
+        } else {
+            let world = self.mem.pointer(session.state + WORLD_DATA)?;
+            WORLD_AREA_CHAIN
+                .into_iter()
+                .try_fold(world, |address, offset| self.mem.pointer(address + offset))?
+        };
         let code = self.mem.utf16(self.mem.pointer(row)?, 64)?;
         let _name = self.mem.utf16(self.mem.pointer(row + 8)?, 128)?;
         let town = self.mem.array::<1>(row + WORLD_AREA_IS_TOWN)? == [1];
@@ -310,14 +378,13 @@ impl Game {
     }
 
     pub fn position(&self, render: usize) -> Option<Position> {
-        let data = self.mem.array::<12>(render + RENDER_POSITION)?;
+        const HEIGHT_OFFSET: usize = RENDER_HEIGHT - RENDER_POSITION;
+        let data = self
+            .mem
+            .array::<{ HEIGHT_OFFSET + 4 }>(render + RENDER_POSITION)?;
         let x = float(&data, 0) / GRID_TO_WORLD;
         let y = float(&data, 4) / GRID_TO_WORLD;
-        let z = self
-            .mem
-            .u32(render + RENDER_HEIGHT)
-            .map(f32::from_bits)
-            .unwrap_or(0.0);
+        let z = float(&data, HEIGHT_OFFSET);
         (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Position { x, y, z })
     }
 
@@ -340,7 +407,7 @@ impl Game {
     }
 
     pub fn terrain(&self, session: Session, tiles: &[[u8; TILE_STRIDE]]) -> Option<Grid> {
-        let terrain = session.area + TERRAIN;
+        let terrain = session.area + self.terrain;
         let dimensions = self.mem.array::<16>(terrain + TILES)?;
         let cols = word(&dimensions, 0).checked_mul(TILE_CELLS)?;
         let height = word(&dimensions, 8).checked_mul(TILE_CELLS)?;
@@ -443,7 +510,12 @@ impl Game {
         let encounters = self
             .area(session)
             .and_then(|area| crate::radar_encounters::for_area(&area.code));
-        for (map, offset) in ENTITY_MAPS.into_iter().enumerate() {
+        let entity_maps = if self.uses_steam_1_0_layout() {
+            [0x750, 0x760]
+        } else {
+            ENTITY_MAPS
+        };
+        for (map, offset) in entity_maps.into_iter().enumerate() {
             let only_bosses = map != 0 && settings.hide_sleeping;
             if only_bosses && encounters.is_none() {
                 break;
@@ -519,19 +591,22 @@ impl Game {
         #[cfg(feature = "diagnostics")] session: Session,
     ) -> Vec<Point> {
         let cols = grid.width / TILE_CELLS;
-        let mut catalog: HashMap<String, Vec<(u8, u8, &str)>> = HashMap::new();
+        let mut catalog: HashMap<String, Vec<(u8, u8, &str, bool)>> = HashMap::new();
         for line in crate::resources::LANDMARKS.lines() {
-            let [area, path, x, y, label] = line.split('\t').collect::<Vec<_>>()[..] else {
+            let [area, path, x, y, label, ref role @ ..] = line.split('\t').collect::<Vec<_>>()[..]
+            else {
                 continue;
             };
             let in_area = area
                 .strip_suffix('*')
                 .map_or(area == area_code, |prefix| area_code.starts_with(prefix));
             if in_area && let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
-                catalog
-                    .entry(path.to_ascii_lowercase())
-                    .or_default()
-                    .push((x, y, label));
+                catalog.entry(path.to_ascii_lowercase()).or_default().push((
+                    x,
+                    y,
+                    label,
+                    role == ["exit"],
+                ));
             }
         }
         let mut paths = HashMap::new();
@@ -583,15 +658,13 @@ impl Game {
             let has = |words: &[&str]| words.iter().any(|word| key.contains(word));
             let arena = arena_anchors.get(&(lower.clone(), tile_x, tile_y)).copied();
             let indexed_arena = encounters.is_some_and(|catalog| catalog.arena(&lower));
-            let label = catalog
-                .get(&lower)
-                .and_then(|anchors| {
-                    anchors
-                        .iter()
-                        .rev()
-                        .find(|&&(x, y, _)| x == tile_x && y == tile_y)
-                })
-                .map(|entry| entry.2);
+            let landmark = catalog.get(&lower).and_then(|anchors| {
+                anchors
+                    .iter()
+                    .rev()
+                    .find(|&&(x, y, _, _)| x == tile_x && y == tile_y)
+            });
+            let label = landmark.map(|entry| entry.2);
             #[cfg(feature = "diagnostics")]
             if (indexed_arena
                 || arena == Some("boss_arena")
@@ -615,9 +688,11 @@ impl Game {
                 } else {
                     (Kind::Landmark, label.unwrap_or("Stairs").to_owned())
                 }
-            } else if let Some(label) = label {
+            } else if let Some(&(_, _, label, is_exit)) = landmark {
                 let label_lower = label.to_ascii_lowercase();
-                let kind = if label_lower.contains("waypoint") {
+                let kind = if is_exit {
+                    Kind::Exit
+                } else if label_lower.contains("waypoint") {
                     Kind::Waypoint
                 } else if has(&["arena", "boss", "stronghold"]) || label_lower.contains("boss") {
                     Kind::BossArena
@@ -668,7 +743,7 @@ impl Game {
             };
             let position = grid.at(cell);
             points.push(Point {
-                id: index | (1 << 31),
+                id: index | TERRAIN_POINT_FLAG,
                 position,
                 kind,
                 name,
@@ -722,7 +797,7 @@ impl Game {
                 continue;
             };
             points.push(Point {
-                id: index | (1 << 31),
+                id: index | TERRAIN_POINT_FLAG,
                 position: grid.at(at),
                 kind: Kind::BossArena,
                 name: "Boss Arena".to_owned(),
@@ -1323,6 +1398,8 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
+            local_player: LOCAL_PLAYER,
+            terrain: TERRAIN,
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1387,6 +1464,8 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: &slot as *const usize as usize,
+            local_player: LOCAL_PLAYER,
+            terrain: TERRAIN,
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1445,6 +1524,8 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
+            local_player: LOCAL_PLAYER,
+            terrain: TERRAIN,
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1487,6 +1568,51 @@ mod tests {
     }
 
     #[test]
+    fn poe2_1_0_hides_the_overlay_for_either_passive_tree_view() {
+        let mut panels = [[0_usize; UI_FLAGS / 8 + 1]; 3];
+        for panel in &mut panels {
+            panel[1] = panel.as_ptr() as usize;
+        }
+        let mut children = [0_usize; 27];
+        children[23] = panels[0].as_ptr() as usize;
+        children[25] = panels[1].as_ptr() as usize;
+        children[26] = panels[2].as_ptr() as usize;
+        let mut ui = [0_usize; UI_CHILDREN / 8 + 3];
+        let range = children.as_ptr_range();
+        ui[UI_CHILDREN / 8..].copy_from_slice(&[
+            range.start as usize,
+            range.end as usize,
+            range.end as usize,
+        ]);
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: 0,
+            local_player: 0x5e8,
+            terrain: 0x940,
+            rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
+        };
+        let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
+        state[game.desktop_ui_offset() / 8] = ui.as_ptr() as usize;
+        let session = Session {
+            state: state.as_ptr() as usize,
+            area: 0,
+            hash: 0,
+            render: 0,
+        };
+        std::hint::black_box((&state, &ui, &children));
+
+        for (visible_panel, expected) in [(0, false), (1, true), (2, true), (0, false)] {
+            for (index, panel) in panels.iter_mut().enumerate() {
+                panel[UI_FLAGS / 8] = if index == visible_panel { 0x800 } else { 0 };
+            }
+            std::hint::black_box(&panels);
+            assert_eq!(game.passive_tree_visible(session), expected);
+        }
+    }
+
+    #[test]
     fn radar_projects_the_controller_large_map_and_minimap() {
         let mut game_ui = [0_usize; UI_CHILDREN / 8 + 3];
         let mut maps = [0_usize; UI_FLAGS / 8 + 1];
@@ -1521,6 +1647,8 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
+            local_player: LOCAL_PLAYER,
+            terrain: TERRAIN,
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1560,6 +1688,109 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn poe2_1_0_maps_use_live_pan_and_zoom_with_calibrated_scales() {
+        let mut large = [0_usize; 0x3e8 / 8];
+        large[1] = large.as_ptr() as usize;
+        large[UI_FLAGS / 8] = 0x800;
+        large[UI_MULTIPLIER / 8] = 1_f32.to_bits() as usize;
+        large[MAP_ZOOM / 8] = 1_f32.to_bits() as usize;
+        let basis = [
+            0.0005524272_f32,
+            -0.0007856745,
+            0.00042468848,
+            0.0,
+            -0.0005524272,
+            -0.0007856745,
+            0.00042468848,
+            0.0,
+        ];
+        for (word, pair) in large[0x3c8 / 8..].iter_mut().zip(basis.chunks_exact(2)) {
+            *word = pair[0].to_bits() as usize | ((pair[1].to_bits() as usize) << 32);
+        }
+
+        let mut small = [0_usize; MAP_ZOOM / 8 + 1];
+        small[1] = small.as_ptr() as usize;
+        small[UI_MULTIPLIER / 8] = 1_f32.to_bits() as usize;
+        small[UI_POSITION / 8] = 2190_f32.to_bits() as usize | ((9_f32.to_bits() as usize) << 32);
+        small[UI_SIZE / 8] = 362_f32.to_bits() as usize | ((362_f32.to_bits() as usize) << 32);
+        small[MAP_ZOOM / 8] = 1_f32.to_bits() as usize;
+
+        let map_children = [large.as_ptr() as usize, small.as_ptr() as usize];
+        let mut maps = [0_usize; UI_FLAGS / 8 + 1];
+        let mut ui = [0_usize; UI_CHILDREN / 8 + 3];
+        let set_children = |element: &mut [usize], children: &[usize]| {
+            let range = children.as_ptr_range();
+            element[1] = element.as_ptr() as usize;
+            element[UI_CHILDREN / 8..][..3].copy_from_slice(&[
+                range.start as usize,
+                range.end as usize,
+                range.end as usize,
+            ]);
+        };
+        maps[UI_FLAGS / 8] = 0x800;
+        set_children(&mut maps, &map_children);
+        let mut ui_children = [0_usize; MAP_VIEWPORTS + 1];
+        ui_children[MAP_VIEWPORTS] = maps.as_ptr() as usize;
+        set_children(&mut ui, &ui_children);
+
+        let game = Game {
+            mem: Memory::current_process(),
+            slot: 0,
+            local_player: 0x5e8,
+            terrain: 0x940,
+            rotation: None,
+            #[cfg(feature = "diagnostics")]
+            client: String::new(),
+        };
+        let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
+        state[game.desktop_ui_offset() / 8] = ui.as_ptr() as usize;
+        let session = Session {
+            state: state.as_ptr() as usize,
+            area: 0,
+            hash: 0,
+            render: 0,
+        };
+        let settings = Settings::default();
+        let project = || game.map_view(session, 2560, 1440, &settings, None).unwrap();
+        std::hint::black_box((
+            &state,
+            &ui,
+            &ui_children,
+            &maps,
+            &map_children,
+            &large,
+            &small,
+        ));
+        let baseline = project();
+        assert!(baseline.large);
+        assert!((baseline.scale - 1.056606).abs() < 0.00001);
+
+        large[MAP_SHIFT / 8] = 48_f32.to_bits() as usize | ((-32_f32).to_bits() as usize) << 32;
+        large[MAP_ZOOM / 8] = 1.5_f32.to_bits() as usize;
+        std::hint::black_box(&large);
+        let moved = project();
+        assert_eq!(moved.center, [48.0, -32.0]);
+        assert!((moved.scale / baseline.scale - 1.5).abs() < 0.00001);
+
+        large[UI_FLAGS / 8] = 0;
+        small[UI_FLAGS / 8] = 0x800;
+        std::hint::black_box((&large, &small));
+        let minimap = project();
+        assert!(!minimap.large);
+        assert_eq!(minimap.clip, [2190, 9, 2552, 371]);
+        assert_eq!(minimap.center, [2371.0, 190.0]);
+        assert!((minimap.scale - 1.064373).abs() < 0.00001);
+
+        small[MAP_ZOOM / 8] = 1.5_f32.to_bits() as usize;
+        std::hint::black_box(&small);
+        assert!((project().scale / minimap.scale - 1.5).abs() < 0.00001);
+
+        ui_children.swap(MAP_VIEWPORTS, MAP_VIEWPORTS - 1);
+        std::hint::black_box(&ui_children);
+        assert_eq!(project().center, minimap.center);
     }
 
     #[test]
@@ -1623,6 +1854,8 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
+            local_player: LOCAL_PLAYER,
+            terrain: TERRAIN,
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1691,6 +1924,14 @@ mod tests {
             "mapboss"
         ));
         assert!(!super::boss_signal("metadata/monsters/unique", ""));
+        assert!(!super::boss_signal(
+            "metadata/monsters/skeletonsoldier/rusted/rustedsoldieronehandswordboss@5",
+            ""
+        ));
+        assert!(super::boss_signal(
+            "metadata/monsters/rustking/therustkingboss@5",
+            ""
+        ));
         assert!(!super::boss_signal(
             "metadata/monsters/chawmongrel/chawmongrelleashboss@82",
             "mapboss"
