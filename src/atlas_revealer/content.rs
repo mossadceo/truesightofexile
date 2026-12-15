@@ -15,13 +15,13 @@ pub fn display_tags(tags: &[Tag], debug: bool) -> impl Iterator<Item = &Tag> {
         None
     } else {
         tags.iter()
-            .filter(|tag| DELIRIOUS_STATS.contains(&tag.id))
+            .filter(|tag| tag.id == FOG_DEPTH as u16)
             .max_by_key(|tag| tag.raw >> 16)
     };
     tags.iter().filter(move |tag| {
         debug
             || (!tag.name.is_empty()
-                && (!DELIRIOUS_STATS.contains(&tag.id)
+                && (tag.id != FOG_DEPTH as u16
                     || highest.is_some_and(|highest| std::ptr::eq(*tag, highest))))
     })
 }
@@ -29,7 +29,11 @@ pub fn display_tags(tags: &[Tag], debug: bool) -> impl Iterator<Item = &Tag> {
 pub fn tags(node: &Node) -> Vec<Tag> {
     let mut tags = Vec::new();
     let mut seen = BTreeSet::new();
-    for &row in node.badges.iter().filter(|_| !is_hideout(&node.id)) {
+    for &row in node
+        .badges
+        .iter()
+        .filter(|&&row| row == 70 || !is_hideout(&node.id))
+    {
         let id = u16::from(row) + 100;
         if seen.insert(u32::from(id)) {
             tags.push(tag(id, u32::from(id)));
@@ -49,7 +53,7 @@ pub fn tags(node: &Node) -> Vec<Tag> {
     for &[id, value] in &node.tokens {
         let raw = (value.saturating_mul(64).min(0xffff) << 16) | (id & 0xffff);
         if seen.insert(raw) {
-            if DELIRIOUS_STATS.contains(&(id as u16)) {
+            if id == FOG_DEPTH {
                 tags.push(Tag {
                     id: id as u16,
                     name: if value == 0 {
@@ -61,7 +65,7 @@ pub fn tags(node: &Node) -> Vec<Tag> {
                     abbreviation: "",
                     glyph: Some(Glyph::Mirror),
                 });
-            } else if id == 0x65f9 {
+            } else if id == 25967 {
                 tags.push(Tag {
                     id: id as u16,
                     name: format!("{value} Atlas Point"),
@@ -70,13 +74,13 @@ pub fn tags(node: &Node) -> Vec<Tag> {
                     glyph: None,
                 });
             } else {
-                tags.push(tag(id as u16, raw));
+                tags.push(tag(token_badge(id).unwrap_or_default(), raw));
             }
         }
     }
     for raw in &node.content_labels {
         if let Some(flag) = flag(raw)
-            && !tags.iter().any(|tag| tag.abbreviation == flag.abbreviation)
+            && !tags.iter().any(|tag| tag.name == flag.name)
         {
             tags.push(flag);
         }
@@ -116,76 +120,77 @@ fn flag(raw: &str) -> Option<Tag> {
     })
 }
 
+// PoE 2 1.0, EndgameMapContent -> Stats. Runtime tokens use the row index
+// plus one. Shared stats (extra shrines, strongboxes, etc.) do not identify
+// a particular encounter. Widget IDs already use the badge namespace.
+fn token_badge(stat: u32) -> Option<u16> {
+    Some(match stat {
+        19258 => 100,
+        23838 | 26616 => 101,
+        13092 => 102,
+        11428 | 26612 => 103,
+        12932 | 26614 => 104,
+        23839 => 105,
+        22583 => 106,
+        7152 | 26615 => 107,
+        6169 | 26613 => 108,
+        14698 => 109,
+        25994 => 111,
+        25669 => 112,
+        8577 => 113,
+        25670 => 114,
+        12583 => 115,
+        25174 => 116,
+        24981 => 117,
+        15575 => 118,
+        25254 => 119,
+        24637 => 120,
+        26031 => 121,
+        26579 => 122,
+        5361 => 123,
+        12427 => 124,
+        24946 => 126,
+        26035 => 127,
+        25769 => 128,
+        24896 => 129,
+        12649 => 130,
+        25259 => 131,
+        24830 => 132,
+        4664 => 140,
+        26335 => 141,
+        26336 => 142,
+        14245 => 143,
+        26337 => 144,
+        26338 => 145,
+        24940 => 146,
+        5428 => 147,
+        25251 => 149,
+        4671 => 150,
+        19822 => 151,
+        25273 => 152,
+        25704 => 153,
+        25705 => 154,
+        25706 => 155,
+        25707 => 156,
+        25708 => 157,
+        25709 => 158,
+        21689 => 159,
+        21352 => 160,
+        1349 => 161,
+        24679 => 162,
+        4731 => 163,
+        8239 => 165,
+        12543 => 167,
+        27778 => 168,
+        27763 => 169,
+        29935 => 210,
+        24714 | 26437 => 0x6157,
+        _ => return None,
+    })
+}
+
 fn tag(id: u16, raw: u32) -> Tag {
-    let badge = match id {
-        0x4c5a => 100,
-        0x5dfe => 101,
-        0x3411 => 102,
-        0x2d80 => 103,
-        0x336e => 104,
-        0x5dff => 105,
-        0x592e => 106,
-        0x1c43 => 107,
-        0x1867 => 108,
-        0x3a5f => 109,
-        0x64e5 => 112,
-        0x0962 => 113,
-        0x64e6 => 114,
-        0x3210 => 115,
-        0x6303 => 116,
-        0x6249 => 117,
-        0x3dcc => 118,
-        0x6352 => 119,
-        0x6114 => 120,
-        0x0a8c => 121,
-        0x153c => 123,
-        0x3174 => 124,
-        0x0963 => 125,
-        0x6231 => 126,
-        0x6208 => 129,
-        0x3252 => 130,
-        0x6357 => 131,
-        0x61cc => 132,
-        0x5e2d => 133,
-        0x0890 => 135,
-        0x60c6 => 136,
-        0x04d8 => 139,
-        0x3899 => 143,
-        0x622b => 146,
-        0x157f => 147,
-        0x634f => 149,
-        0x1283 => 150,
-        0x4e8a => 151,
-        0x6363 => 152,
-        0x6506 => 153,
-        0x6507 => 154,
-        0x6508 => 155,
-        0x6509 => 156,
-        0x650a => 157,
-        0x650b => 158,
-        0x55c3 => 159,
-        0x5479 => 160,
-        0x0550 => 161,
-        0x613d => 162,
-        0x12bf => 163,
-        0x2096 => 165,
-        0x615c => 0x6157,
-        0x653f => 128,
-        0x6764 => 141,
-        0x6765 => 142,
-        0x6766 => 144,
-        0x6767 => 145,
-        0x6873 => 103,
-        0x6874 => 108,
-        0x6875 => 104,
-        0x6876 => 107,
-        0x6877 => 101,
-        0x6a75 => 169,
-        0x6a86 => 168,
-        0x6290 => 137,
-        _ => id,
-    };
-    let (name, abbreviation, glyph) = match badge {
+    let (name, abbreviation, glyph) = match id {
         100 => ("Powerful Map Boss", "B", Some(Glyph::Boss)),
         101 => ("Breach", "Br", Some(Glyph::Breach)),
         102 => ("Expedition", "E", Some(Glyph::Expedition)),
@@ -199,7 +204,7 @@ fn tag(id: u16, raw: u32) -> Tag {
         110 => ("Breach City", "", None),
         111 => ("Great Beast", "", Some(Glyph::Hazard)),
         112 => ("Essence Trove", "", Some(Glyph::Essence)),
-        113 | 140 => ("Monstrous Treasure", "", Some(Glyph::Chest)),
+        113 => ("Monstrous Treasure", "", Some(Glyph::Chest)),
         114 => ("Spirit Guide", "", Some(Glyph::Spirit)),
         115 => ("Arcane Hordes", "", Some(Glyph::Breach)),
         116 => ("Hunting Grounds", "", Some(Glyph::Biome)),
@@ -255,13 +260,21 @@ fn tag(id: u16, raw: u32) -> Tag {
         167 => ("Abyssal Depths", "A", Some(Glyph::Abyss)),
         168 => ("Abyssal Fissure", "A", Some(Glyph::Abyss)),
         169 => ("Viridian Wildwood", "", Some(Glyph::Forest)),
+        170 => ("Player Hideout", "", Some(Glyph::Biome)),
+        171 => ("Player Hideout Modifier", "", None),
+        172 => ("Merchant", "", None),
+        173 => ("Unique Map", "", None),
+        174 => ("Hideout", "", None),
+        209 => ("Precursor Tower", "", Some(Glyph::Biome)),
+        210 => ("War Supplies", "", Some(Glyph::Chest)),
+        1000 if raw == 0x203e8 => ("Corrupted Nexus", "CN", Some(Glyph::Corruption)),
         1000 => ("Corruption", "C", Some(Glyph::Corruption)),
         0x6157 => ("Grand Mirror", "", Some(Glyph::Mirror)),
-        0x127c => ("Behemoth's Bounty", "", None),
+        140 => ("Behemoth's Bounty", "", None),
         _ => ("", "", None),
     };
     Tag {
-        id: badge,
+        id,
         name: name.into(),
         raw,
         abbreviation,
@@ -269,12 +282,40 @@ fn tag(id: u16, raw: u32) -> Tag {
     }
 }
 
-const DELIRIOUS_STATS: [u16; 2] = [0x685a, 0x685c];
+const FOG_DEPTH: u32 = 10586;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::atlas_revealer::reader::{State, Widget};
+
+    #[test]
+    fn steam_tokens_use_one_based_stat_rows_and_keep_widgets_separate() {
+        for (stat, name) in [
+            (19258, "Powerful Map Boss"),
+            (13092, "Expedition"),
+            (26614, "Ritual"),
+            (26612, "Delirium"),
+            (26616, "Breach"),
+            (24714, "Grand Mirror"),
+            (4664, "Behemoth's Bounty"),
+            (26335, "Trialmaster's Trainee"),
+            (26336, "Sekhema's Student"),
+            (27778, "Abyssal Fissure"),
+        ] {
+            assert_eq!(tag(token_badge(stat).unwrap(), stat).name, name);
+        }
+        assert_eq!(token_badge(2381), None);
+        assert_eq!(token_badge(100), None);
+        assert_eq!(tag(100, 100).name, "Powerful Map Boss");
+    }
+
+    #[test]
+    fn nexus_widget_is_distinct_from_generic_corruption() {
+        assert_eq!(tag(1000, 0x203e8).name, "Corrupted Nexus");
+        assert_eq!(tag(1000, 1000).name, "Corruption");
+        assert_ne!(tag(1001, 0x203e9).name, "Corrupted Nexus");
+    }
 
     #[test]
     fn delirium_uses_the_highest_magnitude_and_preserves_raw_diagnostics() {
@@ -291,7 +332,7 @@ mod tests {
             badges: Vec::new(),
             badge_widgets: Vec::new(),
             content_labels: Vec::new(),
-            tokens: vec![[0x685a, 80], [0x685c, 200], [0xff01, 1]],
+            tokens: vec![[FOG_DEPTH, 80], [FOG_DEPTH, 200], [0xff01, 1]],
             reward: None,
         };
         let tags = tags(&node);

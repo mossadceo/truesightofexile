@@ -59,6 +59,8 @@ Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** ta
 
 Open **Atlas → Player Hideouts** to see found rewards, save favorites, and show multiple routes. Clearing found rewards keeps favorites and suppresses repeat entries from the cleared list. **Reward filter** lists the reward catalogue with individual switches and minimum quantities. Discoveries and pins are stored in the separate `*.hideouts.json` journal beside the profile. Matching discoveries link a live snapshot to its saved Atlas automatically. Ambiguous discoveries are stored separately until later observations establish a match.
 
+Manual searches also match map IDs and reward names with category routing switched off. When every match is off screen, a guide points toward a result and shows its grid coordinates and the match count. Pinned hideout routes take priority over the search guide. Search covers the maps the client has loaded. Panning into empty fog does not guarantee that the client will supply more maps.
+
 For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from PowerShell and capture stderr. The trace reports calls and requested bytes for snapshot and camera reads, plus timing for tree building, route preparation, mark generation, rasterization, and window presentation. Quit from the tray to emit remaining samples.
 
 **Uncharted Waters** can mark ships in fog and show the connections in a ship's region when hovered. In **Ritual**, enable Rite predictions and edit reward weights. **Head of the King** opens when Ritual line mode is active. Select one or more chains there to highlight them on the Atlas.

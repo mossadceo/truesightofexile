@@ -88,6 +88,12 @@ pub struct Grid {
 }
 
 impl Grid {
+    fn contains_entity(&self, position: Position) -> bool {
+        // Dialogue-only entities can have a valid Render component at the
+        // uninitialised origin. They should never become route destinations.
+        self.contains(position) && (position.x != 0.0 || position.y != 0.0)
+    }
+
     pub fn tile_count(&self) -> usize {
         (self.width / TILE_CELLS) * (self.height / TILE_CELLS)
     }
@@ -312,7 +318,7 @@ impl Game {
         let (start, count) = self.mem.vector(
             session.area + self.terrain + TILE_VECTOR,
             TILE_STRIDE,
-            65_536,
+            131_072,
         )?;
         let mut tiles = vec![0; count * TILE_STRIDE];
         self.mem.read(start, &mut tiles).then_some(tiles)
@@ -359,7 +365,7 @@ impl Game {
         }
         let Some(position) = self
             .position(render)
-            .filter(|&position| grid.contains(position))
+            .filter(|&position| grid.contains_entity(position))
         else {
             return false;
         };
@@ -376,7 +382,7 @@ impl Game {
         let stride = self.mem.u32(terrain + BYTES_PER_ROW)? as usize;
         let (start, bytes) = self
             .mem
-            .vector(terrain + WALKABLE_VECTOR, 1, 16 * 1024 * 1024)?;
+            .vector(terrain + WALKABLE_VECTOR, 1, 32 * 1024 * 1024)?;
         if cols == 0
             || height == 0
             || cols.div_ceil(2) != stride
@@ -388,14 +394,8 @@ impl Game {
         if !self.mem.read(start, &mut raw) {
             return None;
         }
-        let mut walkable = Vec::with_capacity(cols * height);
-        for row in raw.chunks_exact(stride) {
-            walkable.extend(
-                row.iter()
-                    .flat_map(|byte| [byte & 15, byte >> 4])
-                    .take(cols),
-            );
-        }
+        let walkable = unpack_walkable(&raw, cols, height);
+        drop(raw);
         let multiplier = self
             .mem
             .array::<2>(terrain + BYTES_PER_ROW + 4)
@@ -479,7 +479,7 @@ impl Game {
         };
         for (map, offset) in entity_maps.into_iter().enumerate() {
             let only_bosses = map != 0 && settings.hide_sleeping;
-            if only_bosses && encounters.is_none() {
+            if only_bosses && encounters.is_none() && !settings.style("supplies_chest").show {
                 break;
             }
             let Some(head) = self.mem.pointer(session.area + offset) else {
@@ -800,7 +800,7 @@ impl Game {
         let path = self.mem.wstring(details + 8)?;
         let lower = path.to_ascii_lowercase();
         let known_boss = encounters.and_then(|catalog| catalog.boss(&lower));
-        if only_bosses && known_boss.is_none() {
+        if only_bosses && known_boss.is_none() && !crate::poi::supplies_chest(&lower) {
             return None;
         }
         let currency_bell = lower == "metadata/terrain/gallows/act4/4_8b/objects/bellexalted";
@@ -881,7 +881,7 @@ impl Game {
             if tracked_render.is_some_and(|local| local != render) && !sleeping {
                 return Some(Point {
                     id: id as usize,
-                    position: self.position(render)?,
+                    position: self.position(render).filter(|&p| grid.contains_entity(p))?,
                     kind: Kind::Other,
                     name: String::new(),
                     style: "coop".to_owned(),
@@ -897,7 +897,7 @@ impl Game {
         {
             let position = self
                 .position(render)
-                .filter(|&position| grid.contains(position))?;
+                .filter(|&position| grid.contains_entity(position))?;
             return Some(Point {
                 id: id as usize,
                 position,
@@ -932,7 +932,8 @@ impl Game {
         } else {
             Vec::new()
         };
-        if chest.is_some_and(|addr| self.mem.array::<1>(addr + CHEST_OPENED) == Some([1]))
+        if icon_name == "conquerorsencounterinactive"
+            || chest.is_some_and(|addr| self.mem.array::<1>(addr + CHEST_OPENED) == Some([1]))
             || shrine.is_some_and(|addr| self.mem.array::<1>(addr + 0x24) == Some([1]))
         {
             let position = self.position(render)?;
@@ -956,7 +957,7 @@ impl Game {
         #[cfg(feature = "diagnostics")]
         let candidate =
             known_boss.is_some() || boss_signal(&lower, &icon_name) || monster && rarity == Some(3);
-        if only_bosses && !boss {
+        if only_bosses && !boss && !crate::poi::supplies_chest(&lower) {
             return None;
         }
         #[cfg(feature = "diagnostics")]
@@ -1084,7 +1085,7 @@ impl Game {
             outcome("no_position", None);
             return None;
         };
-        if !grid.contains(position) {
+        if !grid.contains_entity(position) {
             #[cfg(feature = "diagnostics")]
             outcome("outside_terrain", Some(position));
             return None;
@@ -1346,8 +1347,76 @@ fn signature(image: &[u8], signature: &str, first: usize, second: usize) -> Opti
     found
 }
 
+fn unpack_walkable(raw: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut cells = vec![0; width * height];
+    for (row, packed) in cells
+        .chunks_exact_mut(width)
+        .zip(raw.chunks_exact(width.div_ceil(2)))
+    {
+        let (pairs, tail) = row.as_chunks_mut::<2>();
+        for (pair, &byte) in pairs.iter_mut().zip(packed) {
+            *pair = [byte & 15, byte >> 4];
+        }
+        if let [last] = tail {
+            *last = packed[pairs.len()] & 15;
+        }
+    }
+    cells
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn walkable_rows_discard_padding_only_for_odd_widths() {
+        assert_eq!(
+            unpack_walkable(&[0x21, 0xf3, 0x54, 0xf6], 3, 2),
+            [1, 2, 3, 4, 5, 6]
+        );
+        assert_eq!(unpack_walkable(&[0x21, 0xf3], 4, 1), [1, 2, 3, 15]);
+    }
+
+    #[test]
+    fn sekhemas_foyer_loads_full_terrain_and_last_tile() {
+        let game = Game::steam_layout_fixture();
+        let mut area = vec![0_usize; (game.terrain + BYTES_PER_ROW + 8) / 8];
+        let session = Session {
+            state: 0,
+            area: area.as_ptr() as usize,
+            hash: 0,
+            render: 0,
+        };
+        let terrain = &mut area[game.terrain / 8..];
+        let (cols, rows) = (305_usize, 281_usize);
+        let stride = (cols * TILE_CELLS).div_ceil(2);
+        terrain[TILES / 8..][..2].copy_from_slice(&[cols, rows]);
+        terrain[BYTES_PER_ROW / 8] = stride;
+        let mut tiles = vec![0_u8; cols * rows * TILE_STRIDE];
+        *tiles.last_mut().unwrap() = 17;
+        let mut raw = vec![0_u8; stride * rows * TILE_CELLS];
+        *raw.last_mut().unwrap() = 0xfe;
+        for (offset, bytes) in [(TILE_VECTOR, &tiles), (WALKABLE_VECTOR, &raw)] {
+            let range = bytes.as_ptr_range();
+            terrain[offset / 8..][..3].copy_from_slice(&[
+                range.start as usize,
+                range.end as usize,
+                range.end as usize,
+            ]);
+        }
+        std::hint::black_box((&area, &raw, &tiles));
+        let loaded = game.tile_data(session).unwrap();
+        assert_eq!(loaded.last(), Some(&17));
+        let grid = game
+            .terrain(session, loaded.as_chunks::<TILE_STRIDE>().0)
+            .unwrap();
+        assert_eq!((grid.width, grid.height), (7015, 6463));
+        assert_eq!(grid.tile_heights.len(), cols * rows);
+        assert_eq!(grid.walkable.last(), Some(&14));
+        assert!(!grid.contains_entity(Position {
+            x: 0.,
+            y: 0.,
+            z: -273.4375
+        }));
+    }
     #[test]
     fn moving_point_can_update_between_scans_and_rejects_reused_entities() {
         use super::*;

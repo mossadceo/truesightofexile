@@ -102,6 +102,25 @@ pub fn probe(
         .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
         .count();
     println!("Atlas edges with both endpoints loaded: {connected}");
+    let players = snapshot
+        .nodes
+        .iter()
+        .filter(|n| n.id == rewards::PLAYER_HIDEOUT)
+        .count();
+    let rewards = snapshot.nodes.iter().filter(|n| n.reward.is_some()).count();
+    let stats = ritual::atlas_stats(game, panel);
+    println!(
+        "Player hideouts: {players}, rewards: {rewards}, Atlas stats: {:?}",
+        stats.as_ref().map(|values| values.len())
+    );
+    for axis in 0..2 {
+        let positions = node_positions.iter().map(|grid| grid[axis]);
+        if let Some(min) = positions.clone().min()
+            && let Some(max) = positions.max()
+        {
+            println!("Loaded {} range: {min}..={max}", ["X", "Y"][axis]);
+        }
+    }
     let accessible = snapshot
         .nodes
         .iter()

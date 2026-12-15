@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::rewards::{PLAYER_HIDEOUT, Reward};
 use crate::{
     game::{Game, Session, float},
@@ -29,11 +31,16 @@ const SHIP_ROW: usize = 0x308;
 const SHIP_GRID: usize = 0x318;
 const SHIP_KIND: usize = 0x320;
 const VISIBLE: u32 = 0x800;
+const MAX_CHILDREN: usize = 65_536;
+const MAX_EDGES: usize = 4 * MAX_CHILDREN;
+const QUICK_ACTION_ROW: usize = 0x310;
+const QUICK_ACTION_GRID: usize = 0x320;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Panel {
     pub address: usize,
     pub world_ui: usize,
+    pub(super) shift: usize,
     children: usize,
     pub count: usize,
 }
@@ -44,6 +51,7 @@ impl Panel {
         Self {
             address: 1,
             world_ui: 2,
+            shift: 0,
             children: 3,
             count: 4,
         }
@@ -74,19 +82,16 @@ impl Panel {
             else {
                 continue;
             };
-            let Some((children, count)) = game.mem.vector(address + UI_CHILDREN, 8, 10_000) else {
+            let Some((children, count)) = game.mem.vector(address + UI_CHILDREN, 8, MAX_CHILDREN)
+            else {
                 continue;
             };
-            if count > 0
-                && (!game.uses_steam_1_0_layout()
-                    || game
-                        .mem
-                        .vector(address + panel_data_offset(game, PANEL_EDGES), 20, 40_000)
-                        .is_some())
-            {
+            if count > 0 {
+                let shift = panel_shift(game, address);
                 return Some(Self {
                     address,
                     world_ui,
+                    shift,
                     children,
                     count,
                 });
@@ -97,18 +102,34 @@ impl Panel {
 
     pub fn ritual(self, game: &Game) -> bool {
         game.mem
-            .array::<1>(self.address + panel_data_offset(game, PANEL_LINE_MODE))
+            .array::<1>(self.address + self.shift + PANEL_LINE_MODE)
             .is_some_and(|[mode]| mode != 0)
+    }
+
+    pub(super) fn contains_snapshot(self, previous: Self) -> bool {
+        self.address == previous.address
+            && self.world_ui == previous.world_ui
+            && self.shift == previous.shift
+            && self.count >= previous.count
     }
 }
 
-pub(super) fn panel_data_offset(game: &Game, offset: usize) -> usize {
-    offset
-        + if game.uses_steam_1_0_layout() {
-            0x58
-        } else {
-            0
-        }
+fn panel_shift(game: &Game, address: usize) -> usize {
+    if !game.uses_steam_1_0_layout() {
+        return 0;
+    }
+    // Steam 1.0 uses two layouts. Prefer a populated vector. While the
+    // graph is loading, keep the map widgets available independently.
+    [0x60, 0x58]
+        .into_iter()
+        .filter_map(|shift| {
+            let (_, count) = game
+                .mem
+                .vector(address + PANEL_EDGES + shift, 20, MAX_EDGES)?;
+            Some((count, shift))
+        })
+        .max()
+        .map_or(0x60, |(_, shift)| shift)
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -275,6 +296,7 @@ impl Snapshot {
         if !game.mem.read(panel.children, &mut addresses) {
             return None;
         }
+        let mut rows = Rows::default();
         for index in 0..panel.count {
             let address = word(&addresses, index * 8);
             if !crate::memory::pointer(address) {
@@ -289,16 +311,13 @@ impl Snapshot {
             }
             let flags = dword(&header, UI_FLAGS);
             if matches!(flags & !VISIBLE, 0x5426f3 | 0x4426f3) {
-                if let Some(node) = read_node(game, widget) {
+                if let Some(node) = read_node(game, widget, &mut rows) {
                     snapshot.nodes.push(node);
                 }
-            } else if game.mem.u32(address + SHIP_KIND) == Some(2)
-                && game.mem.pointer(address + SHIP_ROW).is_some()
-                && let Some(position) = game.mem.array::<8>(address + SHIP_GRID)
-            {
+            } else if let Some(position) = rows.ship(game, address, flags) {
                 snapshot.ships.push(Ship {
                     widget,
-                    grid: grid(&position, 0),
+                    grid: position,
                     visible: flags & VISIBLE != 0,
                 });
             }
@@ -306,17 +325,17 @@ impl Snapshot {
         if snapshot.nodes.is_empty() {
             return None;
         }
-        if let Some((start, count)) = game.mem.vector(
-            panel.address + panel_data_offset(game, PANEL_EDGES),
-            20,
-            40_000,
-        ) {
+        let has_origin = snapshot.nodes.iter().any(|node| node.grid == [0, 0]);
+        if let Some((start, count)) =
+            game.mem
+                .vector(panel.address + panel.shift + PANEL_EDGES, 20, MAX_EDGES)
+        {
             let mut edges = vec![0; count * 20];
             if game.mem.read(start, &mut edges) {
                 for edge in edges.chunks_exact(20) {
                     let from = grid(edge, 4);
                     let to = grid(edge, 12);
-                    if to != [0, 0] && from != to {
+                    if from != to && (to != [0, 0] || has_origin) {
                         snapshot.edges.push([from.min(to), from.max(to)]);
                     }
                 }
@@ -324,41 +343,95 @@ impl Snapshot {
                 snapshot.edges.dedup();
             }
         }
-        Some(snapshot)
+        // Panning can append a block (and reallocate the vector) during a read.
+        // Accept an unchanged prefix, never a reordered or recycled set of widgets.
+        let (current, count) = game
+            .mem
+            .vector(panel.address + UI_CHILDREN, 8, MAX_CHILDREN)?;
+        let mut check = vec![0; addresses.len()];
+        (count >= panel.count && game.mem.read(current, &mut check) && check == addresses)
+            .then_some(snapshot)
     }
 }
 
-fn read_node(game: &Game, widget: Widget) -> Option<Node> {
+// Rows are shared by many nodes. Keep the cache local to one snapshot so a
+// world transition or language change cannot reuse a stale record.
+#[derive(Default)]
+struct Rows {
+    areas: HashMap<usize, (String, String)>,
+    maps: HashMap<usize, usize>,
+    actions: HashMap<usize, bool>,
+}
+
+impl Rows {
+    fn area(&mut self, game: &Game, row: usize) -> &(String, String) {
+        self.areas.entry(row).or_insert_with(|| {
+            let text = |offset| {
+                row.checked_add(offset)
+                    .and_then(|at| game.mem.pointer(at))
+                    .and_then(|address| game.mem.utf16(address, 128))
+                    .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+                    .unwrap_or_default()
+            };
+            (text(0), text(8))
+        })
+    }
+
+    fn ship(&mut self, game: &Game, address: usize, flags: u32) -> Option<Grid> {
+        if game.uses_steam_1_0_layout() {
+            if flags & !VISIBLE != 0x5026f1 {
+                return None;
+            }
+            let data = game.mem.array::<24>(address + QUICK_ACTION_ROW)?;
+            let row = word(&data, 0);
+            let ocean = self.actions.entry(row).or_insert_with(|| {
+                game.mem
+                    .pointer(row)
+                    .and_then(|p| game.mem.utf16(p, 32))
+                    .as_deref()
+                    == Some("Ocean_Reveal")
+            });
+            return ocean.then(|| grid(&data, QUICK_ACTION_GRID - QUICK_ACTION_ROW));
+        }
+        (game.mem.u32(address + SHIP_KIND)? == 2).then_some(())?;
+        game.mem.pointer(address + SHIP_ROW)?;
+        Some(grid(&game.mem.array::<8>(address + SHIP_GRID)?, 0))
+    }
+}
+
+fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
     let address = widget.address;
-    let node_shift = if game.uses_steam_1_0_layout() {
-        0x28
+    // EndgameMaps moved by 0x20, but WorldAreas and the grid moved by 0x28.
+    // A player hideout's map type identifies the reward-bearing node while
+    // its chosen WorldAreas row supplies the individual hideout name.
+    let (row_shift, node_shift) = if game.uses_steam_1_0_layout() {
+        (0x20, 0x28)
     } else {
-        0
+        (0, 0)
     };
     let data = game
         .mem
-        .array::<{ NODE_BADGES + 16 - NODE_MAP_DATA }>(address + NODE_MAP_DATA + node_shift)?;
-    let at = |offset| offset - NODE_MAP_DATA;
-    let row = if game.uses_steam_1_0_layout() {
-        Some(word(&data, at(NODE_MAP_DATA + 8)))
-    } else {
-        game.mem.pointer(word(&data, at(NODE_MAP_DATA)))
-    };
-    let id = row
-        .and_then(|row| game.mem.pointer(row))
-        .and_then(|text| game.mem.utf16(text, 128))
-        .unwrap_or_default();
-    let name_row = if game.uses_steam_1_0_layout() {
-        row.unwrap_or_default()
-    } else {
-        word(&data, at(NODE_WORLD_AREA))
-    };
-    let name = name_row
-        .checked_add(8)
-        .and_then(|row| game.mem.pointer(row))
-        .and_then(|text| game.mem.utf16(text, 128))
-        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
-        .unwrap_or_else(|| id.clone());
+        .array::<{ NODE_BADGES + 24 - NODE_MAP_DATA }>(address + NODE_MAP_DATA + row_shift)?;
+    let map = word(&data, 0);
+    let at = |offset| offset - NODE_MAP_DATA + node_shift - row_shift;
+    let map_area = *rows
+        .maps
+        .entry(map)
+        .or_insert_with(|| game.mem.pointer(map).unwrap_or_default());
+    let area = word(&data, NODE_WORLD_AREA - NODE_MAP_DATA);
+    let (mut id, mut name) = rows.area(game, area).clone();
+    if map_area != area && map_area != 0 {
+        let (kind, fallback) = rows.area(game, map_area);
+        if !kind.is_empty() {
+            id.clone_from(kind);
+        }
+        if name.is_empty() {
+            name.clone_from(fallback);
+        }
+    }
+    if name.is_empty() {
+        name.clone_from(&id);
+    }
     let begin = word(&data, at(NODE_BADGES));
     let end = word(&data, at(NODE_BADGES) + 8);
     let mut badges = Vec::new();
@@ -404,6 +477,11 @@ fn read_node(game: &Game, widget: Widget) -> Option<Node> {
                 content_labels.push(text);
             }
         }
+    }
+    // EndgameMapContent 70 marks the player-submitted hideout itself.
+    // 71 marks neighbouring maps with modifiers, 74 a claimable hideout.
+    if game.uses_steam_1_0_layout() && badges.contains(&70) && id != "PlayerAtlasHideoutInert" {
+        id = PLAYER_HIDEOUT.into();
     }
     let reward = (id == PLAYER_HIDEOUT)
         .then(|| Reward::read(game, address, node_shift))
@@ -451,7 +529,10 @@ mod tests {
         let game = Game::steam_layout_fixture();
         let id = utf16(PLAYER_HIDEOUT);
         let name = utf16("Apex of Divinity Hideout");
-        let area_row = [id.as_ptr() as usize, name.as_ptr() as usize];
+        let kind_row = [id.as_ptr() as usize, 0];
+        let map_row = [kind_row.as_ptr() as usize];
+        let area_id = utf16("HideoutDivine");
+        let area_row = [area_id.as_ptr() as usize, name.as_ptr() as usize];
         let reward_id = utf16("CurrencyModValuesx1");
         let reward_name = utf16("1x Divine Orb");
         let mut reward_row = [0; 0x38];
@@ -462,25 +543,48 @@ mod tests {
         let address = node.as_ptr() as usize;
         node[8..16].copy_from_slice(&address.to_le_bytes());
         node[UI_FLAGS..UI_FLAGS + 4].copy_from_slice(&0x5426f3_u32.to_le_bytes());
+        node[0x310..0x318].copy_from_slice(&(map_row.as_ptr() as usize).to_le_bytes());
         node[0x320..0x328].copy_from_slice(&(area_row.as_ptr() as usize).to_le_bytes());
         node[0x348..0x34c].copy_from_slice(&46_i32.to_le_bytes());
         node[0x34c..0x350].copy_from_slice(&44_i32.to_le_bytes());
         node[0x357] = 1;
         node[0x3f8..0x400].copy_from_slice(&(reward_row.as_ptr() as usize).to_le_bytes());
-        let children = [address];
+        let mut ship = [0_u8; 0x350];
+        let ship_address = ship.as_ptr() as usize;
+        ship[8..16].copy_from_slice(&ship_address.to_le_bytes());
+        ship[UI_FLAGS..UI_FLAGS + 4].copy_from_slice(&0x5026f1_u32.to_le_bytes());
+        let action_id = utf16("Ocean_Reveal");
+        let action = [action_id.as_ptr() as usize];
+        ship[0x310..0x318].copy_from_slice(&(action.as_ptr() as usize).to_le_bytes());
+        ship[0x320..0x324].copy_from_slice(&12_i32.to_le_bytes());
+        ship[0x324..0x328].copy_from_slice(&5_i32.to_le_bytes());
+        let children = [address, ship_address];
         let edge = [0_u32, 46, 44, 49, 45];
         let edge_start = edge.as_ptr() as usize;
         let edge_end = edge_start + std::mem::size_of_val(&edge);
-        let mut panel = [0_usize; 0x600 / 8];
+        let mut panel = [0_usize; 0x700 / 8];
+        let range = children.as_ptr_range();
+        panel[UI_CHILDREN / 8..][..3].copy_from_slice(&[
+            range.start as usize,
+            range.end as usize,
+            range.end as usize,
+        ]);
         panel[0x5e8 / 8..][..3].copy_from_slice(&[edge_start, edge_end, edge_end]);
         std::hint::black_box((
             &id,
+            &kind_row,
+            &map_row,
+            &area_id,
+            &action_id,
+            &action,
+            &children,
             &name,
             &area_row,
             &reward_id,
             &reward_name,
             &reward_row,
             &node,
+            &ship,
             &edge,
             &panel,
         ));
@@ -489,6 +593,7 @@ mod tests {
             Panel {
                 address: panel.as_ptr() as usize,
                 world_ui: 0,
+                shift: 0x58,
                 children: children.as_ptr() as usize,
                 count: children.len(),
             },
@@ -501,5 +606,58 @@ mod tests {
         assert_eq!(hideout.state, State::Accessible);
         assert_eq!(hideout.reward.as_ref().unwrap().label(), "Divine Orb ×1");
         assert_eq!(snapshot.edges, [[[46, 44], [49, 45]]]);
+        assert_eq!(snapshot.ships.len(), 1);
+        assert_eq!(snapshot.ships[0].grid, [12, 5]);
+        assert!(!snapshot.ships[0].visible);
+        let prefix = Panel {
+            address: panel.as_ptr() as usize,
+            world_ui: 0,
+            shift: 0x58,
+            children: children.as_ptr() as usize,
+            count: 1,
+        };
+        assert!(Snapshot::read(&game, prefix).unwrap().ships.is_empty());
+        assert!(Panel { count: 2, ..prefix }.contains_snapshot(prefix));
+        assert!(!prefix.contains_snapshot(Panel { count: 2, ..prefix }));
+        assert_eq!(panel_shift(&game, prefix.address), 0x58);
+        panel[0x5e8 / 8..][..4].copy_from_slice(&[0, edge_start, edge_end, edge_end]);
+        std::hint::black_box(&panel);
+        let shift = panel_shift(&game, prefix.address);
+        assert_eq!(shift, 0x60);
+        let updated = Snapshot::read(
+            &game,
+            Panel {
+                shift,
+                count: 2,
+                ..prefix
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.edges, snapshot.edges);
+        panel[0x5f0 / 8..][..3].fill(0);
+        std::hint::black_box(&panel);
+        let loading = Snapshot::read(
+            &game,
+            Panel {
+                shift,
+                count: 2,
+                ..prefix
+            },
+        )
+        .unwrap();
+        assert!(loading.edges.is_empty());
+        assert_eq!(loading.nodes.len(), 1);
+        let old_children = [ship_address, address];
+        assert!(
+            Snapshot::read(
+                &game,
+                Panel {
+                    children: old_children.as_ptr() as usize,
+                    count: 2,
+                    ..prefix
+                }
+            )
+            .is_none()
+        );
     }
 }

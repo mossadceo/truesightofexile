@@ -1016,7 +1016,7 @@ fn icon_category(key: &str) -> usize {
         "boss" | "boss_arena" | "pinnacle_inactive" => 2,
         "normal" | "magic" | "rare" | "unique" | "hidden_monster" | "friendly" => 3,
         "chest" | "magic_chest" | "rare_chest" | "strongbox" | "research_strongbox"
-        | "armourer_strongbox" => 4,
+        | "armourer_strongbox" | "supplies_chest" => 4,
         key if key.starts_with("breach") => 5,
         key if key.starts_with("expedition_")
             || matches!(key, "runestone" | "runestone_encounter") =>
@@ -1323,7 +1323,7 @@ impl View {
                     } else {
                         lang.text("Изменить иконку", "Change icon")
                     },
-                    icon_name(key)
+                    icon_name(key, lang)
                 ));
             button = if let Some(sprite) = sprite {
                 button.child(img(sprite).size(px(23.)))
@@ -1348,7 +1348,7 @@ impl View {
                     .child(
                         Button::new(SharedString::from(format!("object-{key}")))
                             .ghost()
-                            .label(icon_name(key))
+                            .label(icon_name(key, lang))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.selected = row_key.clone();
                                 cx.notify();
@@ -1362,7 +1362,7 @@ impl View {
                                 .accessibility_label(format!(
                                     "{} · {}",
                                     lang.text("Цель маршрута", "Route target"),
-                                    icon_name(key)
+                                    icon_name(key, lang)
                                 ))
                                 .checked(route_enabled)
                                 .on_change(cx.listener({
@@ -1380,7 +1380,7 @@ impl View {
                                 .accessibility_label(format!(
                                     "{} · {}",
                                     lang.text("Видимость иконки", "Icon visibility"),
-                                    icon_name(key)
+                                    icon_name(key, lang)
                                 ))
                                 .checked(visible)
                                 .on_change(cx.listener({
@@ -1500,7 +1500,7 @@ impl View {
                         .child(list),
                     )
                     .child(
-                        panel(icon_name(&self.selected))
+                        panel(icon_name(&self.selected,lang))
                             .w(px(265.))
                             .self_start()
                             .when(!selected_in_results, |panel| {
@@ -1541,14 +1541,16 @@ impl View {
 
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(atlas) = &self.atlas {
-            let (cols, _) = atlas.dimensions();
             let cell = serde_json::from_value::<[u8; 2]>(
                 self.data["styles"][&self.selected]["cell"].clone(),
             )
             .ok();
             self.picker = Some(
-                cell.filter(|cell| atlas.contains(*cell))
-                    .map_or(0, |[x, y]| (usize::from(y) * cols + usize::from(x)) / 98),
+                atlas
+                    .cells()
+                    .position(|candidate| Some(candidate) == cell)
+                    .unwrap_or_default()
+                    / 98,
             );
             self.picker_focus
                 .get_or_insert_with(|| cx.focus_handle())
@@ -1577,15 +1579,15 @@ impl View {
     fn picker(&mut self, page: usize, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.language();
         let close_focus = self.picker_focus.clone().unwrap();
-        let (cols, rows) = self.atlas.as_ref().unwrap().dimensions();
-        let pages = (cols * rows).div_ceil(98);
+        let cells: Vec<_> = self.atlas.as_ref().unwrap().cells().collect();
+        let pages = (cells.len()).div_ceil(98);
         let first = page * 98;
         let selected =
             serde_json::from_value::<[u8; 2]>(self.data["styles"][&self.selected]["cell"].clone())
                 .ok();
         let grid = div().flex().flex_wrap().gap_1().max_w(px(630.)).children(
-            (first..(first + 98).min(cols * rows)).filter_map(|index| {
-                let cell = [(index % cols) as u8, (index / cols) as u8];
+            (first..(first + 98).min(cells.len())).filter_map(|index| {
+                let cell = cells[index];
                 let current = selected == Some(cell);
                 let label = if current {
                     lang.text("Текущий спрайт", "Current sprite")
@@ -1617,7 +1619,7 @@ impl View {
         panel(format!(
             "{} · {}",
             self.language().text("Атлас", "Atlas"),
-            icon_name(&self.selected)
+            icon_name(&self.selected, lang)
         ))
         .id("sprite-picker")
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {

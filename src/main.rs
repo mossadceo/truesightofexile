@@ -745,11 +745,7 @@ impl Scene {
         if !grid.contains(player) {
             return None;
         }
-        let contour = grid
-            .contours()
-            .into_iter()
-            .map(|edge| edge.map(|cell| grid.at(cell)))
-            .collect();
+        let contour = grid.contours().into();
         let code = &area.code;
         let landmarks = if tiles_ready {
             game.landmarks(
@@ -895,7 +891,11 @@ impl Scene {
                 seen.insert(point.id);
                 if matches!(
                     point.style.as_str(),
-                    "abyss_crack" | "abyss_pit" | "research_strongbox" | "armourer_strongbox"
+                    "supplies_chest"
+                        | "abyss_crack"
+                        | "abyss_pit"
+                        | "research_strongbox"
+                        | "armourer_strongbox"
                 ) {
                     memory.static_points.insert(point.id, point.clone());
                 }

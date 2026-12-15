@@ -39,33 +39,52 @@ pub fn rejoin_index(path: &[[usize; 2]], player: Position, reuse: usize) -> usiz
         .map_or(reuse, |(index, _)| reuse.max(index + 1))
 }
 
+fn contour_run(
+    lines: &mut Vec<[Position; 2]>,
+    start: &mut Option<Position>,
+    x: usize,
+    y: usize,
+    height: Option<f32>,
+) {
+    let at = |z| Position {
+        x: x as f32,
+        y: y as f32,
+        z,
+    };
+    if let Some(from) = *start {
+        if height == Some(from.z) {
+            return;
+        }
+        lines.push([from, at(height.unwrap_or(from.z))]);
+    }
+    *start = height.map(at);
+}
+
 impl Grid {
     fn walk(&self, x: usize, y: usize) -> bool {
         x < self.width && y < self.height && self.walkable[y * self.width + x] != 0
     }
 
-    pub fn contours(&self) -> Vec<[[usize; 2]; 2]> {
+    pub fn contours(&self) -> Vec<[Position; 2]> {
         let mut lines = Vec::new();
+        // Sweep both axes in row order. Sampling the cell below or right of
+        // every boundary would take half the heights from impassable terrain.
+        let mut vertical = vec![None; self.width + 1];
         for y in 0..=self.height {
-            let mut start = None;
-            for x in 0..=self.width {
-                let edge = (y > 0 && self.walk(x, y - 1)) != self.walk(x, y);
-                if edge {
-                    start.get_or_insert(x);
-                } else if let Some(from) = start.take() {
-                    lines.push([[from, y], [x, y]]);
+            let mut horizontal = None;
+            let mut left = false;
+            for (x, column) in vertical.iter_mut().enumerate() {
+                let here = self.walk(x, y);
+                let above = y > 0 && self.walk(x, y - 1);
+                if above != here || horizontal.is_some() {
+                    let z = (above != here).then(|| self.at([x, y - usize::from(above)]).z);
+                    contour_run(&mut lines, &mut horizontal, x, y, z);
                 }
-            }
-        }
-        for x in 0..=self.width {
-            let mut start = None;
-            for y in 0..=self.height {
-                let edge = (x > 0 && self.walk(x - 1, y)) != self.walk(x, y);
-                if edge {
-                    start.get_or_insert(y);
-                } else if let Some(from) = start.take() {
-                    lines.push([[x, from], [x, y]]);
+                if left != here || column.is_some() {
+                    let z = (left != here).then(|| self.at([x - usize::from(left), y]).z);
+                    contour_run(&mut lines, column, x, y, z);
                 }
+                left = here;
             }
         }
         lines
@@ -385,14 +404,38 @@ mod tests {
             tile_heights: vec![],
             sub_heights: vec![],
         };
+        let mut edges = grid
+            .contours()
+            .into_iter()
+            .map(|pair| pair.map(|p| [p.x as usize, p.y as usize]))
+            .collect::<Vec<_>>();
+        edges.sort_unstable();
         assert_eq!(
-            grid.contours(),
+            edges,
             [
+                [[0, 0], [0, 1]],
                 [[0, 0], [2, 0]],
                 [[0, 1], [2, 1]],
-                [[0, 0], [0, 1]],
                 [[2, 0], [2, 1]]
             ]
         );
+    }
+
+    #[test]
+    fn contour_tracks_walkable_elevation_on_both_sides_of_a_ledge() {
+        let grid = Grid {
+            width: 3,
+            height: 3,
+            walkable: vec![0, 0, 0, 1, 1, 0, 0, 0, 0],
+            tile_heights: vec![],
+            sub_heights: vec![99, 99, 99, 2, 4, 99, 99, 99, 99],
+        };
+        let edges = grid.contours();
+        assert_eq!(edges.len(), 6);
+        for [start, end] in edges {
+            let z = if start.x == 0.0 { -15.625 } else { -31.25 };
+            assert_eq!(start.z, z);
+            assert_eq!(end.z, if end.x == 0.0 { -15.625 } else { -31.25 });
+        }
     }
 }

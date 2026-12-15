@@ -558,7 +558,7 @@ impl View {
     fn player_hideouts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         use crate::atlas_revealer::{
             journal::{DiscoveryAction, RouteStatus},
-            rewards::{CATALOGUE, canonical_name},
+            rewards::{canonical_name, catalogue_names},
         };
         use gpui_kit::component::popover::Popover;
 
@@ -568,12 +568,11 @@ impl View {
         let journal = self.editor.hideout_view();
         let search = self.input("hideout-reward-search", window, cx);
         let term = canonical_name(search.read(cx).value().as_str());
-        let mut catalogue: BTreeMap<_, _> = CATALOGUE
-            .lines()
+        let mut catalogue: BTreeMap<_, _> = catalogue_names()
             .map(|name| (canonical_name(name), name))
             .collect();
         for (entry, _) in &journal.discoveries {
-            catalogue.insert(canonical_name(&entry.reward.name), &entry.reward.name);
+            catalogue.insert(filter.key(&entry.reward), &entry.reward.name);
         }
         let mut options: Vec<_> = catalogue
             .into_iter()

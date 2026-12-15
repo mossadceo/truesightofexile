@@ -1,9 +1,18 @@
+pub fn supplies_chest(path: &str) -> bool {
+    path.starts_with("metadata/chests/conquerors/supplieschest")
+}
+
 pub fn mechanic(
     path: &str,
     icon: &str,
     model: &str,
     mod_names: &[String],
 ) -> Option<(&'static str, &'static str)> {
+    if icon == "conquerorsencounter"
+        || (supplies_chest(path) && icon != "conquerorsencounterinactive")
+    {
+        return Some(("supplies_chest", "Supplies Chest"));
+    }
     if icon == "essence" {
         return Some(("essence", "Essence"));
     }
@@ -105,6 +114,27 @@ pub fn mechanic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplies_are_distinct_from_spoils_and_inactive_encounters() {
+        let path = "metadata/chests/conquerors/supplieschestcampaign@1";
+        for (p, icon) in [
+            (path, ""),
+            ("metadata/terrain/encounter", "conquerorsencounter"),
+        ] {
+            assert_eq!(mechanic(p, icon, "", &[]).unwrap().0, "supplies_chest");
+        }
+        assert_eq!(mechanic(path, "conquerorsencounterinactive", "", &[]), None);
+        assert_eq!(
+            mechanic(
+                "metadata/chests/conquerors/act1missionsspoilssmall",
+                "",
+                "",
+                &[]
+            ),
+            None
+        );
+    }
 
     #[test]
     fn expedition_rewards_take_priority_and_preserve_model_variants() {

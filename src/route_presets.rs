@@ -305,6 +305,7 @@ fn builtin_target(selection: Preset, key: &str) -> bool {
                     | "abyss_pit"
                     | "ritual"
                     | "loathsome_mire"
+                    | "supplies_chest"
                     | "strongbox"
                     | "shrine"
                     | "vaal_ruins"
@@ -378,8 +379,12 @@ mod tests {
     #[test]
     fn built_in_presets_have_the_expected_targets() {
         let mut settings = Settings::default();
-        for (preset, count) in [(Preset::Acts, 8), (Preset::BossRush, 3), (Preset::Full, 25)] {
+        for (preset, count) in [(Preset::Acts, 8), (Preset::BossRush, 3), (Preset::Full, 26)] {
             settings.apply_route_preset(preset);
+            assert_eq!(
+                settings.style("supplies_chest").path,
+                preset == Preset::Full
+            );
             assert_eq!(
                 settings.styles.values().filter(|style| style.path).count(),
                 count

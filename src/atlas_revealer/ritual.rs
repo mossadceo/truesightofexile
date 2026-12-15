@@ -8,15 +8,16 @@ use crate::{
 
 use super::{
     metadata::{is_hideout, is_tower, is_unique},
-    reader::{Grid, Node, Panel, State, grid, panel_data_offset},
+    reader::{Grid, Node, Panel, State, grid},
 };
 
 const CANDIDATES: usize = 0x578;
 const LINE_SEED: usize = 0x628;
 const PENDING: usize = 0x630;
 const COMMITTED: usize = 0x648;
-const SECOND_MOD: u32 = 0x670e;
-const EXTRA_MAPS: u32 = 0x670d;
+// Steam 1.0 uses one-based Stats keys in the active Atlas modifier list.
+const EXTRA_MAPS: u32 = 26245;
+const SECOND_MOD: u32 = 26246;
 const MAX_PATHS: usize = 8192;
 const MAX_DEPTH: usize = 16;
 pub const TWO_MODS: &str = "[2 mods]";
@@ -45,13 +46,11 @@ pub struct Live {
 impl Live {
     pub fn read(game: &Game, panel: Panel, nodes: &[Node]) -> Option<Self> {
         let address = panel.address;
-        let field = |offset| address + panel_data_offset(game, offset);
+        let field = |offset| address + panel.shift + offset;
         let seed = game.mem.u32(field(LINE_SEED))?;
         let pending = read_grids(game, field(PENDING), 10_000)?;
         let committed = read_grids(game, field(COMMITTED), MAX_DEPTH + 1)?;
-        let stats = [0x308, 0x320]
-            .into_iter()
-            .find_map(|offset| stats_at(game, address + offset))?;
+        let stats = atlas_stats(game, panel)?;
         let data = span(game, field(CANDIDATES), 68, 65_536)?;
         let candidates: BTreeMap<_, _> = data
             .chunks_exact(68)
@@ -149,7 +148,14 @@ impl Live {
             };
             let actual = game
                 .mem
-                .pointer(node.widget.address + 0x3f8)
+                .pointer(
+                    node.widget.address
+                        + if game.uses_steam_1_0_layout() {
+                            0x420
+                        } else {
+                            0x3f8
+                        },
+                )
                 .and_then(|child| game.mem.wstring(child + 0x490))
                 .filter(|text| !text.trim().is_empty());
             let prediction = self
@@ -399,11 +405,11 @@ fn read_grids(game: &Game, address: usize, limit: usize) -> Option<Vec<Grid>> {
     )
 }
 
-fn stats_at(game: &Game, address: usize) -> Option<BTreeMap<u32, i32>> {
-    let pointer = game.mem.pointer(address)?;
+pub(super) fn atlas_stats(game: &Game, panel: Panel) -> Option<BTreeMap<u32, i32>> {
+    let pointer = game.mem.pointer(panel.address + 0x308)?;
     let object = game.mem.pointer(pointer + 0x1b0)?;
-    let stats = game.mem.pointer(object + 0x3aa0)?;
-    let bytes = span(game, stats + 0x408, 40, 8192)?;
+    let stats = game.mem.pointer(object + 0x3ca8)?;
+    let bytes = span(game, stats + 0x418, 40, 8192)?;
     let values: BTreeMap<_, _> = bytes
         .chunks_exact(40)
         .filter_map(|record| {
@@ -412,7 +418,7 @@ fn stats_at(game: &Game, address: usize) -> Option<BTreeMap<u32, i32>> {
             (key != 0 && value != 0).then_some((key, value))
         })
         .collect();
-    (!values.is_empty()).then_some(values)
+    Some(values)
 }
 
 fn read_pick_counter(game: &Game, world_ui: usize) -> Option<usize> {
@@ -554,6 +560,11 @@ mod tests {
             blocked: BTreeSet::from([blocked]),
         };
         let planner = live.plan(&[]);
+        let mageblood = REWARDS.iter().find(|r| r.name == "Mageblood").unwrap();
+        assert!(!live.allow(mageblood));
+        live.stats.insert(25808, 1);
+        assert!(live.allow(mageblood));
+        live.stats.remove(&25808);
         assert_eq!(planner.paths.len(), 1);
         let chain = &planner.paths[0];
         assert_eq!(chain.grid, [start, next, goal]);

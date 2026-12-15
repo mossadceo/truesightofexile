@@ -6,6 +6,51 @@ use std::{
 
 pub(crate) static BUNDLED_ATLAS: &[u8] = include_bytes!("../data/radar-icons.png");
 
+// Extra cell outside the original 14 × 77 sheet. A custom sheet can
+// supply its own artwork at the same coordinates.
+const SUPPLIES: [u8; 2] = [0, 77];
+
+fn supplies_pixel(x: usize, y: usize) -> [u8; 4] {
+    let x = x as i32 - 32;
+    let y = y as i32;
+    let u = x.abs();
+    let ink = [26, 16, 24, 255];
+    let gold = [255, 198, 66, 255];
+    let steel = [239, 250, 255, 255];
+    // Tapered shield with a gold rim and two enamel facets.
+    let edge = (19 - u)
+        .min((y - 10 - u / 4).min(55 - y - u * 3 / 4))
+        .min(30 - u - y / 4);
+    if edge >= 0 {
+        return match edge {
+            0..=2 => ink,
+            3..=5 => gold,
+            _ if u <= 2 || (y - 27).abs() <= 2 => steel,
+            _ if x < 0 => [42, 150, 219, 255],
+            _ => [20, 65, 136, 255],
+        };
+    }
+    let along = if y < 32 { y - u } else { y + u - 64 };
+    let across = ((y - 32).abs() - u).abs();
+    if (5..=12).contains(&along) && across <= 11 {
+        return if (7..=10).contains(&along) && across <= 9 {
+            gold
+        } else {
+            ink
+        };
+    }
+    if (-29..=31).contains(&along) && across <= 6.min(along + 29) {
+        return if across > 3 || along < -25 || along > 28 {
+            ink
+        } else if along > 12 {
+            gold
+        } else {
+            steel
+        };
+    }
+    [0; 4]
+}
+
 pub struct Atlas {
     rgba: Vec<u8>,
     width: usize,
@@ -67,14 +112,23 @@ impl Atlas {
     }
 
     pub fn contains(&self, [col, row]: [u8; 2]) -> bool {
+        [col, row] == SUPPLIES || self.in_sheet([col, row])
+    }
+
+    fn in_sheet(&self, [col, row]: [u8; 2]) -> bool {
         (usize::from(col) + 1) * 64 <= self.width && (usize::from(row) + 1) * 64 <= self.height
     }
 
-    pub fn dimensions(&self) -> (usize, usize) {
-        (self.width / 64, self.height / 64)
+    pub fn cells(&self) -> impl Iterator<Item = [u8; 2]> {
+        (0..self.height / 64)
+            .flat_map(move |row| (0..self.width / 64).map(move |col| [col as u8, row as u8]))
+            .chain((!self.in_sheet(SUPPLIES)).then_some(SUPPLIES))
     }
 
     pub fn sample(&self, [col, row]: [u8; 2], x: usize, y: usize) -> [u8; 4] {
+        if [col, row] == SUPPLIES && !self.in_sheet(SUPPLIES) {
+            return supplies_pixel(x, y);
+        }
         let offset = ((usize::from(row) * 64 + y) * self.width + usize::from(col) * 64 + x) * 4;
         self.rgba[offset..offset + 4].try_into().unwrap()
     }
@@ -102,6 +156,17 @@ mod tests {
                 assert!(atlas.contains(cell), "{key}: {cell:?}");
             }
         }
+    }
+
+    #[test]
+    fn supplies_icon_is_visible_by_default() {
+        let atlas = Atlas::bundled().unwrap();
+        let style = crate::settings::Settings::default().style("supplies_chest");
+        assert!(style.show && style.path);
+        assert_eq!(atlas.cells().filter(|&cell| cell == SUPPLIES).count(), 1);
+        assert_eq!(style.cell, Some(SUPPLIES));
+        assert_eq!(atlas.sample(SUPPLIES, 32, 28)[3], 255);
+        assert_eq!(atlas.sample(SUPPLIES, 0, 0)[3], 0);
     }
 
     #[test]

@@ -965,7 +965,7 @@ fn stage_settings(state: &mut State, settings: Settings) {
     state.revision += 1;
 }
 
-fn icon_name(key: &str) -> String {
+fn icon_name(key: &str, lang: Language) -> String {
     match key {
         "normal" => "Normal Monster",
         "magic" => "Magic Monster",
@@ -987,6 +987,7 @@ fn icon_name(key: &str) -> String {
         "chest" => "Chest",
         "magic_chest" => "Magic Chest",
         "rare_chest" => "Rare Chest",
+        "supplies_chest" => lang.text("Сундук с припасами", "Supplies Chest"),
         "shrine" => "Shrine",
         "strongbox" => "Strongbox",
         "other" => "Other POIs",
@@ -1019,6 +1020,7 @@ fn icon_matches(key: &str, lower_query: &str) -> bool {
         "stairs" => "лестница",
         "npc" | "special_npc" => "персонаж нпс",
         "chest" | "magic_chest" | "rare_chest" => "сундук",
+        "supplies_chest" => "сундук с припасами припасы завоеватели conquerors",
         "shrine" => "святилище",
         "strongbox" => "ларец",
         "normal" => "обычный монстр",
@@ -1031,7 +1033,9 @@ fn icon_matches(key: &str, lower_query: &str) -> bool {
     };
     key.contains(lower_query)
         || key.replace('_', " ").contains(lower_query)
-        || icon_name(key).to_lowercase().contains(lower_query)
+        || icon_name(key, Language::En)
+            .to_lowercase()
+            .contains(lower_query)
         || russian.contains(lower_query)
 }
 
@@ -1279,6 +1283,7 @@ mod tests {
         for (key, query) in [
             ("exit", "выход"),
             ("boss", "босс"),
+            ("supplies_chest", "припасы"),
             ("waypoint", "путевая точка"),
         ] {
             assert!(icon_matches(key, query));

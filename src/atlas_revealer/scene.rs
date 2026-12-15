@@ -194,7 +194,7 @@ impl Scene {
             if let Some(mut snapshot) = snapshot
                 && self.last_request == Some((job_session, job_panel, requested))
                 && job_session == session
-                && job_panel == panel
+                && panel.contains_snapshot(job_panel)
                 && game.is_current(session)
             {
                 let binding = editor.hideout_binding().0;
@@ -242,7 +242,7 @@ impl Scene {
                 .last_request
                 .is_none_or(|(last_session, last_panel, at)| {
                     last_session != session
-                        || last_panel.address != panel.address
+                        || last_panel != panel
                         || now.duration_since(at) >= Duration::from_millis(275)
                 })
         {
@@ -257,8 +257,10 @@ impl Scene {
                         return None;
                     }
                     let snapshot = Snapshot::read(&game, panel)?;
-                    (game.is_current(session) && Panel::find(&game, session) == Some(panel))
-                        .then_some(snapshot)
+                    (game.is_current(session)
+                        && Panel::find(&game, session)
+                            .is_some_and(|current| current.contains_snapshot(panel)))
+                    .then_some(snapshot)
                 }),
             ));
         }
@@ -373,11 +375,14 @@ impl Scene {
                 let Some(name) = names.get(&grid) else {
                     continue;
                 };
-                let point = rects
-                    .get(&grid)
-                    .and_then(|rect| center(*rect))
-                    .map(|at| at.map(f64::from))
-                    .or_else(|| live.map(|fit| fit.project(grid)))
+                let point = live
+                    .map(|fit| fit.project(grid))
+                    .or_else(|| {
+                        rects
+                            .get(&grid)
+                            .and_then(|rect| center(*rect))
+                            .map(|at| at.map(f64::from))
+                    })
                     .or_else(|| {
                         let (_, _, _, old_origin, fit) = previous?;
                         let point = fit.project(grid);
@@ -788,6 +793,7 @@ impl Cache {
             }
         }
         let query = query(&settings.search);
+        prepared.searching = !query.is_empty();
         let category_targets: Vec<_> = settings.groups.iter().map(group_targets).collect();
         for (index, (node, tags)) in self.snapshot.nodes.iter().zip(&self.content).enumerate() {
             let linked = self.routes.links.get(&node.grid).map_or(0, Vec::len);
@@ -811,13 +817,20 @@ impl Cache {
             search_content.extend(node.content_labels.iter().cloned());
             let stock = stock_name(&node.id).unwrap_or(name);
             let found = matches_search(&query, name, &search_content)
-                || (stock != name && matches_search(&query, stock, &[]));
+                || (stock != name && matches_search(&query, stock, &[]))
+                || matches_search(&query, &node.id, &[])
+                || node.reward.as_ref().is_some_and(|reward| {
+                    matches_search(&query, &reward.label(), &[])
+                        || matches_search(&query, &reward.key(), &[])
+                        || matches_search(&query, &reward.id, &[])
+                });
             let has = |term: &str| {
                 search_content
                     .iter()
                     .any(|tag| tag.to_ascii_lowercase().contains(term))
             };
-            let nexus = has("corruption") && has("powerful map boss") && !is_arbiter(&node.id);
+            let nexus = !is_arbiter(&node.id)
+                && (has("corrupted nexus") || (has("corruption") && has("powerful map boss")));
             let names = [normalize(&node.id), normalize(name), normalize(stock)];
             let names = names.each_ref().map(String::as_str);
             let abyssal_depths = tags.iter().any(|tag| tag.name == "Abyssal Depths");
@@ -878,9 +891,10 @@ impl Cache {
                 name: name.clone(),
                 group: group.map(|group| (group.text, group.background)),
                 visible: visible_map,
-                selected: selected_group.is_some(),
+                // A manual search must work even when its route switch is off.
+                selected: selected_group.is_some() || (!query.is_empty() && found),
                 vaal: has("vaal beacon"),
-                corruption: has("corruption"),
+                corruption: nexus || has("corruption"),
                 ritual: has("ritual"),
             });
         }
@@ -1075,6 +1089,9 @@ impl Cache {
             );
         }
 
+        if prepared.searching && prepared.targets.is_empty() {
+            self.guide_search(prepared, &centers, rects, bounds, &mut labels);
+        }
         for node in &self.snapshot.nodes {
             if node.reward.is_none() && !prepared.targets.contains(&node.grid) {
                 continue;
@@ -1137,6 +1154,56 @@ impl Cache {
         }
 
         frame
+    }
+
+    fn guide_search(
+        &self,
+        prepared: &Prepared,
+        centers: &BTreeMap<Grid, Screen>,
+        rects: &BTreeMap<Grid, Rect>,
+        bounds: Bounds,
+        marks: &mut Vec<Mark>,
+    ) {
+        let mut nearest = None;
+        let mut count = 0;
+        let mut distance = f64::INFINITY;
+        let fit = estimate_atlas_projection(rects, bounds);
+        for item in prepared.maps.iter().filter(|item| item.visible) {
+            let grid = self.snapshot.nodes[item.index].grid;
+            let actual = centers.get(&grid).copied();
+            if actual.is_some_and(|[x, y]| {
+                (0..bounds.width).contains(&x) && (0..bounds.height).contains(&y)
+            }) {
+                return;
+            }
+            count += 1;
+            let point = fit
+                .map(|f| f.project(grid))
+                .or_else(|| actual.map(|at| at.map(f64::from)));
+            let d = point.map_or(f64::INFINITY, |[x, y]| {
+                (x - f64::from(bounds.width) / 2.).hypot(y - f64::from(bounds.height) / 2.)
+            });
+            if nearest.is_none() || d < distance {
+                distance = d;
+                nearest = Some((grid, item, point));
+            }
+        }
+        if let Some((grid, item, point)) = nearest {
+            let name = if point.is_some() {
+                format!("{} [{}, {}] · {count}", item.name, grid[0], grid[1])
+            } else {
+                format!("{} · {count}", item.name)
+            };
+            paint_hideout_guide(
+                marks,
+                point,
+                bounds,
+                (bounds.height / 56).clamp(16, 28),
+                &mut Vec::new(),
+                &name,
+                grid,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1216,6 +1283,7 @@ impl Cache {
 
 #[derive(Default)]
 struct Prepared {
+    searching: bool,
     targets: Vec<Grid>,
     segments: BTreeMap<[Grid; 2], Rgba>,
     waypoints: BTreeMap<Grid, (Rgba, i32)>,
@@ -1720,6 +1788,74 @@ fn label(at: Screen, text: String, font: i32, foreground: Rgba, background: Opti
 mod tests {
     use super::*;
     use crate::atlas_revealer::reader::{Node, Widget};
+
+    #[test]
+    fn manual_search_finds_distant_rewards_without_turning_on_category_routes() {
+        let node = Node {
+            widget: Widget {
+                address: 0,
+                index: 8,
+            },
+            grid: [-92, 48],
+            id: "PlayerAtlasHideout".into(),
+            name: "Canal Hideout".into(),
+            biome: 0,
+            state: State::Locked,
+            badges: vec![],
+            badge_widgets: vec![],
+            content_labels: vec![],
+            tokens: vec![],
+            reward: Some(super::super::rewards::Reward::new(
+                "CurrencyModValuesx5".into(),
+                Some("5x Divine Orb".into()),
+            )),
+        };
+        let snapshot = Snapshot {
+            nodes: vec![node],
+            edges: vec![],
+            ships: vec![],
+        };
+        let session = Session {
+            state: 1,
+            area: 2,
+            hash: 3,
+            render: 4,
+        };
+        let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
+        let settings = AtlasSettings {
+            only_selected_categories: true,
+            search: "divine orb".into(),
+            groups: vec![],
+            ..AtlasSettings::default()
+        };
+        let prepared = cache.prepare(&settings, Language::En, &[]);
+        assert!(prepared.maps[0].visible && prepared.maps[0].selected);
+        assert!(prepared.segments.is_empty());
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let mut labels = vec![];
+        let mut centers = BTreeMap::from([([-92, 48], [-7000, 100])]);
+        cache.guide_search(&prepared, &centers, &BTreeMap::new(), bounds, &mut labels);
+        assert!(labels.iter().any(
+            |m| matches!(m, Mark::Label { text, .. } if text.contains("Canal Hideout [-92, 48]"))
+        ));
+        labels.clear();
+        centers.clear();
+        cache.guide_search(&prepared, &centers, &BTreeMap::new(), bounds, &mut labels);
+        assert!(
+            labels
+                .iter()
+                .any(|m| matches!(m, Mark::Label { text, .. } if text.contains("[-92, 48]")))
+        );
+        labels.clear();
+        centers.insert([-92, 48], [100, 100]);
+        cache.guide_search(&prepared, &centers, &BTreeMap::new(), bounds, &mut labels);
+        assert!(labels.is_empty());
+    }
 
     #[test]
     fn remembered_route_draws_only_links_present_after_returning() {

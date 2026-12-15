@@ -695,6 +695,13 @@
         220
       ]
     },
+    "supplies_chest": {
+      "show": true,
+      "cell": [0, 77],
+      "size": 28,
+      "path": true,
+      "color": [255, 190, 62]
+    },
     "magic": {
       "show": true,
       "cell": [

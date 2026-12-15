@@ -26,9 +26,14 @@ pub fn verify() -> std::io::Result<()> {
     }
     for (name, text, expected) in [
         (
+            "hideout-rewards.tsv",
+            crate::atlas_revealer::rewards::CATALOGUE,
+            "2866bc3e7192419d26e6d18cdf764140f835055c88828a7582f4436998708772",
+        ),
+        (
             "default-profile.json",
             DEFAULT_PROFILE,
-            "3b59a5cb40dfb5bb77c04c4306c513725b52ce21edd37fbe78ce8807eab5578c",
+            "0dd4bbd634a06cbaece85fd450930a069181cc51fa59244080fcc128c7df1cd2",
         ),
         (
             "landmarks.tsv",
