@@ -149,6 +149,7 @@ pub struct Editor {
 }
 
 struct State {
+    expedition: crate::expedition::Status,
     #[cfg(feature = "diagnostics")]
     report: Option<(PathBuf, Language)>,
     #[cfg(feature = "diagnostics")]
@@ -265,6 +266,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                     hwnd: native.hwnd.get() as usize,
                     path: Arc::new(path.clone()),
                     shared: Arc::new(Mutex::new(State {
+                        expedition: Default::default(),
                         #[cfg(feature = "diagnostics")]
                         report: None,
                         #[cfg(feature = "diagnostics")]
@@ -375,6 +377,12 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
 }
 
 impl Editor {
+    pub fn set_expedition(&self, status: crate::expedition::Status) {
+        let mut state = self.shared.lock().unwrap();
+        state.expedition = status;
+        state.revision += 1;
+    }
+
     fn update_ritual_window(&self, opened: &mut Option<AnyWindowHandle>, cx: &mut App) {
         let (show, anchor, settings) = {
             let shared = self.shared.lock().unwrap();
@@ -1212,6 +1220,7 @@ mod tests {
             hwnd: 0,
             path: Arc::new(path),
             shared: Arc::new(Mutex::new(State {
+                expedition: Default::default(),
                 #[cfg(feature = "diagnostics")]
                 report: None,
                 #[cfg(feature = "diagnostics")]

@@ -6,6 +6,7 @@ mod branding;
 #[cfg(feature = "diagnostics")]
 mod bug_reports;
 mod connection;
+mod expedition;
 mod game;
 mod map_ui;
 mod memory;
@@ -203,6 +204,8 @@ fn run_radar(
     let mut last_check = None;
     let mut profile_check: Option<std::thread::JoinHandle<()>> = None;
     let mut atlas_scene = atlas_revealer::Scene::default();
+    let mut expedition = expedition::Checker::default();
+    let mut prices_visible = false;
     let mut atlas_frame = None;
     let mut atlas_world_seen = false;
     let mut atlas_world_absent = None;
@@ -433,6 +436,27 @@ fn run_radar(
             },
         ) {
             editor.set_hotkey_available(&settings.settings_hotkey, available);
+        }
+        if let Some((bounds, frame, changed)) = expedition.update(
+            settings.expedition,
+            settings.language,
+            current_window.filter(|_| game_focused),
+            &editor,
+        ) {
+            if !prices_visible || changed {
+                overlay.draw_atlas(bounds, frame)?;
+                atlas_frame = None;
+            }
+            prices_visible = true;
+            last_frame = None;
+            std::thread::sleep(Duration::from_millis(16));
+            continue;
+        }
+        if prices_visible {
+            prices_visible = false;
+            atlas_frame = None;
+            atlas_scene.invalidate_picture();
+            overlay.hide();
         }
         let Some((window, game)) = attached else {
             overlay.hide();

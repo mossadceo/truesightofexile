@@ -18,6 +18,7 @@ The executable includes the default icon atlas and settings. TrueSight Of Exile 
 - Route presets with JSON import and export.
 - Native settings window built with GPUI Kit and system tray controls.
 - Atlas Revealer labels endgame Atlas nodes, searches their content, and draws routes from accessible maps.
+- Expedition shows estimated stack prices beside Runeshape rewards and includes a searchable recipe list.
 
 ## Report a bug
 
@@ -52,6 +53,14 @@ The **Routes** tab lets you switch between built-in and personal presets. A pers
 When the radar is active, `F10` opens settings over the game. To change the hotkey, click the current key in the window header. Closing the window hides it. Launching the executable again with the same profile shows the window. To open a different profile, quit TrueSight Of Exile from the tray first.
 
 If the profile changes on disk, the editor retains its changes until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.
+
+### Expedition
+
+Open **Expedition → Reward prices** and enable **Load reward prices**. Choose the league and the game client's language. **Current** follows the first challenge league on [poe.ninja](https://poe.ninja/docs/api). **HC** selects the temporary hardcore league. The catalog works offline and searches English and Russian reward names and runes.
+
+With **Show prices in game** enabled, connect to PoE2 and open Runeshape Combinations. While the game is focused, TrueSight uses Windows OCR locally to read visible rows. The prices replace the radar while the list is visible. Gold marks the highest priced recognized stack. Values below one Divine Orb are shown in Exalted Orbs. A dash means no exact exchange quote exists, for example for a random unique. A missing label means the row could not be recognized. Check the game language and Windows OCR language pack if rows are missing.
+
+Only league and price requests go to poe.ninja. Frames and recognized text stay in memory. Quotes refresh hourly, with another attempt after five minutes on failure. The [Runeshape catalog](https://poe2db.tw/Runeshape_Combinations) is bundled separately from live prices. To refresh it, save the English and Russian pages under `target/diagnostics/`, run `node tools/generate-runeshapes.cjs <english.html> <russian.html>` and update the resource digest.
 
 ### Atlas Revealer
 

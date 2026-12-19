@@ -26,6 +26,11 @@ pub fn verify() -> std::io::Result<()> {
     }
     for (name, text, expected) in [
         (
+            "runeshapes.tsv",
+            include_str!("../data/runeshapes.tsv"),
+            "06c80e43c1d7ce88bb332b63132eae44452c78ae91e8618f49a0bd40c0fe65c6",
+        ),
+        (
             "radar-encounters.tsv",
             include_str!("../data/radar-encounters.tsv"),
             "0808d96677b3f05d476625155ce41008ae5919c805b64770afd43da50639abd7",

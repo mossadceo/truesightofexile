@@ -28,6 +28,8 @@ pub struct Settings {
     pub atlas: String,
     #[serde(default)]
     pub atlas_revealer: crate::atlas_revealer::settings::AtlasSettings,
+    #[serde(default)]
+    pub expedition: crate::expedition::Settings,
     pub hide_hubs: bool,
     pub hide_sleeping: bool,
     pub auto_coop: bool,
@@ -545,6 +547,20 @@ mod tests {
     }
 
     #[test]
+    fn expedition_is_opt_in_for_old_profiles_and_keeps_game_language() {
+        let legacy = Settings::from_profile(json!({"language":"en"})).unwrap();
+        assert!(!legacy.expedition.enabled);
+        let profile = Settings::from_profile(json!({
+            "expedition":{"enabled":true, "client":"ru","league":"standard"}
+        }))
+        .unwrap();
+        assert!(profile.expedition.enabled && profile.expedition.scan);
+        assert_eq!(profile.expedition.client, Some(Language::Ru));
+        let loaded = Settings::from_profile(json!(profile)).unwrap();
+        assert_eq!(profile.expedition, loaded.expedition);
+    }
+
+    #[test]
     fn fresh_install_uses_the_exported_profile() {
         let profile = Settings::from_source(Path::new("radar.json"), None).unwrap();
         let exported: serde_json::Value =
@@ -552,6 +568,10 @@ mod tests {
         assert_eq!(profile.route_presets.active, Preset::Personal(0));
         let mut saved = serde_json::to_value(profile).unwrap();
         saved.as_object_mut().unwrap().remove("route_presets");
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("expedition"),
+            Some(json!(crate::expedition::Settings::default()))
+        );
         assert_eq!(
             saved.as_object_mut().unwrap().remove("atlas_revealer"),
             Some(json!(

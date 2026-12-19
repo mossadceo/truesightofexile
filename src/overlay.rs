@@ -727,9 +727,6 @@ fn report_size(bounds: Bounds) -> (i32, i32) {
 #[cfg(feature = "diagnostics")]
 impl ReportWindow {
     pub fn screenshot(self) -> io::Result<(u32, u32, Vec<u8>)> {
-        use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
-
-        const PW_RENDERFULLCONTENT: u32 = 2;
         let window = self.hwnd as HWND;
         let bounds = self.bounds;
         let is_same_client = || {
@@ -750,9 +747,7 @@ impl ReportWindow {
         let (width, height) = report_size(bounds);
         let surface = Surface::new(width, height)?;
         unsafe {
-            if PrintWindow(window, client.dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) == 0
-                || !is_same_client()
-            {
+            if !client.capture_client(window) || !is_same_client() {
                 return Err(io::Error::other("game client capture unavailable"));
             }
             SetStretchBltMode(surface.dc, HALFTONE);
@@ -821,6 +816,44 @@ pub struct Route {
     pub color: [u8; 3],
 }
 
+#[derive(Default)]
+pub(crate) struct Capture(Option<Surface>);
+
+impl Capture {
+    pub fn read(&mut self, window: HWND, bounds: Bounds) -> Option<&[[u8; 4]]> {
+        let (w, h) = (bounds.width, bounds.height);
+        if i64::from(w) * i64::from(h) > 33_554_432 || game_bounds(window) != Some(bounds) {
+            return None;
+        }
+        if self.0.as_ref().is_none_or(|s| s.size != (w, h)) {
+            self.0 = Some(Surface::new(w, h).ok()?);
+        }
+        let surface = self.0.as_ref()?;
+        if !surface.capture_client(window) || game_bounds(window) != Some(bounds) {
+            return None;
+        }
+        unsafe {
+            Some(std::slice::from_raw_parts(
+                surface.pixels.cast(),
+                (w * h) as usize,
+            ))
+        }
+    }
+}
+
+impl Surface {
+    // Ask the game to render its client directly. Screen copies can include
+    // the radar's own route lines or miss the DirectX swap chain entirely.
+    fn capture_client(&self, window: HWND) -> bool {
+        use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
+        const PW_RENDERFULLCONTENT: u32 = 2;
+        unsafe {
+            PrintWindow(window, self.dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0
+                && GdiFlush() != 0
+        }
+    }
+}
+
 struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
@@ -836,7 +869,7 @@ struct Surface {
 }
 
 impl Surface {
-    #[cfg(feature = "diagnostics")]
+    #[cfg(any(test, feature = "diagnostics"))]
     fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
         if !(0..self.size.0).contains(&x) || !(0..self.size.1).contains(&y) {
             return [0; 4];
@@ -1743,5 +1776,16 @@ mod tests {
         assert!(parse_hotkey("F12").is_none());
         assert!(parse_hotkey("A").is_none());
         assert!(parse_hotkey("Ctrl+Alt+Q").is_none());
+    }
+}
+#[cfg(test)]
+pub(crate) fn check_reward_labels(bounds: Bounds, frame: &crate::atlas_revealer::Frame) {
+    let surface = Surface::new(bounds.width, bounds.height).unwrap();
+    surface.draw_atlas(frame).unwrap();
+    for mark in &frame.marks {
+        let crate::atlas_revealer::Mark::Label { at, .. } = mark else {
+            panic!()
+        };
+        assert!(surface.pixel(at[0], at[1])[3] > 0);
     }
 }

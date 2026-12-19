@@ -30,12 +30,14 @@ use crate::{
 };
 
 mod atlas_settings;
+mod expedition;
 mod ritual_settings;
 
 pub struct View {
     editor: Editor,
     header_logo: Arc<Image>,
     page: usize,
+    reward_page: usize,
     data: Value,
     inputs: HashMap<String, Entity<InputState>>,
     selected: String,
@@ -74,6 +76,10 @@ impl View {
     fn placeholder(&self, path: &str) -> &'static str {
         let lang = self.language();
         match path {
+            "reward-search" => lang.text(
+                "Награда или руна на русском или английском",
+                "Reward or rune in English or Russian",
+            ),
             "search" | "target-search" => lang.text("Поиск по названию", "Search by name"),
             "preset-name" => lang.text("Имя личного пресета", "Personal preset name"),
 
@@ -110,6 +116,7 @@ impl View {
             editor,
             header_logo: Arc::new(Image::from_bytes(ImageFormat::Png, HEADER_LOGO.to_vec())),
             page: 0,
+            reward_page: 0,
             data: json!(settings),
             inputs: HashMap::new(),
             selected: "boss".into(),
@@ -651,6 +658,11 @@ impl View {
                 }
                 if input_path == "preset-name" {
                     view.preset_name_error = false;
+                }
+                if input_path == "reward-search" {
+                    view.reward_page = 0;
+                    cx.notify();
+                    return;
                 }
                 if matches!(
                     input_path.as_str(),
@@ -1734,7 +1746,8 @@ impl Render for View {
             }))
         };
         let radar_menu = menu(0..4);
-        let atlas_menu = menu(4..PAGES.len());
+        let atlas_menu = menu(4..7);
+        let expedition_menu = menu(7..PAGES.len());
         let fill_icons = self.page == 2 && self.picker.is_none();
         let content = if let Some(page) = self.picker {
             self.picker(page, cx)
@@ -1785,6 +1798,7 @@ impl Render for View {
                         window,
                         cx,
                     )),
+                7 => column.child(self.expedition_page(window, cx)),
                 _ => column.child(self.atlas_page(window, cx)),
             };
             column.into_any_element()
@@ -1875,6 +1889,8 @@ impl Render for View {
                     .min_h(px(0.))
                     .child(
                         div()
+                            .id("settings-navigation")
+                            .overflow_y_scroll()
                             .w(px(240.))
                             .flex_shrink_0()
                             .bg(rgb(CHROME))
@@ -1902,6 +1918,15 @@ impl Render for View {
                                     .child(lang.text("Атлас", "Atlas")),
                             )
                             .child(atlas_menu)
+                            .child(
+                                div()
+                                    .px_2()
+                                    .pt_3()
+                                    .text_sm()
+                                    .text_color(rgb(SECONDARY_INK))
+                                    .child(lang.text("Экспедиция", "Expedition")),
+                            )
+                            .child(expedition_menu)
                             .child(div().flex_1())
                             .child(
                                 div()
@@ -2000,7 +2025,7 @@ impl Render for View {
     }
 }
 
-const PAGES: [(&str, &str, IconName); 7] = [
+const PAGES: [(&str, &str, IconName); 8] = [
     ("Карта и видимость", "Map and visibility", IconName::Map),
     ("Калибровка", "Calibration", IconName::Settings),
     ("Иконки", "Icons", IconName::Star),
@@ -2008,6 +2033,7 @@ const PAGES: [(&str, &str, IconName); 7] = [
     ("Atlas Revealer", "Atlas Revealer", IconName::Map),
     ("Категории карт", "Map categories", IconName::ArrowRight),
     ("Ритуал", "Ritual", IconName::Star),
+    ("Цены наград", "Reward prices", IconName::Search),
 ];
 
 pub type Fields = &'static [(&'static str, &'static str, &'static str)];

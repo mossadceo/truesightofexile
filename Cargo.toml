@@ -1,6 +1,6 @@
 [package]
 name = "truesightofexile"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.95"
 
@@ -9,7 +9,7 @@ name = "tsoe"
 path = "src/main.rs"
 
 [features]
-diagnostics = ["windows-sys/Win32_Storage_Xps", "windows-sys/Win32_System_Console"]
+diagnostics = ["windows-sys/Win32_System_Console"]
 
 [profile.release]
 strip = "symbols"
@@ -46,14 +46,20 @@ png = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+windows = { version = "0.62.2", features = [
+    "Globalization", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography",
+    "Storage_Streams", "Web_Http_Headers", "Win32_System_WinRT",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_Controls",
