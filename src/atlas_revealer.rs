@@ -86,14 +86,41 @@ pub struct Frame {
 }
 
 #[cfg(feature = "diagnostics")]
+pub fn replay(
+    path: &std::path::Path,
+    settings: &crate::settings::Settings,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let snapshot: reader::Snapshot = serde_json::from_slice(&std::fs::read(path)?)?;
+    if snapshot.nodes.is_empty() {
+        return Err("Empty Atlas snapshot".into());
+    }
+    scene::replay(snapshot, &settings.atlas_revealer, settings.language);
+    Ok(())
+}
+
+#[cfg(feature = "diagnostics")]
 pub fn probe(
     game: &Game,
     session: Session,
     bounds: Bounds,
     settings: &crate::settings::Settings,
+    capture: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let panel = reader::Panel::find(game, session).ok_or("Atlas panel is not visible")?;
     let snapshot = reader::Snapshot::read(game, panel).ok_or("Atlas snapshot is unavailable")?;
+    if capture {
+        let dir = std::path::Path::new("target/diagnostics");
+        std::fs::create_dir_all(dir)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let path = dir.join(format!("atlas-{stamp}.json"));
+        let file = std::fs::File::create_new(&path)?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer(&mut writer, &snapshot)?;
+        std::io::Write::flush(&mut writer)?;
+        println!("Saved {}", path.display());
+    }
     let node_positions: std::collections::BTreeSet<_> =
         snapshot.nodes.iter().map(|node| node.grid).collect();
     let connected = snapshot

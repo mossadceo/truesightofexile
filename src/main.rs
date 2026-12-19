@@ -37,7 +37,13 @@ fn main() {
     let diagnostic = args.iter().skip(1).any(|arg| {
         matches!(
             arg.as_str(),
-            "--probe" | "--tiles" | "--default-config" | "--atlas-probe" | "--client-build"
+            "--probe"
+                | "--tiles"
+                | "--default-config"
+                | "--atlas-probe"
+                | "--atlas-replay"
+                | "--atlas-capture"
+                | "--client-build"
         )
     });
     #[cfg(not(feature = "diagnostics"))]
@@ -95,13 +101,23 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
     #[cfg(feature = "diagnostics")]
     if _diagnostic {
         let dump_tiles = args.iter().any(|arg| arg == "--tiles");
-        let atlas_probe = args.iter().any(|arg| arg == "--atlas-probe");
+        if let Some(i) = args.iter().position(|a| a == "--atlas-replay") {
+            return atlas_revealer::replay(
+                std::path::Path::new(
+                    args.get(i + 1)
+                        .ok_or("--atlas-replay needs a snapshot file")?,
+                ),
+                &settings,
+            );
+        }
+        let capture = args.iter().any(|a| a == "--atlas-capture");
+        let atlas_probe = capture || args.iter().any(|arg| arg == "--atlas-probe");
         let window = memory::game_window().ok_or("Path of Exile 2 window not found")?;
         let game = Game::attach(memory::window_pid(window))?;
         let bounds = overlay::game_bounds(window).ok_or("Game window has no client area")?;
         let session = game.session().ok_or("No supported in-game state found")?;
         if atlas_probe {
-            return atlas_revealer::probe(&game, session, bounds, &settings);
+            return atlas_revealer::probe(&game, session, bounds, &settings, capture);
         }
         let area = game.area(session).ok_or("World area unavailable")?;
         println!(
@@ -124,20 +140,23 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
             "Player {player:?}; map {:?}",
             game.map_view(session, bounds.width, bounds.height, &settings, None)
         );
+        let slopes = scene.contour.iter().filter(|[a, b]| a.z != b.z).count();
+        println!(
+            "Terrain outline: {} segments, {slopes} elevation transitions",
+            scene.contour.len()
+        );
         let mut search = RouteSearch::default();
         let reached = HashSet::new();
         for point in &scene.points {
             let route = if route_candidate(point, &settings, &reached) {
-                scene
-                    .grid
-                    .route(
-                        player,
-                        point.position,
-                        &scene.doors,
-                        settings.routes.smooth,
-                        &mut search,
-                    )
-                    .len()
+                let cells = scene.grid.route(
+                    player,
+                    point.position,
+                    &scene.doors,
+                    settings.routes.smooth,
+                    &mut search,
+                );
+                scene.grid.route_positions(&cells).len()
             } else {
                 0
             };
@@ -413,10 +432,15 @@ fn run_radar(
             last_frame = None;
             atlas_frame = None;
             atlas_scene.invalidate_picture();
-            std::thread::sleep(Duration::from_millis(80));
-            continue;
+            if !check
+                || !settings.atlas_revealer.enabled
+                || radar_paused
+                || overlay::visible_game_bounds(window).is_none()
+            {
+                std::thread::sleep(Duration::from_millis(80));
+                continue;
+            }
         }
-
         let atlas_session = settings
             .atlas_revealer
             .enabled
@@ -434,6 +458,19 @@ fn run_radar(
             }
         } else {
             atlas_world_absent = None;
+        }
+        // Complete pending Atlas reads on focus loss without drawing or
+        // continuously rescanning an unchanged background panel.
+        if !active {
+            if let Some(session) = atlas_session
+                && atlas_scene
+                    .refresh_snapshot(game, session, now, &editor, false)
+                    .is_none()
+            {
+                editor.clear_live_hideouts();
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            continue;
         }
         let checked_session = atlas_session.or(area_session);
         if checked_session
@@ -1137,7 +1174,7 @@ impl Scene {
                 }
                 let route = Route {
                     id,
-                    path: path.iter().map(|&cell| grid.at(cell)).collect(),
+                    path: grid.route_positions(&path),
                     color,
                 };
                 if chosen {

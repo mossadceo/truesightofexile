@@ -55,7 +55,25 @@ fn contour_run(
         if height == Some(from.z) {
             return;
         }
-        lines.push([from, at(height.unwrap_or(from.z))]);
+        // The new sample belongs to the last cell, not the entire flat run.
+        let mut last = from;
+        if height.is_some() {
+            let end = at(from.z);
+            if end.x - from.x > 1.0 {
+                last = Position {
+                    x: end.x - 1.0,
+                    ..end
+                };
+                lines.push([from, last]);
+            } else if end.y - from.y > 1.0 {
+                last = Position {
+                    y: end.y - 1.0,
+                    ..end
+                };
+                lines.push([from, last]);
+            }
+        }
+        lines.push([last, at(height.unwrap_or(from.z))]);
     }
     *start = height.map(at);
 }
@@ -219,6 +237,42 @@ impl Grid {
     }
 
     fn line(&self, from: [usize; 2], to: [usize; 2], doors: &HashSet<[usize; 2]>) -> bool {
+        Self::walk_segment(from, to, |a, b| self.step(a, b, doors))
+    }
+
+    // Preserve the planner's compact turn list. Only the rendered path needs
+    // extra vertices at elevation changes, including straight ramps.
+    pub fn route_positions(&self, path: &[[usize; 2]]) -> Vec<Position> {
+        let mut points = Vec::with_capacity(path.len());
+        let Some(&first) = path.first() else {
+            return points;
+        };
+        let mut previous = self.at(first);
+        points.push(previous);
+        for pair in path.windows(2) {
+            let mut slope = None;
+            Self::walk_segment(pair[0], pair[1], |_, cell| {
+                let current = self.at(cell);
+                let rise = current.z - previous.z;
+                if slope.is_some_and(|last| last != rise) {
+                    points.push(previous);
+                }
+                slope = Some(rise);
+                previous = current;
+                true
+            });
+            if slope.is_some() {
+                points.push(previous);
+            }
+        }
+        points
+    }
+
+    fn walk_segment(
+        from: [usize; 2],
+        to: [usize; 2],
+        mut visit: impl FnMut([usize; 2], [usize; 2]) -> bool,
+    ) -> bool {
         let [mut x, mut y] = from.map(|v| v as i32);
         let [end_x, end_y] = to.map(|v| v as i32);
         let (dx, dy) = ((end_x - x).abs(), -(end_y - y).abs());
@@ -235,7 +289,7 @@ impl Grid {
                 error += dx;
                 y += sy;
             }
-            if !self.step(previous, [x as usize, y as usize], doors) {
+            if !visit(previous, [x as usize, y as usize]) {
                 return false;
             }
         }
@@ -419,6 +473,45 @@ mod tests {
                 [[2, 0], [2, 1]]
             ]
         );
+    }
+
+    #[test]
+    fn contour_keeps_a_long_flat_run_level_until_the_last_cell() {
+        for (width, height) in [(8, 1), (1, 8)] {
+            let grid = Grid {
+                width,
+                height,
+                walkable: vec![1; 8],
+                tile_heights: vec![],
+                sub_heights: vec![0, 0, 0, 0, 0, 0, 0, 4],
+            };
+            let edges = grid.contours();
+            let slopes: Vec<_> = edges.iter().filter(|[a, b]| a.z != b.z).collect();
+            assert_eq!(slopes.len(), 2);
+            for [a, b] in slopes {
+                assert_eq!((b.x - a.x) + (b.y - a.y), 1.);
+                assert_eq!(if width > 1 { a.x } else { a.y }, 6.);
+            }
+        }
+    }
+
+    #[test]
+    fn projected_route_preserves_ramps_and_turns_in_both_directions() {
+        let grid = Grid {
+            width: 7,
+            height: 2,
+            walkable: vec![1; 14],
+            tile_heights: vec![],
+            sub_heights: vec![0, 0, 0, 1, 2, 2, 2, 0, 0, 0, 1, 2, 2, 2],
+        };
+        let path = [[0, 0], [6, 0], [6, 1]];
+        let expected = [[0, 0], [2, 0], [4, 0], [6, 0], [6, 1]].map(|cell| grid.at(cell));
+        assert_eq!(grid.route_positions(&path), expected);
+        assert_eq!(
+            grid.route_positions(&[[6, 1], [6, 0], [0, 0]]),
+            expected.into_iter().rev().collect::<Vec<_>>()
+        );
+        assert!(grid.route_positions(&[]).is_empty());
     }
 
     #[test]

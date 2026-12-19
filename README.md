@@ -59,7 +59,13 @@ Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** ta
 
 Open **Atlas → Player Hideouts** to see found rewards, save favorites, and show multiple routes. Clearing found rewards keeps favorites and suppresses repeat entries from the cleared list. **Reward filter** lists the reward catalogue with individual switches and minimum quantities. Discoveries and pins are stored in the separate `*.hideouts.json` journal beside the profile. Matching discoveries link a live snapshot to its saved Atlas automatically. Ambiguous discoveries are stored separately until later observations establish a match.
 
-Manual searches also match map IDs and reward names with category routing switched off. When every match is off screen, a guide points toward a result and shows its grid coordinates and the match count. Pinned hideout routes take priority over the search guide. Search covers the maps the client has loaded. Panning into empty fog does not guarantee that the client will supply more maps.
+Manual searches also match map IDs and reward names with category routing switched off. When every match is off screen, a guide points toward a result and shows its grid coordinates and the match count. Pinned hideout routes take priority over the search guide. If no current map matches, a **Remembered** guide can point to a match previously seen in the same area session. It uses saved grid coordinates and does not invent routes through unloaded maps. Panning into empty fog does not guarantee that the client will supply more maps.
+
+The **Biome filter** works independently of border colors. **Cities** clears the text search and selects Ezomyte, Faridun and Vaal. It filters by biome and does not verify usable tablet slots. Clear all biome switches to remove the filter.
+
+When switching away from a visible, open Atlas, TrueSight can finish updating the journal without drawing the overlay. Background checks stop when the game is minimized or Radar is paused.
+
+The hideout journal also saves up to 128 ordinary map IDs and coordinates per Atlas. A unique match with at least eight distinct IDs and no conflicts can restore pins before the client reloads reward nodes.
 
 For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from PowerShell and capture stderr. The trace reports calls and requested bytes for snapshot and camera reads, plus timing for tree building, route preparation, mark generation, rasterization, and window presentation. Quit from the tray to emit remaining samples.
 
@@ -85,6 +91,8 @@ Run the following DEV commands in PowerShell. `--client-build` prints the runnin
 ```
 
 The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
+
+For a repeatable comparison, run `./dist/dev/tsoe.exe --atlas-capture | Out-Host` from the repository root with the Atlas open. The DEV command saves all loaded nodes, connections, ships and rewards under `target/diagnostics/` without process addresses. Run `./dist/dev/tsoe.exe --atlas-replay <snapshot.json> --config <profile.json> | Out-Host` to check bounds, filters and hideout routes offline. Replay does not render the overlay or access the game.
 
 With the Endgame Atlas open, run `.\dist\dev\tsoe.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch. Launch DEV from PowerShell to see connection outcomes, profile or icon-atlas errors, and Radar scene summaries while the app runs.
 

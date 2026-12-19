@@ -24,6 +24,7 @@ pub(crate) enum RouteStatus {
     #[default]
     Unloaded,
     NoPath,
+    Replaced,
     Accessible,
     Route(usize),
     Completed,
@@ -41,6 +42,8 @@ struct Atlas {
     provisional: bool,
     // Grid keys in JSON would otherwise require encoding arrays as strings.
     discoveries: Vec<Discovery>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    anchors: Vec<(Grid, String)>,
     #[serde(default, skip_serializing)]
     target: Option<Grid>,
     #[serde(default)]
@@ -49,6 +52,21 @@ struct Atlas {
     favorites: BTreeSet<Grid>,
     #[serde(default)]
     dismissed: BTreeSet<Grid>,
+}
+
+impl Atlas {
+    fn matching_maps(&self, maps: &BTreeMap<Grid, &str>) -> Option<usize> {
+        let mut ids = BTreeSet::new();
+        for (grid, id) in &self.anchors {
+            if let Some(&current) = maps.get(grid) {
+                if current != id {
+                    return None;
+                }
+                ids.insert(current);
+            }
+        }
+        Some(ids.len())
+    }
 }
 
 #[derive(Default)]
@@ -113,9 +131,9 @@ impl Journal {
     }
 
     pub fn clear_live(&mut self) -> bool {
-        let changed = !self.live.is_empty();
-        self.live.clear();
-        changed
+        let before = self.live.len();
+        self.live.retain(|_, state| *state == RouteStatus::Replaced);
+        before != self.live.len()
     }
 
     fn viewed(&self) -> Option<usize> {
@@ -139,6 +157,7 @@ impl Journal {
         self.bound
             .into_iter()
             .flat_map(|index| self.book.atlases[index].routes.iter().copied())
+            .filter(|grid| self.live.get(grid) != Some(&RouteStatus::Replaced))
             .collect()
     }
 
@@ -149,6 +168,7 @@ impl Journal {
         atlas
             .routes
             .iter()
+            .filter(|grid| self.live.get(*grid) != Some(&RouteStatus::Replaced))
             .filter_map(|grid| {
                 let index = atlas
                     .discoveries
@@ -197,15 +217,78 @@ impl Journal {
         }
     }
 
-    pub fn observe(
+    pub fn observe_maps(
         &mut self,
         observed: impl IntoIterator<Item = Discovery>,
+        maps: &BTreeMap<Grid, &str>,
         status: impl Fn(Grid) -> RouteStatus,
     ) -> bool {
         if !self.connected {
             return false;
         }
         let observed: Vec<_> = observed.into_iter().collect();
+        let before = self.bound;
+        if self
+            .bound
+            .is_some_and(|i| self.book.atlases[i].matching_maps(maps).is_none())
+        {
+            self.bound = None;
+            self.live.clear();
+        }
+        // A sparse snapshot can contain no rewards at all. Only trust a unique
+        // spatial match with diverse map IDs and no contradictory observations.
+        if self.bound.is_none() {
+            let mut candidates = self
+                .book
+                .atlases
+                .iter()
+                .enumerate()
+                .filter(|(_, atlas)| {
+                    atlas.matching_maps(maps).is_some_and(|count| count >= 8)
+                        && !observed.iter().any(|entry| {
+                            atlas
+                                .discoveries
+                                .binary_search_by_key(&entry.grid, |item| item.grid)
+                                .is_ok_and(|at| atlas.discoveries[at].reward.id != entry.reward.id)
+                        })
+                })
+                .map(|(index, _)| index);
+            if let Some(index) = candidates.next()
+                && candidates.next().is_none()
+            {
+                self.bound = Some(index);
+            }
+        }
+        let changed = self.merge_observations(observed, maps, status);
+        if let Some(index) = self.bound {
+            let atlas = &mut self.book.atlases[index];
+            if atlas.anchors.is_empty() && maps.len() >= 32 {
+                atlas.anchors = maps
+                    .iter()
+                    .step_by(maps.len().div_ceil(128))
+                    .map(|(&grid, &id)| (grid, id.to_owned()))
+                    .collect();
+                self.changed();
+            }
+        }
+        changed || self.bound != before
+    }
+
+    #[cfg(test)]
+    fn observe(
+        &mut self,
+        observed: impl IntoIterator<Item = Discovery>,
+        status: impl Fn(Grid) -> RouteStatus,
+    ) -> bool {
+        self.observe_maps(observed, &BTreeMap::new(), status)
+    }
+
+    fn merge_observations(
+        &mut self,
+        observed: Vec<Discovery>,
+        maps: &BTreeMap<Grid, &str>,
+        status: impl Fn(Grid) -> RouteStatus,
+    ) -> bool {
         let previous_binding = self.bound;
 
         let mut dirty = false;
@@ -236,7 +319,7 @@ impl Journal {
                 .iter()
                 .enumerate()
                 .filter(|(index, atlas)| {
-                    if Some(*index) == provisional {
+                    if Some(*index) == provisional || atlas.matching_maps(maps).is_none() {
                         return false;
                     }
                     let mut matching = std::collections::BTreeSet::new();
@@ -278,7 +361,7 @@ impl Journal {
                     self.book.atlases[bound].provisional = false;
                     self.changed();
                 }
-                self.observe(combined, status);
+                self.merge_observations(combined, maps, status);
                 return true;
             }
             if self.bound.is_none() {
@@ -287,6 +370,7 @@ impl Journal {
                 }
                 self.bound = self.book.atlases.iter().rposition(|atlas| {
                     atlas.provisional
+                        && atlas.matching_maps(maps).is_some()
                         && atlas.routes.is_empty()
                         && atlas.favorites.is_empty()
                         && atlas.dismissed.is_empty()
@@ -304,6 +388,7 @@ impl Journal {
                         name: String::new(),
                         provisional: !self.book.atlases.is_empty(),
                         discoveries: Vec::new(),
+                        anchors: Vec::new(),
                         target: None,
                         routes: BTreeSet::new(),
                         favorites: BTreeSet::new(),
@@ -347,7 +432,15 @@ impl Journal {
             .discoveries
             .iter()
             .filter_map(|entry| {
-                let state = status(entry.grid);
+                let state = match status(entry.grid) {
+                    RouteStatus::Unloaded
+                        if previous_binding == self.bound
+                            && self.live.get(&entry.grid) == Some(&RouteStatus::Replaced) =>
+                    {
+                        RouteStatus::Replaced
+                    }
+                    state => state,
+                };
                 (state != RouteStatus::Unloaded).then_some((entry.grid, state))
             })
             .collect();
@@ -560,6 +653,24 @@ mod tests {
     }
 
     #[test]
+    fn replaced_hideout_pauses_the_route_without_deleting_the_pin() {
+        let mut journal = Journal::default();
+        journal.connection(true);
+        let target = reward(1, "Divine");
+        journal.observe([target.clone()], |_| RouteStatus::Accessible);
+        journal.edit_discovery(DiscoveryAction::Route(target.grid, true));
+        journal.observe([], |_| RouteStatus::Replaced);
+        assert!(journal.routes().is_empty());
+        assert!(journal.route_names().is_empty());
+        assert!(journal.view().routes.contains(&target.grid));
+        journal.clear_live();
+        journal.observe([], |_| RouteStatus::Unloaded);
+        assert!(journal.routes().is_empty());
+        journal.observe([target.clone()], |_| RouteStatus::Accessible);
+        assert_eq!(journal.routes(), [target.grid]);
+    }
+
+    #[test]
     fn clearing_found_keeps_favorites_and_their_routes() {
         let saved = vec![
             reward(1, "Mageblood"),
@@ -624,6 +735,64 @@ mod tests {
             assert!(journal.view().discoveries.is_empty());
             assert!(journal.routes().is_empty());
         }
+    }
+
+    #[test]
+    fn saved_anchors_recover_a_pin_after_disk_reload() {
+        let path = PathBuf::from("target/diagnostics").join(format!(
+            "journal-reload-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let ids: Vec<_> = (0..40).map(|i| format!("Map{i}")).collect();
+        let maps = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| ([i as i32, 1], id.as_str()))
+            .collect();
+        let mut journal = Journal::load(path.clone());
+        journal.connection(true);
+        journal.observe_maps([reward(5, "Mageblood")], &maps, |_| RouteStatus::Accessible);
+        journal.edit_discovery(DiscoveryAction::Route([5, 0], true));
+        assert_eq!(journal.flush(Language::En), None);
+        let mut loaded = Journal::load(path.clone());
+        std::fs::remove_file(path).unwrap();
+        loaded.connection(true);
+        loaded.observe_maps([], &maps, |_| RouteStatus::Unloaded);
+        assert_eq!(loaded.routes(), [[5, 0]]);
+        assert_eq!(loaded.book.atlases.len(), 1);
+    }
+
+    #[test]
+    fn sparse_atlas_restores_pins_only_with_unique_consistent_maps() {
+        let ids: Vec<_> = (0..1000).map(|i| format!("Map{i}")).collect();
+        let maps: BTreeMap<_, _> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| ([i as i32, 5], id.as_str()))
+            .collect();
+        let mut journal = Journal::default();
+        let status = |_| RouteStatus::Unloaded;
+        journal.connection(true);
+        journal.observe_maps([reward(1, "Divine")], &maps, status);
+        journal.edit_discovery(DiscoveryAction::Route([1, 0], true));
+        assert!(journal.book.atlases[0].anchors.len() <= 128);
+        journal.book = serde_json::from_slice(&serde_json::to_vec(&journal.book).unwrap()).unwrap();
+        journal.connection(true);
+        let mut subset: BTreeMap<_, _> = maps.iter().take(100).map(|(&g, &id)| (g, id)).collect();
+        assert!(journal.observe_maps([], &subset, status));
+        assert_eq!(journal.routes(), [[1, 0]]);
+        subset.insert([0, 5], "MapDifferent");
+        journal.observe_maps([], &subset, status);
+        assert!(journal.routes().is_empty());
+        subset.remove(&[0, 5]);
+        journal.book.atlases.push(journal.book.atlases[0].clone());
+        journal.observe_maps([], &subset, status);
+        assert!(journal.routes().is_empty());
     }
 
     #[test]

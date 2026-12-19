@@ -29,6 +29,7 @@ pub struct AtlasSettings {
     pub show_border: bool,
     pub border_thickness: f32,
     pub biomes: Vec<Biome>,
+    pub biome_filter: [bool; FILTER_BIOMES.len()],
     pub content: BTreeMap<u16, ContentStyle>,
     pub show_graph: bool,
     pub graph_color: Rgba,
@@ -92,7 +93,7 @@ pub struct ContentStyle {
     pub abbreviation: Option<String>,
 }
 
-pub const BIOME_NAMES: [(&str, &str); 13] = [
+pub const FILTER_BIOMES: [(&str, &str); 16] = [
     ("Вода", "Water"),
     ("Горы", "Mountain"),
     ("Равнина", "Grass"),
@@ -106,7 +107,27 @@ pub const BIOME_NAMES: [(&str, &str); 13] = [
     ("Океан", "Ocean"),
     ("Остров", "Island"),
     ("Ориат", "Oriath City"),
+    ("Замок каруи", "Karui Castle"),
+    ("Замок маракет", "Maraketh Castle"),
+    ("Замок эзомитов", "Ezomyte Castle"),
 ];
+
+// Legacy border palettes have 13 colors. The independent filter also
+// covers the three castle biomes added in 1.0.
+pub const BIOME_NAMES: &[(&str, &str)] = FILTER_BIOMES.split_at(13).0;
+
+pub fn city_biomes() -> [bool; FILTER_BIOMES.len()] {
+    std::array::from_fn(|i| matches!(i, 6..=8))
+}
+
+pub fn biome_matches(id: u8, term: &str) -> bool {
+    if matches!(term, "city" | "cities" | "город" | "города" | "сити") {
+        return city_biomes().get(id as usize) == Some(&true);
+    }
+    FILTER_BIOMES
+        .get(id as usize)
+        .is_some_and(|(ru, en)| en.eq_ignore_ascii_case(term) || ru.to_lowercase() == term)
+}
 
 const WHITE: Rgba = [255, 255, 255, 255];
 const DARK: Rgba = [0, 0, 0, 217];
@@ -135,6 +156,7 @@ impl Default for AtlasSettings {
             debug_content: false,
             show_border: true,
             border_thickness: 2.5,
+            biome_filter: [false; FILTER_BIOMES.len()],
             biomes: [
                 [7, 0, 232, 230],
                 [215, 215, 215, 230],

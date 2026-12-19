@@ -46,7 +46,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "diagnostics"))]
     pub(super) fn fixture() -> Self {
         Self {
             address: 1,
@@ -133,7 +133,9 @@ fn panel_shift(game: &Game, address: usize) -> usize {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Widget {
+    #[cfg_attr(feature = "diagnostics", serde(skip))]
     pub address: usize,
     pub index: usize,
 }
@@ -236,6 +238,7 @@ fn ui_scale(data: &[u8], [sx, sy]: [f32; 2]) -> [f32; 2] {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum State {
     Locked,
     Accessible,
@@ -256,6 +259,7 @@ impl From<u8> for State {
 }
 
 #[derive(Eq, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Node {
     pub widget: Widget,
     pub grid: Grid,
@@ -271,12 +275,14 @@ pub struct Node {
 }
 
 #[derive(Eq, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ship {
     pub widget: Widget,
     pub grid: Grid,
     pub visible: bool,
 }
 
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     pub nodes: Vec<Node>,
     pub edges: Vec<[Grid; 2]>,
@@ -599,6 +605,17 @@ mod tests {
             },
         )
         .unwrap();
+        #[cfg(feature = "diagnostics")]
+        {
+            let bytes = serde_json::to_vec(&snapshot).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("address"));
+            let copy: Snapshot = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(copy.edges, snapshot.edges);
+            assert_eq!(copy.nodes[0].widget.address, 0);
+            assert_eq!(copy.ships[0].widget.address, 0);
+            assert_eq!(copy.nodes[0].reward, snapshot.nodes[0].reward);
+            assert_eq!(copy.nodes[0].grid, snapshot.nodes[0].grid);
+        }
         let hideout = &snapshot.nodes[0];
         assert_eq!(hideout.grid, [46, 44]);
         assert_eq!(hideout.id, PLAYER_HIDEOUT);

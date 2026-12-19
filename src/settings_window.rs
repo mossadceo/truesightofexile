@@ -500,10 +500,13 @@ impl Editor {
         &self,
         binding: u64,
         discovered: impl IntoIterator<Item = Discovery>,
+        maps: &BTreeMap<[i32; 2], &str>,
         status: impl Fn([i32; 2]) -> RouteStatus,
     ) {
         let mut state = self.shared.lock().unwrap();
-        if state.hideout_binding_revision == binding && state.hideouts.observe(discovered, status) {
+        if state.hideout_binding_revision == binding
+            && state.hideouts.observe_maps(discovered, maps, status)
+        {
             state.revision += 1;
         }
     }

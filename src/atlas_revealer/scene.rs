@@ -31,6 +31,7 @@ const ENTRY: Rgba = [179, 226, 151, 255];
 #[derive(Default)]
 pub struct Scene {
     cache: Option<Cache>,
+    history: SearchHistory,
     ritual: Option<Live>,
     planner: Option<Arc<Planner>>,
     last_ritual: Option<Instant>,
@@ -65,6 +66,80 @@ type SnapshotJob = (
     std::thread::JoinHandle<Option<Snapshot>>,
 );
 
+struct RememberedMap {
+    id: String,
+    name: String,
+    terms: Vec<String>,
+    biome: u8,
+    state: State,
+}
+
+#[derive(Default)]
+struct SearchHistory {
+    owner: Option<(Session, u64)>,
+    maps: BTreeMap<Grid, RememberedMap>,
+}
+
+impl SearchHistory {
+    fn observe(&mut self, cache: &Cache, binding: u64) {
+        let owner = (cache.session, binding);
+        if self.owner != Some(owner) {
+            self.maps.clear();
+            self.owner = Some(owner);
+        }
+        // Never retain widget pointers, screen positions or edges after a panel closes.
+        for (node, tags) in cache.snapshot.nodes.iter().zip(&cache.content) {
+            if node.id.is_empty() || node.name.is_empty() {
+                continue;
+            }
+            if self.maps.len() >= 65536 && !self.maps.contains_key(&node.grid) {
+                continue;
+            }
+            let mut terms: Vec<_> = display_tags(tags, false).map(|t| t.name.clone()).collect();
+            terms.extend(node.content_labels.iter().cloned());
+            if let Some(stock) = stock_name(&node.id) {
+                terms.push(stock.to_owned());
+            }
+            if let Some(reward) = &node.reward {
+                terms.extend([reward.label(), reward.key(), reward.id.clone()]);
+            }
+            self.maps.insert(
+                node.grid,
+                RememberedMap {
+                    id: node.id.clone(),
+                    name: node.name.clone(),
+                    terms,
+                    biome: node.biome,
+                    state: node.state,
+                },
+            );
+        }
+    }
+
+    fn missing(&self, cache: &Cache, settings: &AtlasSettings) -> Vec<Grid> {
+        let terms = query(&settings.search);
+        let filtered = settings.biome_filter.contains(&true);
+        self.maps
+            .iter()
+            .filter_map(|(&grid, m)| {
+                if cache.states.contains_key(&grid)
+                    || (settings.hide_completed && m.state == State::Completed)
+                    || (settings.hide_locked && m.state == State::Locked)
+                    || (filtered && settings.biome_filter.get(m.biome as usize) != Some(&true))
+                {
+                    return None;
+                }
+                (matches_search(&terms, &m.name, &m.terms)
+                    || matches_search(&terms, &m.id, &[])
+                    || terms
+                        .iter()
+                        .any(|term| super::settings::biome_matches(m.biome, term)))
+                .then_some(grid)
+            })
+            .collect()
+    }
+}
+
 struct Cache {
     session: Session,
     panel: Panel,
@@ -77,6 +152,47 @@ struct Cache {
     geometry_bounds: Option<Bounds>,
     journal_binding: Option<u64>,
     states: BTreeMap<Grid, State>,
+    player_hideouts: BTreeSet<Grid>,
+}
+
+#[cfg(feature = "diagnostics")]
+pub(super) fn replay(snapshot: Snapshot, settings: &AtlasSettings, lang: Language) {
+    // No Game handle or projection: captured widgets have no process addresses.
+    let session = Session {
+        state: 0,
+        area: 0,
+        hash: 0,
+        render: 0,
+    };
+    let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
+    let prepared = cache.prepare(settings, lang, &[]);
+    let count = prepared.maps.iter().filter(|m| m.visible).count();
+    println!(
+        "Nodes {}, unique {}, edges {}, ships {}, matching {}",
+        cache.snapshot.nodes.len(),
+        cache.states.len(),
+        cache.snapshot.edges.len(),
+        cache.snapshot.ships.len(),
+        count
+    );
+    for axis in 0..2 {
+        let coords = cache.states.keys().map(|g| g[axis]);
+        println!(
+            "{} {}..={}",
+            ["X", "Y"][axis],
+            coords.clone().min().unwrap(),
+            coords.max().unwrap()
+        );
+    }
+    for n in discoveries(&cache.snapshot) {
+        println!(
+            "Hideout {:?} {} {} {:?}",
+            n.grid,
+            n.name,
+            n.reward.label(),
+            cache.route_status(n.grid)
+        );
+    }
 }
 
 #[cfg(feature = "diagnostics")]
@@ -98,7 +214,48 @@ pub(super) fn probe_frame(
         &cache.anchors(game, bounds, projection.as_ref()),
     );
     let prepared = cache.prepare(settings, lang, &[]);
-    cache.paint(game, bounds, None, settings, lang, &rects, &prepared)
+    let mut counts = BTreeMap::<u8, usize>::new();
+    let mut visible = BTreeMap::<u8, usize>::new();
+    for n in &cache.snapshot.nodes {
+        *counts.entry(n.biome).or_default() += 1;
+    }
+    for item in &prepared.maps {
+        let n = &cache.snapshot.nodes[item.index];
+        if item.visible {
+            *visible.entry(n.biome).or_default() += 1;
+        }
+    }
+    println!("Biomes loaded {counts:?}, matching {visible:?}");
+    let frame = cache.paint(game, bounds, None, settings, lang, &rects, &prepared);
+    // Replay a partial reload against an in-memory journal, never the active profile.
+    let target = discoveries(&cache.snapshot).next();
+    if let Some(target) = target {
+        let mut history = SearchHistory::default();
+        history.observe(&cache, 0);
+        let mut journal = super::journal::Journal::default();
+        journal.connection(true);
+        journal.observe_maps(
+            discoveries(&cache.snapshot),
+            &map_anchors(&cache.snapshot),
+            |grid| cache.route_status(grid),
+        );
+        journal.edit_discovery(super::journal::DiscoveryAction::Route(target.grid, true));
+        journal.connection(true);
+        cache.snapshot.nodes.retain(|node| node.reward.is_none());
+        cache.states.remove(&target.grid);
+        journal.observe_maps([], &map_anchors(&cache.snapshot), |_| RouteStatus::Unloaded);
+        let search = AtlasSettings {
+            search: target.reward.id,
+            ..AtlasSettings::default()
+        };
+        println!(
+            "Replay without reward nodes: {:?} pin={}, search={}",
+            target.grid,
+            journal.routes().contains(&target.grid),
+            history.missing(&cache, &search).contains(&target.grid)
+        );
+    }
+    frame
 }
 
 impl Drop for Scene {
@@ -153,20 +310,14 @@ impl Scene {
         self.picture = None;
     }
 
-    pub fn frame(
+    pub(crate) fn refresh_snapshot(
         &mut self,
         game: &Arc<Game>,
         session: Session,
-        bounds: Bounds,
-        settings: &AtlasSettings,
-        lang: Language,
         now: Instant,
         editor: &Editor,
-    ) -> Option<FrameUpdate> {
-        if !settings.enabled {
-            self.clear();
-            return None;
-        }
+        foreground: bool,
+    ) -> Option<Panel> {
         let Some(panel) = Panel::find(game, session) else {
             #[cfg(feature = "diagnostics")]
             if self.cache.is_some() {
@@ -243,7 +394,9 @@ impl Scene {
                 .is_none_or(|(last_session, last_panel, at)| {
                     last_session != session
                         || last_panel != panel
-                        || now.duration_since(at) >= Duration::from_millis(275)
+                        || (foreground && now.duration_since(at) >= Duration::from_millis(275))
+                        || (self.cache.is_none()
+                            && now.duration_since(at) >= Duration::from_secs(2))
                 })
         {
             self.last_request = Some((session, panel, now));
@@ -264,6 +417,41 @@ impl Scene {
                 }),
             ));
         }
+
+        if let Some(cache) = self
+            .cache
+            .as_mut()
+            .filter(|cache| cache.session == session && cache.panel.address == panel.address)
+        {
+            let (binding, _) = editor.hideout_binding();
+            if cache.journal_binding != Some(binding) {
+                self.history.observe(cache, binding);
+                cache.prepared = None;
+                let maps = map_anchors(&cache.snapshot);
+                editor.update_hideouts(binding, discoveries(&cache.snapshot), &maps, |grid| {
+                    cache.route_status(grid)
+                });
+                cache.journal_binding = Some(binding);
+            }
+        }
+        Some(panel)
+    }
+
+    pub fn frame(
+        &mut self,
+        game: &Arc<Game>,
+        session: Session,
+        bounds: Bounds,
+        settings: &AtlasSettings,
+        lang: Language,
+        now: Instant,
+        editor: &Editor,
+    ) -> Option<FrameUpdate> {
+        if !settings.enabled {
+            self.clear();
+            return None;
+        }
+        let panel = self.refresh_snapshot(game, session, now, editor, true)?;
         let Some(cache) = self
             .cache
             .as_mut()
@@ -286,13 +474,6 @@ impl Scene {
             }
             return Some(FrameUpdate::Draw(frame));
         };
-        let (binding, _) = editor.hideout_binding();
-        if cache.journal_binding != Some(binding) {
-            editor.update_hideouts(binding, discoveries(&cache.snapshot), |grid| {
-                cache.route_status(grid)
-            });
-            cache.journal_binding = Some(binding);
-        }
         let (binding, targets) = editor.hideout_binding();
         if self.hideout_paths.0 != binding {
             self.hideout_paths = (binding, BTreeMap::new());
@@ -325,6 +506,14 @@ impl Scene {
         if cache.ensure_prepared(settings, lang, &targets) {
             let paths = &mut self.hideout_paths.1;
             paths.retain(|grid, _| targets.contains(grid));
+            let prepared = cache.prepared.as_ref().unwrap();
+            if prepared.searching
+                && targets.is_empty()
+                && !prepared.maps.iter().any(|item| item.visible)
+            {
+                let missing = self.history.missing(cache, settings);
+                cache.prepared.as_mut().unwrap().remembered = missing;
+            }
             let prepared = cache.prepared.as_mut().unwrap();
             for &grid in &targets {
                 if cache.states.get(&grid) == Some(&State::Completed) {
@@ -345,6 +534,36 @@ impl Scene {
             &rects,
             cache.prepared.as_ref().unwrap(),
         );
+        let remembered = &cache.prepared.as_ref().unwrap().remembered;
+        if !remembered.is_empty() {
+            let fit = estimate_atlas_projection(&rects, bounds);
+            let distance = |grid: Grid| {
+                fit.map_or(0.0, |f| {
+                    let [x, y] = f.project(grid);
+                    (x - f64::from(bounds.width) / 2.).hypot(y - f64::from(bounds.height) / 2.)
+                })
+            };
+            if let Some(&grid) = remembered
+                .iter()
+                .min_by(|&&a, &&b| distance(a).total_cmp(&distance(b)))
+            {
+                let name = &self.history.maps[&grid].name;
+                let prefix = lang.text("Из памяти", "Remembered");
+                let mut label = format!("{prefix} · {name}");
+                if fit.is_some() {
+                    label.push_str(&format!(" [{}, {}]", grid[0], grid[1]));
+                }
+                paint_hideout_guide(
+                    &mut frame.marks,
+                    fit.map(|f| f.project(grid)),
+                    bounds,
+                    (bounds.height / 56).clamp(16, 28),
+                    &mut Vec::new(),
+                    &label,
+                    grid,
+                );
+            }
+        }
         let missing: Vec<_> = targets
             .iter()
             .copied()
@@ -527,6 +746,12 @@ impl Cache {
             (Routes::build(&snapshot), Vec::new(), None)
         };
         let content = snapshot.nodes.iter().map(tags).collect();
+        let player_hideouts = snapshot
+            .nodes
+            .iter()
+            .filter(|n| n.id == super::rewards::PLAYER_HIDEOUT || n.reward.is_some())
+            .map(|n| n.grid)
+            .collect();
         let states = snapshot
             .nodes
             .iter()
@@ -540,6 +765,7 @@ impl Cache {
             routes,
             content,
             states,
+            player_hideouts,
             prepared: None,
             geometry,
             geometry_bounds,
@@ -548,6 +774,9 @@ impl Cache {
     }
 
     fn route_status(&self, grid: Grid) -> RouteStatus {
+        if self.states.contains_key(&grid) && !self.player_hideouts.contains(&grid) {
+            return RouteStatus::Replaced;
+        }
         match (self.states.get(&grid), self.routes.distance(grid)) {
             (Some(State::Completed), _) => RouteStatus::Completed,
             (_, Some(0)) => RouteStatus::Accessible,
@@ -793,9 +1022,13 @@ impl Cache {
             }
         }
         let query = query(&settings.search);
-        prepared.searching = !query.is_empty();
+        let filtered = settings.biome_filter.contains(&true);
+        prepared.searching = filtered || !query.is_empty();
         let category_targets: Vec<_> = settings.groups.iter().map(group_targets).collect();
         for (index, (node, tags)) in self.snapshot.nodes.iter().zip(&self.content).enumerate() {
+            if filtered && settings.biome_filter.get(node.biome as usize) != Some(&true) {
+                continue;
+            }
             let linked = self.routes.links.get(&node.grid).map_or(0, Vec::len);
             if node.name.is_empty() && linked == 0 {
                 continue;
@@ -816,7 +1049,10 @@ impl Cache {
                 .collect();
             search_content.extend(node.content_labels.iter().cloned());
             let stock = stock_name(&node.id).unwrap_or(name);
-            let found = matches_search(&query, name, &search_content)
+            let found = query
+                .iter()
+                .any(|term| super::settings::biome_matches(node.biome, term))
+                || matches_search(&query, name, &search_content)
                 || (stock != name && matches_search(&query, stock, &[]))
                 || matches_search(&query, &node.id, &[])
                 || node.reward.as_ref().is_some_and(|reward| {
@@ -854,7 +1090,7 @@ impl Cache {
                     group,
                     targets,
                     &names,
-                    !query.is_empty(),
+                    filtered || !query.is_empty(),
                     nexus,
                     has("grand mirror"),
                 )
@@ -892,12 +1128,13 @@ impl Cache {
                 group: group.map(|group| (group.text, group.background)),
                 visible: visible_map,
                 // A manual search must work even when its route switch is off.
-                selected: selected_group.is_some() || (!query.is_empty() && found),
+                selected: selected_group.is_some() || (prepared.searching && found),
                 vaal: has("vaal beacon"),
                 corruption: nexus || has("corruption"),
                 ritual: has("ritual"),
             });
         }
+
         prepared
     }
 
@@ -1284,6 +1521,7 @@ impl Cache {
 #[derive(Default)]
 struct Prepared {
     searching: bool,
+    remembered: Vec<Grid>,
     targets: Vec<Grid>,
     segments: BTreeMap<[Grid; 2], Rgba>,
     waypoints: BTreeMap<Grid, (Rgba, i32)>,
@@ -1377,6 +1615,19 @@ fn route_chevron(from: Screen, to: Screen, width: i32) -> Option<[Screen; 3]> {
         mid_y - (along_y + along_x).round() as i32,
     ];
     Some([left, [mid_x, mid_y], right])
+}
+
+fn map_anchors(snapshot: &Snapshot) -> BTreeMap<Grid, &str> {
+    snapshot
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.id.starts_with("Map")
+                && !node.id.contains("Hideout")
+                && !node.id.starts_with("MapUnique")
+        })
+        .map(|node| (node.grid, node.id.as_str()))
+        .collect()
 }
 
 fn discoveries(snapshot: &Snapshot) -> impl Iterator<Item = Discovery> + '_ {
@@ -1855,6 +2106,36 @@ mod tests {
         centers.insert([-92, 48], [100, 100]);
         cache.guide_search(&prepared, &centers, &BTreeMap::new(), bounds, &mut labels);
         assert!(labels.is_empty());
+        let mut history = SearchHistory::default();
+        history.observe(&cache, 1);
+        assert!(history.missing(&cache, &settings).is_empty());
+        let unloaded = Cache::new(
+            session,
+            Panel::fixture(),
+            Instant::now(),
+            Snapshot {
+                nodes: vec![],
+                edges: vec![],
+                ships: vec![],
+            },
+            None,
+        );
+        history.observe(&unloaded, 1);
+        assert_eq!(history.missing(&unloaded, &settings), [[-92, 48]]);
+        history.observe(&unloaded, 2);
+        assert!(history.missing(&unloaded, &settings).is_empty());
+        let mut settings = settings;
+        settings.search.clear();
+        settings.biome_filter = super::super::settings::city_biomes();
+        let mut cache = cache;
+        for biome in 0..16 {
+            cache.snapshot.nodes[0].biome = biome;
+            let filtered = cache.prepare(&settings, Language::Ru, &[]);
+            assert_eq!(
+                filtered.maps.iter().any(|m| m.visible && m.selected),
+                matches!(biome, 6..=8)
+            );
+        }
     }
 
     #[test]

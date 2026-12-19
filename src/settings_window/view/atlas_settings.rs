@@ -1,5 +1,7 @@
 use super::*;
-use crate::atlas_revealer::settings::{AtlasSettings, BIOME_NAMES, Group, GroupKind};
+use crate::atlas_revealer::settings::{
+    AtlasSettings, BIOME_NAMES, FILTER_BIOMES, Group, GroupKind, city_biomes,
+};
 
 const ROOT: &str = "/atlas_revealer";
 const SEARCH: &str = "/atlas_revealer/search";
@@ -297,6 +299,29 @@ impl View {
             6 => self.atlas_ritual(window, cx),
             7 => self.player_hideouts(window, cx),
             _ => {
+                let mut filter = panel(lang.text("Фильтр по биомам","Biome filter"))
+                  .child(div().flex().gap_2()
+                    .child(Button::new("cities-only").outline().label(lang.text("Сити · 4 таблички","Cities · 4 tablets"))
+                      .on_click(cx.listener(|view,_,window,cx|{
+                          view.edit("/atlas_revealer/biome_filter",json!(city_biomes()),cx);
+                          view.edit(SEARCH,json!(""),cx);
+                          if let Some(input)=view.inputs.get(SEARCH){input.update(cx,|input,cx|input.set_value("",window,cx));}
+                      })))
+                    .child(Button::new("all-biomes").outline().label(lang.text("Все биомы","All biomes"))
+                      .on_click(cx.listener(|view,_,_,cx|view.edit("/atlas_revealer/biome_filter",json!(vec![false; FILTER_BIOMES.len()]),cx)))))
+                  .child(div().text_sm().child(lang.text("Сити выбирает города эзомитов, фаридунов и ваал и очищает поиск. Без отметок видны все биомы.","Cities selects Ezomyte, Faridun and Vaal and clears search. Select none to show all biomes.")));
+                for (i, pair) in FILTER_BIOMES.chunks(2).enumerate() {
+                    let mut row = div().flex().gap_2();
+                    for (j, &(ru, en)) in pair.iter().enumerate() {
+                        row = row.child(div().flex_1().child(self.field(
+                            &format!("{ROOT}/biome_filter/{}", 2 * i + j),
+                            lang.text(ru, en),
+                            window,
+                            cx,
+                        )));
+                    }
+                    filter = filter.child(row);
+                }
                 let mut biomes = self.card(
                     lang.text("Рамки биомов", "Biome borders"),
                     &[
@@ -315,7 +340,7 @@ impl View {
                     cx,
                 );
                 if self.data["atlas_revealer"]["show_border"] == true {
-                    for (index, (ru, en)) in BIOME_NAMES.into_iter().enumerate() {
+                    for (index, (ru, en)) in BIOME_NAMES.iter().copied().enumerate() {
                         let label = lang.text(ru, en);
                         biomes = biomes.child(
                             div()
@@ -344,6 +369,7 @@ impl View {
                     .flex_col()
                     .gap_3()
                     .child(display)
+                    .child(filter)
                     .child(self.card(
                         lang.text("Связи и маршруты", "Graph and routes"),
                         ATLAS_GRAPH,
@@ -775,6 +801,9 @@ impl View {
                     RouteStatus::Completed => {
                         lang.text("Убежище завершено", "Hideout completed").into()
                     }
+                    RouteStatus::Replaced => lang
+                        .text("На этом месте другая карта", "Another map is here")
+                        .into(),
                     RouteStatus::Unloaded => {
                         lang.text("Область не загружена", "Area not loaded").into()
                     }
@@ -811,6 +840,7 @@ impl View {
                                         grid[0], grid[1]
                                     )))
                                     .outline()
+                                    .disabled(!pinned && *state == RouteStatus::Replaced)
                                     .selected(pinned)
                                     .label(if pinned {
                                         lang.text("Снять маршрут", "Clear route")
