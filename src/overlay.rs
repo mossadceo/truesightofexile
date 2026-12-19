@@ -167,6 +167,7 @@ pub fn active(game: HWND) -> bool {
     unsafe { GetForegroundWindow() == game && IsIconic(game) == 0 }
 }
 
+#[cfg(feature = "diagnostics")]
 pub fn visible_game_bounds(game: HWND) -> Option<Bounds> {
     (unsafe { IsWindowVisible(game) != 0 && IsIconic(game) == 0 })
         .then(|| game_bounds(game))

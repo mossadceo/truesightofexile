@@ -5,12 +5,12 @@ use crate::{
 };
 
 mod content;
-pub(crate) mod journal;
+
 mod metadata;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod perf;
 mod reader;
-pub(crate) mod rewards;
+
 #[cfg(test)]
 pub(crate) use reader::Panel;
 pub mod ritual;
@@ -128,15 +128,10 @@ pub fn probe(
         .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
         .count();
     println!("Atlas edges with both endpoints loaded: {connected}");
-    let players = snapshot
-        .nodes
-        .iter()
-        .filter(|n| n.id == rewards::PLAYER_HIDEOUT)
-        .count();
-    let rewards = snapshot.nodes.iter().filter(|n| n.reward.is_some()).count();
+
     let stats = ritual::atlas_stats(game, panel);
     println!(
-        "Player hideouts: {players}, rewards: {rewards}, Atlas stats: {:?}",
+        "Atlas stats: {:?}",
         stats.as_ref().map(|values| values.len())
     );
     for axis in 0..2 {
@@ -200,21 +195,7 @@ pub fn probe(
             println!("  rectangle {rect:?}");
         }
     }
-    for node in snapshot
-        .nodes
-        .iter()
-        .filter(|node| metadata::is_hideout(&node.id) || metadata::is_hideout(&node.name))
-    {
-        println!(
-            "Hideout {:?} {:?} {} ({}) reward={:?}",
-            node.grid, node.state, node.name, node.id, node.reward
-        );
-    }
-    let reward_labels: std::collections::BTreeSet<_> = snapshot
-        .nodes
-        .iter()
-        .filter_map(|node| node.reward.as_ref().map(|reward| reward.label()))
-        .collect();
+
     let frame = scene::probe_frame(
         game,
         session,
@@ -224,16 +205,11 @@ pub fn probe(
         &settings.atlas_revealer,
         settings.language,
     );
-    let mut routes = 0;
-    for mark in frame.marks {
-        match mark {
-            Mark::Label { at, text, .. } if reward_labels.contains(&text) => {
-                println!("Atlas reward label {at:?}: {text}");
-            }
-            Mark::Line { .. } => routes += 1,
-            _ => {}
-        }
-    }
+    let routes = frame
+        .marks
+        .iter()
+        .filter(|mark| matches!(mark, Mark::Line { .. }))
+        .count();
     println!("Atlas frame line marks: {routes}");
     perf::flush();
     Ok(())

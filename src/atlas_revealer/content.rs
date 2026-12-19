@@ -29,11 +29,7 @@ pub fn display_tags(tags: &[Tag], debug: bool) -> impl Iterator<Item = &Tag> {
 pub fn tags(node: &Node) -> Vec<Tag> {
     let mut tags = Vec::new();
     let mut seen = BTreeSet::new();
-    for &row in node
-        .badges
-        .iter()
-        .filter(|&&row| row == 70 || !is_hideout(&node.id))
-    {
+    for &row in node.badges.iter().filter(|_| !is_hideout(&node.id)) {
         let id = u16::from(row) + 100;
         if seen.insert(u32::from(id)) {
             tags.push(tag(id, u32::from(id)));
@@ -260,8 +256,7 @@ fn tag(id: u16, raw: u32) -> Tag {
         167 => ("Abyssal Depths", "A", Some(Glyph::Abyss)),
         168 => ("Abyssal Fissure", "A", Some(Glyph::Abyss)),
         169 => ("Viridian Wildwood", "", Some(Glyph::Forest)),
-        170 => ("Player Hideout", "", Some(Glyph::Biome)),
-        171 => ("Player Hideout Modifier", "", None),
+
         172 => ("Merchant", "", None),
         173 => ("Unique Map", "", None),
         174 => ("Hideout", "", None),
@@ -333,7 +328,6 @@ mod tests {
             badge_widgets: Vec::new(),
             content_labels: Vec::new(),
             tokens: vec![[FOG_DEPTH, 80], [FOG_DEPTH, 200], [0xff01, 1]],
-            reward: None,
         };
         let tags = tags(&node);
         assert_eq!(

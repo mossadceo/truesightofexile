@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use super::rewards::{PLAYER_HIDEOUT, Reward};
 use crate::{
     game::{Game, Session, float},
     memory::{dword, word},
@@ -197,10 +196,6 @@ impl Projection {
             })
     }
 
-    pub(super) fn camera_origin(&self) -> [f64; 2] {
-        std::array::from_fn(|axis| f64::from(self.base[axis] + self.shift[axis]))
-    }
-
     pub(super) fn project(&self, geometry: NodeGeometry) -> Rect {
         let position = std::array::from_fn(|axis| {
             self.base[axis]
@@ -259,7 +254,6 @@ pub struct Node {
     pub badge_widgets: Vec<u32>,
     pub content_labels: Vec<String>,
     pub tokens: Vec<[u32; 2]>,
-    pub reward: Option<Reward>,
 }
 
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
@@ -358,8 +352,7 @@ impl Rows {
 fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
     let address = widget.address;
     // EndgameMaps moved by 0x20, but WorldAreas and the grid moved by 0x28.
-    // A player hideout's map type identifies the reward-bearing node while
-    // its chosen WorldAreas row supplies the individual hideout name.
+
     let (row_shift, node_shift) = (0x20, 0x28);
     let data = game
         .mem
@@ -430,14 +423,7 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
             }
         }
     }
-    // EndgameMapContent 70 marks the player-submitted hideout itself.
-    // 71 marks neighbouring maps with modifiers, 74 a claimable hideout.
-    if badges.contains(&70) && id != "PlayerAtlasHideoutInert" {
-        id = PLAYER_HIDEOUT.into();
-    }
-    let reward = (id == PLAYER_HIDEOUT)
-        .then(|| Reward::read(game, address, node_shift))
-        .flatten();
+
     Some(Node {
         widget,
         grid: grid(&data, at(NODE_GRID)),
@@ -449,7 +435,6 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
         badge_widgets,
         content_labels,
         tokens,
-        reward,
     })
 }
 
@@ -469,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn steam_atlas_reads_hideout_and_route_from_the_updated_layout() {
+    fn steam_atlas_reads_map_node_and_route_from_the_updated_layout() {
         fn utf16(text: &str) -> [u16; 128] {
             let mut buffer = [0; 128];
             for (unit, value) in buffer.iter_mut().zip(text.encode_utf16()) {
@@ -479,17 +464,12 @@ mod tests {
         }
 
         let game = Game::steam_layout_fixture();
-        let id = utf16(PLAYER_HIDEOUT);
-        let name = utf16("Apex of Divinity Hideout");
+        let id = utf16("MapCanal");
+        let name = utf16("Canal");
         let kind_row = [id.as_ptr() as usize, 0];
         let map_row = [kind_row.as_ptr() as usize];
-        let area_id = utf16("HideoutDivine");
+        let area_id = utf16("CanalArea");
         let area_row = [area_id.as_ptr() as usize, name.as_ptr() as usize];
-        let reward_id = utf16("CurrencyModValuesx1");
-        let reward_name = utf16("1x Divine Orb");
-        let mut reward_row = [0; 0x38];
-        reward_row[..8].copy_from_slice(&(reward_id.as_ptr() as usize).to_le_bytes());
-        reward_row[0x1e..0x26].copy_from_slice(&(reward_name.as_ptr() as usize).to_le_bytes());
 
         let mut node = [0_u8; 0x450];
         let address = node.as_ptr() as usize;
@@ -500,7 +480,7 @@ mod tests {
         node[0x348..0x34c].copy_from_slice(&46_i32.to_le_bytes());
         node[0x34c..0x350].copy_from_slice(&44_i32.to_le_bytes());
         node[0x357] = 1;
-        node[0x3f8..0x400].copy_from_slice(&(reward_row.as_ptr() as usize).to_le_bytes());
+
         let children = [address, 0];
         let edge = [0_u32, 46, 44, 49, 45];
         let edge_start = edge.as_ptr() as usize;
@@ -514,19 +494,7 @@ mod tests {
         ]);
         panel[0x5e8 / 8..][..3].copy_from_slice(&[edge_start, edge_end, edge_end]);
         std::hint::black_box((
-            &id,
-            &kind_row,
-            &map_row,
-            &area_id,
-            &children,
-            &name,
-            &area_row,
-            &reward_id,
-            &reward_name,
-            &reward_row,
-            &node,
-            &edge,
-            &panel,
+            &id, &kind_row, &map_row, &area_id, &children, &name, &area_row, &node, &edge, &panel,
         ));
         let snapshot = Snapshot::read(
             &game,
@@ -547,15 +515,14 @@ mod tests {
             assert_eq!(copy.edges, snapshot.edges);
             assert_eq!(copy.nodes[0].widget.address, 0);
 
-            assert_eq!(copy.nodes[0].reward, snapshot.nodes[0].reward);
             assert_eq!(copy.nodes[0].grid, snapshot.nodes[0].grid);
         }
-        let hideout = &snapshot.nodes[0];
-        assert_eq!(hideout.grid, [46, 44]);
-        assert_eq!(hideout.id, PLAYER_HIDEOUT);
-        assert_eq!(hideout.name, "Apex of Divinity Hideout");
-        assert_eq!(hideout.state, State::Accessible);
-        assert_eq!(hideout.reward.as_ref().unwrap().label(), "Divine Orb ×1");
+        let map_node = &snapshot.nodes[0];
+        assert_eq!(map_node.grid, [46, 44]);
+        assert_eq!(map_node.id, "MapCanal");
+        assert_eq!(map_node.name, "Canal");
+        assert_eq!(map_node.state, State::Accessible);
+
         assert_eq!(snapshot.edges, [[[46, 44], [49, 45]]]);
 
         let prefix = Panel {

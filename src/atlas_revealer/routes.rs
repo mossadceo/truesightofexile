@@ -29,9 +29,6 @@ impl Routes {
             && same(|node| node.state == State::InProgress)
     }
 
-    pub fn distance(&self, grid: Grid) -> Option<usize> {
-        self.parent.get(&grid).map(|&(_, depth)| depth)
-    }
     pub fn build(snapshot: &Snapshot) -> Self {
         #[cfg(feature = "diagnostics")]
         let _perf = super::perf::scope("tree");
@@ -162,7 +159,7 @@ pub fn matches_group(
             GroupKind::Search => has_search,
             GroupKind::Nexus => nexus,
             GroupKind::Mirror => mirror,
-            GroupKind::Named | GroupKind::PlayerHideouts | GroupKind::Custom => false,
+            GroupKind::Named | GroupKind::Custom => false,
         } && group.stock.values().any(|&enabled| enabled))
 }
 

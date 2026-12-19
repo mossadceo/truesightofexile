@@ -394,8 +394,8 @@ fn run_radar(
             last_refresh = None;
             last_frame = None;
             last_view = None;
-            atlas_scene.clear();
-            editor.hideout_connection(current_window.is_some());
+            atlas_scene.reset_world();
+
             atlas_world_seen = false;
             atlas_world_absent = None;
             atlas_frame = None;
@@ -448,14 +448,9 @@ fn run_radar(
             last_frame = None;
             atlas_frame = None;
             atlas_scene.invalidate_picture();
-            if !check
-                || !settings.atlas_revealer.enabled
-                || radar_paused
-                || overlay::visible_game_bounds(window).is_none()
-            {
-                std::thread::sleep(Duration::from_millis(80));
-                continue;
-            }
+
+            std::thread::sleep(Duration::from_millis(80));
+            continue;
         }
         let atlas_session = settings
             .atlas_revealer
@@ -468,26 +463,13 @@ fn run_radar(
         } else if atlas_world_seen && game.world_unallocated() {
             let absent = *atlas_world_absent.get_or_insert(now);
             if now.duration_since(absent) >= Duration::from_millis(800) {
-                editor.hideout_connection(true);
+                atlas_scene.reset_world();
                 atlas_world_seen = false;
-                atlas_scene.clear();
             }
         } else {
             atlas_world_absent = None;
         }
-        // Complete pending Atlas reads on focus loss without drawing or
-        // continuously rescanning an unchanged background panel.
-        if !active {
-            if let Some(session) = atlas_session
-                && atlas_scene
-                    .refresh_snapshot(game, session, now, &editor, false)
-                    .is_none()
-            {
-                editor.clear_live_hideouts();
-            }
-            std::thread::sleep(Duration::from_millis(80));
-            continue;
-        }
+
         let checked_session = atlas_session.or(area_session);
         if checked_session
             .is_some_and(|session| game.passive_tree_visible(session) && game.is_current(session))
@@ -533,7 +515,7 @@ fn run_radar(
             std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
             continue;
         }
-        editor.clear_live_hideouts();
+
         atlas_scene.clear();
         if atlas_frame.take().is_some() {
             overlay.hide();

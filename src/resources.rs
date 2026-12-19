@@ -36,11 +36,6 @@ pub fn verify() -> std::io::Result<()> {
             "8c706456883183caf4c025bd3a485e2ce78cea0c9a07249c633717afd532daf1",
         ),
         (
-            "hideout-rewards.tsv",
-            crate::atlas_revealer::rewards::CATALOGUE,
-            "2866bc3e7192419d26e6d18cdf764140f835055c88828a7582f4436998708772",
-        ),
-        (
             "default-profile.json",
             DEFAULT_PROFILE,
             "0dd4bbd634a06cbaece85fd450930a069181cc51fa59244080fcc128c7df1cd2",

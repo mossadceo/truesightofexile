@@ -184,7 +184,16 @@ impl Settings {
             .get_mut("atlas_revealer")
             .and_then(serde_json::Value::as_object_mut)
         {
+            if let Some(groups) = atlas
+                .get_mut("groups")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                groups.retain(|group| group["kind"] != "player_hideouts");
+            }
             for removed in [
+                "show_hideout_rewards",
+                "hideout_reward_filter",
+                "hideout_rules",
                 "show_fog_ships",
                 "ship_size",
                 "show_leylines",
@@ -248,9 +257,7 @@ impl Settings {
 
     pub fn from_value(value: serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
         let mut custom: Self = serde_json::from_value(value)?;
-        custom.atlas_revealer.groups.retain(|group| {
-            group.kind != crate::atlas_revealer::settings::GroupKind::PlayerHideouts
-        });
+
         for group in &mut custom.atlas_revealer.groups {
             if group.kind != crate::atlas_revealer::settings::GroupKind::Named {
                 continue;
@@ -275,7 +282,6 @@ impl Settings {
             }
         }
 
-        custom.atlas_revealer.hideout_reward_filter.clear();
         custom.seed_route_presets();
         if let Preset::Personal(index) = custom.route_presets.active
             && index >= custom.route_presets.personal.len()
@@ -436,10 +442,16 @@ mod tests {
 
     #[test]
     fn retired_atlas_controls_load_without_being_written_back() {
-        let profile=Settings::from_profile(json!({"atlas_revealer":{"show_fog_ships":true,"ship_size":45,"show_leylines":true,"leyline_color":[1,2,3,4],"leyline_thickness":5,"search":"Dunes"}})).unwrap();
+        let profile = Settings::from_profile(json!({"atlas_revealer":{
+        "show_fog_ships":true,"ship_size":45,"show_leylines":true,
+        "leyline_color":[1,2,3,4],"leyline_thickness":5,"search":"Dunes",
+        "show_hideout_rewards":true,"hideout_reward_filter":[],"hideout_rules":{"items":{}}
+        }}))
+        .unwrap();
         let atlas = json!(profile.atlas_revealer);
         assert_eq!(atlas["search"], "Dunes");
         assert!(atlas.get("show_fog_ships").is_none());
+        assert!(atlas.get("hideout_rules").is_none());
     }
     #[test]
     fn legacy_hideout_group_is_removed_without_reordering_custom_groups() {
@@ -450,10 +462,11 @@ mod tests {
         custom.maps.push("PlayerAtlasHideout".into());
         custom.route = true;
         groups.insert(0, custom);
-        let mut old_groups = groups.clone();
-        let mut legacy = atlas.custom_group("Player Hideouts".into());
-        legacy.kind = crate::atlas_revealer::settings::GroupKind::PlayerHideouts;
-        old_groups.push(legacy);
+        let mut old_groups = json!(groups);
+        old_groups
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"player_hideouts"}));
         let input = json!({"atlas_revealer": {"groups": old_groups}});
         let migrated = Settings::from_profile(input).unwrap().atlas_revealer.groups;
         assert_eq!(migrated, groups);
