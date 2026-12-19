@@ -69,7 +69,7 @@ The hideout journal also saves up to 128 ordinary map IDs and coordinates per At
 
 For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from PowerShell and capture stderr. The trace reports calls and requested bytes for snapshot and camera reads, plus timing for tree building, route preparation, mark generation, rasterization, and window presentation. Quit from the tray to emit remaining samples.
 
-**Uncharted Waters** can mark ships in fog and show the connections in a ship's region when hovered. In **Ritual**, enable Rite predictions and edit reward weights. **Head of the King** opens when Ritual line mode is active. Select one or more chains there to highlight them on the Atlas.
+In **Ritual**, enable Rite predictions and edit reward weights. **Head of the King** opens when Ritual line mode is active. Select one or more chains there to highlight them on the Atlas.
 
 ## PoE2 diagnostics
 
@@ -92,9 +92,9 @@ Run the following DEV commands in PowerShell. `--client-build` prints the runnin
 
 The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
 
-For a repeatable comparison, run `./dist/dev/tsoe.exe --atlas-capture | Out-Host` from the repository root with the Atlas open. The DEV command saves all loaded nodes, connections, ships and rewards under `target/diagnostics/` without process addresses. Run `./dist/dev/tsoe.exe --atlas-replay <snapshot.json> --config <profile.json> | Out-Host` to check bounds, filters and hideout routes offline. Replay does not render the overlay or access the game.
+For a repeatable comparison, run `./dist/dev/tsoe.exe --atlas-capture | Out-Host` from the repository root with the Atlas open. The DEV command saves all loaded nodes, connections and rewards under `target/diagnostics/` without process addresses. Run `./dist/dev/tsoe.exe --atlas-replay <snapshot.json> --config <profile.json> | Out-Host` to check bounds, filters and hideout routes offline. Replay does not render the overlay or access the game.
 
-With the Endgame Atlas open, run `.\dist\dev\tsoe.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections, ship counts, and Ritual line state after a game patch. Launch DEV from PowerShell to see connection outcomes, profile or icon-atlas errors, and Radar scene summaries while the app runs.
+With the Endgame Atlas open, run `.\dist\dev\tsoe.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections and Ritual line state after a game patch. Launch DEV from PowerShell to see connection outcomes, profile or icon-atlas errors, and Radar scene summaries while the app runs.
 
 Run the tests and check formatting.
 

@@ -30,8 +30,6 @@ const NODE_BADGES: usize = 0x378;
 const VISIBLE: u32 = 0x800;
 const MAX_CHILDREN: usize = 65_536;
 const MAX_EDGES: usize = 4 * MAX_CHILDREN;
-const QUICK_ACTION_ROW: usize = 0x310;
-const QUICK_ACTION_GRID: usize = 0x320;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Panel {
@@ -264,19 +262,10 @@ pub struct Node {
     pub reward: Option<Reward>,
 }
 
-#[derive(Eq, PartialEq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
-pub struct Ship {
-    pub widget: Widget,
-    pub grid: Grid,
-    pub visible: bool,
-}
-
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     pub nodes: Vec<Node>,
     pub edges: Vec<[Grid; 2]>,
-    pub ships: Vec<Ship>,
 }
 
 impl Snapshot {
@@ -286,7 +275,6 @@ impl Snapshot {
         let mut snapshot = Self {
             nodes: Vec::new(),
             edges: Vec::new(),
-            ships: Vec::new(),
         };
         let mut addresses = vec![0; panel.count * 8];
         if !game.mem.read(panel.children, &mut addresses) {
@@ -310,12 +298,6 @@ impl Snapshot {
                 if let Some(node) = read_node(game, widget, &mut rows) {
                     snapshot.nodes.push(node);
                 }
-            } else if let Some(position) = rows.ship(game, address, flags) {
-                snapshot.ships.push(Ship {
-                    widget,
-                    grid: position,
-                    visible: flags & VISIBLE != 0,
-                });
             }
         }
         if snapshot.nodes.is_empty() {
@@ -356,7 +338,6 @@ impl Snapshot {
 struct Rows {
     areas: HashMap<usize, (String, String)>,
     maps: HashMap<usize, usize>,
-    actions: HashMap<usize, bool>,
 }
 
 impl Rows {
@@ -371,22 +352,6 @@ impl Rows {
             };
             (text(0), text(8))
         })
-    }
-
-    fn ship(&mut self, game: &Game, address: usize, flags: u32) -> Option<Grid> {
-        if flags & !VISIBLE != 0x5026f1 {
-            return None;
-        }
-        let data = game.mem.array::<24>(address + QUICK_ACTION_ROW)?;
-        let row = word(&data, 0);
-        let ocean = self.actions.entry(row).or_insert_with(|| {
-            game.mem
-                .pointer(row)
-                .and_then(|p| game.mem.utf16(p, 32))
-                .as_deref()
-                == Some("Ocean_Reveal")
-        });
-        return ocean.then(|| grid(&data, QUICK_ACTION_GRID - QUICK_ACTION_ROW));
     }
 }
 
@@ -536,16 +501,7 @@ mod tests {
         node[0x34c..0x350].copy_from_slice(&44_i32.to_le_bytes());
         node[0x357] = 1;
         node[0x3f8..0x400].copy_from_slice(&(reward_row.as_ptr() as usize).to_le_bytes());
-        let mut ship = [0_u8; 0x350];
-        let ship_address = ship.as_ptr() as usize;
-        ship[8..16].copy_from_slice(&ship_address.to_le_bytes());
-        ship[UI_FLAGS..UI_FLAGS + 4].copy_from_slice(&0x5026f1_u32.to_le_bytes());
-        let action_id = utf16("Ocean_Reveal");
-        let action = [action_id.as_ptr() as usize];
-        ship[0x310..0x318].copy_from_slice(&(action.as_ptr() as usize).to_le_bytes());
-        ship[0x320..0x324].copy_from_slice(&12_i32.to_le_bytes());
-        ship[0x324..0x328].copy_from_slice(&5_i32.to_le_bytes());
-        let children = [address, ship_address];
+        let children = [address, 0];
         let edge = [0_u32, 46, 44, 49, 45];
         let edge_start = edge.as_ptr() as usize;
         let edge_end = edge_start + std::mem::size_of_val(&edge);
@@ -562,8 +518,6 @@ mod tests {
             &kind_row,
             &map_row,
             &area_id,
-            &action_id,
-            &action,
             &children,
             &name,
             &area_row,
@@ -571,7 +525,6 @@ mod tests {
             &reward_name,
             &reward_row,
             &node,
-            &ship,
             &edge,
             &panel,
         ));
@@ -593,7 +546,7 @@ mod tests {
             let copy: Snapshot = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(copy.edges, snapshot.edges);
             assert_eq!(copy.nodes[0].widget.address, 0);
-            assert_eq!(copy.ships[0].widget.address, 0);
+
             assert_eq!(copy.nodes[0].reward, snapshot.nodes[0].reward);
             assert_eq!(copy.nodes[0].grid, snapshot.nodes[0].grid);
         }
@@ -604,9 +557,7 @@ mod tests {
         assert_eq!(hideout.state, State::Accessible);
         assert_eq!(hideout.reward.as_ref().unwrap().label(), "Divine Orb ×1");
         assert_eq!(snapshot.edges, [[[46, 44], [49, 45]]]);
-        assert_eq!(snapshot.ships.len(), 1);
-        assert_eq!(snapshot.ships[0].grid, [12, 5]);
-        assert!(!snapshot.ships[0].visible);
+
         let prefix = Panel {
             address: panel.as_ptr() as usize,
             world_ui: 0,
@@ -614,7 +565,7 @@ mod tests {
             children: children.as_ptr() as usize,
             count: 1,
         };
-        assert!(Snapshot::read(&game, prefix).unwrap().ships.is_empty());
+        assert_eq!(Snapshot::read(&game, prefix).unwrap().nodes.len(), 1);
         assert!(Panel { count: 2, ..prefix }.contains_snapshot(prefix));
         assert!(!prefix.contains_snapshot(Panel { count: 2, ..prefix }));
         assert_eq!(panel_shift(&game, prefix.address), 0x58);
@@ -645,7 +596,7 @@ mod tests {
         .unwrap();
         assert!(loading.edges.is_empty());
         assert_eq!(loading.nodes.len(), 1);
-        let old_children = [ship_address, address];
+        let old_children = [0, address];
         assert!(
             Snapshot::read(
                 &game,

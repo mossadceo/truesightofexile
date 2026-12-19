@@ -34,11 +34,6 @@ pub struct AtlasSettings {
     pub show_graph: bool,
     pub graph_color: Rgba,
     pub graph_offset: [f32; 2],
-    pub show_leylines: bool,
-    pub leyline_color: Rgba,
-    pub leyline_thickness: f32,
-    pub show_fog_ships: bool,
-    pub ship_size: f32,
     pub predict_ritual: bool,
     pub ritual_planner: bool,
     pub ritual_reward_filter: Vec<String>,
@@ -179,11 +174,6 @@ impl Default for AtlasSettings {
             show_graph: false,
             graph_color: [255, 255, 255, 89],
             graph_offset: [-10.0, -5.0],
-            show_leylines: false,
-            leyline_color: [51, 217, 255, 230],
-            leyline_thickness: 10.0,
-            show_fog_ships: false,
-            ship_size: 46.0,
             predict_ritual: false,
             ritual_planner: true,
             ritual_reward_filter: Vec::new(),
@@ -209,8 +199,6 @@ impl AtlasSettings {
             && (1.0..=8.0).contains(&self.path_thickness)
             && (16.0..=64.0).contains(&self.icon_size)
             && (1.0..=6.0).contains(&self.border_thickness)
-            && (1.0..=12.0).contains(&self.leyline_thickness)
-            && (16.0..=96.0).contains(&self.ship_size)
             && (0.5..=3.0).contains(&self.ritual_font_scale)
             && (0.5..=3.0).contains(&self.scale)
             && self.base_size.iter().all(|v| (1.0..=16384.0).contains(v))

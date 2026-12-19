@@ -118,34 +118,6 @@ const ATLAS_GRAPH: Fields = &[
     ),
 ];
 
-const ATLAS_SHIPS: Fields = &[
-    (
-        "/atlas_revealer/show_leylines",
-        "Подсвечивать связи корабля под курсором",
-        "Highlight hovered ship leylines",
-    ),
-    (
-        "/atlas_revealer/leyline_color",
-        "Цвет линий (RGBA)",
-        "Leyline color (RGBA)",
-    ),
-    (
-        "/atlas_revealer/leyline_thickness",
-        "Толщина линий",
-        "Leyline thickness",
-    ),
-    (
-        "/atlas_revealer/show_fog_ships",
-        "Показывать корабли в тумане",
-        "Show ships in fog",
-    ),
-    (
-        "/atlas_revealer/ship_size",
-        "Размер маркера корабля",
-        "Ship marker size",
-    ),
-];
-
 pub(super) const RITUAL: Fields = &[
     (
         "/atlas_revealer/predict_ritual",
@@ -219,10 +191,10 @@ impl View {
         let (low, high, step) = match path.split('/').next_back()? {
             "max_hops" => (1., 200., 1.),
             "icon_size" => (16., 64., 1.),
-            "ship_size" => (16., 96., 1.),
+
             "path_thickness" => (1., 8., 0.1),
             "border_thickness" => (1., 6., 0.1),
-            "leyline_thickness" => (1., 12., 0.1),
+
             "scale" | "ritual_font_scale" => (0.5, 3., 0.01),
             _ if path.contains("/nudge/") => (-60., 60., 0.5),
             _ if path.contains("/graph_offset/") => (-200., 200., 1.),
@@ -376,7 +348,6 @@ impl View {
                         window,
                         cx,
                     ))
-                    .child(self.card("Uncharted Waters", ATLAS_SHIPS, window, cx))
                     .child(self.card(lang.text("Компоновка", "Layout"), ATLAS_LAYOUT, window, cx))
                     .child(biomes)
             }

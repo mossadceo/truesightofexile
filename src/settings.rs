@@ -180,6 +180,20 @@ impl Settings {
     }
 
     fn from_profile(mut input: serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
+        if let Some(atlas) = input
+            .get_mut("atlas_revealer")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for removed in [
+                "show_fog_ships",
+                "ship_size",
+                "show_leylines",
+                "leyline_color",
+                "leyline_thickness",
+            ] {
+                atlas.remove(removed);
+            }
+        }
         if let Some(routes) = input
             .get_mut("routes")
             .and_then(serde_json::Value::as_object_mut)
@@ -420,6 +434,13 @@ mod tests {
         assert_eq!(settings.atlas_revealer.ritual_weights["Mageblood"], 197615);
     }
 
+    #[test]
+    fn retired_atlas_controls_load_without_being_written_back() {
+        let profile=Settings::from_profile(json!({"atlas_revealer":{"show_fog_ships":true,"ship_size":45,"show_leylines":true,"leyline_color":[1,2,3,4],"leyline_thickness":5,"search":"Dunes"}})).unwrap();
+        let atlas = json!(profile.atlas_revealer);
+        assert_eq!(atlas["search"], "Dunes");
+        assert!(atlas.get("show_fog_ships").is_none());
+    }
     #[test]
     fn legacy_hideout_group_is_removed_without_reordering_custom_groups() {
         let settings = Settings::default();

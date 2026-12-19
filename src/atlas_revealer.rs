@@ -43,7 +43,6 @@ pub enum Glyph {
     Biome,
     Forest,
     Corruption,
-    Ship,
 }
 
 #[derive(Debug, PartialEq)]
@@ -159,13 +158,11 @@ pub fn probe(
         .filter(|node| node.state == reader::State::Completed)
         .count();
     println!(
-        "Atlas at {:#x}: {} children, {} nodes ({accessible} accessible, {completed} completed), {} edges, {} ships ({} visible), ritual={}",
+        "Atlas at {:#x}: {} children, {} nodes ({accessible} accessible, {completed} completed), {} edges, ritual={}",
         panel.address,
         panel.count,
         snapshot.nodes.len(),
         snapshot.edges.len(),
-        snapshot.ships.len(),
-        snapshot.ships.iter().filter(|ship| ship.visible).count(),
         panel.ritual(game),
     );
     if panel.ritual(game) {

@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::{
-    Frame, Glyph, Mark, Screen,
+    Frame, Mark, Screen,
     content::{Tag, display_tags, tags},
     journal::{Discovery, RouteStatus},
     metadata::{is_arbiter, stock_name},
@@ -56,7 +56,6 @@ struct Picture {
     bounds: Bounds,
     anchors: [Option<Rect>; 4],
     projection: Option<Projection>,
-    cursor: Option<Screen>,
 }
 
 type SnapshotJob = (
@@ -168,11 +167,10 @@ pub(super) fn replay(snapshot: Snapshot, settings: &AtlasSettings, lang: Languag
     let prepared = cache.prepare(settings, lang, &[]);
     let count = prepared.maps.iter().filter(|m| m.visible).count();
     println!(
-        "Nodes {}, unique {}, edges {}, ships {}, matching {}",
+        "Nodes {}, unique {}, edges {}, matching {}",
         cache.snapshot.nodes.len(),
         cache.states.len(),
         cache.snapshot.edges.len(),
-        cache.snapshot.ships.len(),
         count
     );
     for axis in 0..2 {
@@ -226,7 +224,7 @@ pub(super) fn probe_frame(
         }
     }
     println!("Biomes loaded {counts:?}, matching {visible:?}");
-    let frame = cache.paint(game, bounds, None, settings, lang, &rects, &prepared);
+    let frame = cache.paint(bounds, settings, lang, &rects, &prepared);
     // Replay a partial reload against an in-memory journal, never the active profile.
     let target = discoveries(&cache.snapshot).next();
     if let Some(target) = target {
@@ -280,7 +278,7 @@ impl Scene {
             "panel_children": cache.panel.count,
             "nodes": cache.snapshot.nodes.len(),
             "edges": cache.snapshot.edges.len(),
-            "ships": cache.snapshot.ships.len(),
+
             "projected": self.picture.as_ref().map(|picture| picture.anchors.iter().flatten().count()),
             "ritual_paths": self.planner.as_ref().map(|planner| planner.paths.len()),
             "sample": cache.snapshot.nodes.iter().filter(|node| !node.id.is_empty()).take(128).map(|node| json!({
@@ -490,11 +488,6 @@ impl Scene {
             bounds,
             anchors: cache.anchors(game, bounds, projection.as_ref()),
             projection,
-            cursor: if settings.show_leylines && !cache.snapshot.ships.is_empty() {
-                cursor
-            } else {
-                None
-            },
         };
         #[cfg(feature = "diagnostics")]
         drop(probe);
@@ -526,9 +519,7 @@ impl Scene {
             }
         }
         let mut frame = cache.paint(
-            game,
             bounds,
-            cursor,
             settings,
             lang,
             &rects,
@@ -716,10 +707,7 @@ impl Cache {
             previous.filter(|old| old.session == session && old.panel.address == panel.address);
         let (routes, geometry, geometry_bounds) = if let Some(mut old) = previous {
             let same_topology = Routes::same_topology(&old.snapshot, &snapshot);
-            if same_topology
-                && old.snapshot.nodes == snapshot.nodes
-                && old.snapshot.ships == snapshot.ships
-            {
+            if same_topology && old.snapshot.nodes == snapshot.nodes {
                 old.panel = panel;
                 old.snapshot = snapshot;
                 return old;
@@ -1140,9 +1128,7 @@ impl Cache {
 
     fn paint(
         &self,
-        game: &Game,
         bounds: Bounds,
-        cursor: Option<Screen>,
         settings: &AtlasSettings,
         lang: Language,
         rects: &BTreeMap<Grid, Rect>,
@@ -1188,17 +1174,7 @@ impl Cache {
                 }
             }
         }
-        self.paint_ships(
-            game,
-            bounds,
-            cursor,
-            &centers,
-            &graph_center,
-            settings,
-            scale,
-            &mut frame.marks,
-            &mut labels,
-        );
+
         let border_color = |name: &str, default| {
             settings
                 .groups
@@ -1442,80 +1418,6 @@ impl Cache {
             );
         }
     }
-
-    #[allow(clippy::too_many_arguments)]
-    fn paint_ships(
-        &self,
-        game: &Game,
-        bounds: Bounds,
-        mouse: Option<Screen>,
-        centers: &BTreeMap<Grid, Screen>,
-        graph_center: &impl Fn(Grid) -> Option<Screen>,
-        settings: &AtlasSettings,
-        scale: f32,
-        marks: &mut Vec<Mark>,
-        labels: &mut Vec<Mark>,
-    ) {
-        if !settings.show_fog_ships && !settings.show_leylines {
-            return;
-        }
-        let visible =
-            |[x, y]: Screen| (0..bounds.width).contains(&x) && (0..bounds.height).contains(&y);
-        let mut hovered = self
-            .snapshot
-            .ships
-            .iter()
-            .filter(|ship| ship.visible)
-            .find_map(|ship| {
-                let rect = ship.widget.rect(game, bounds)?;
-                contains(rect, mouse?).then_some(chunk(ship.grid))
-            });
-        if settings.show_fog_ships {
-            let size = width(settings.ship_size, scale);
-            let panel = (super::reader::Widget {
-                address: self.panel.address,
-                index: 0,
-            })
-            .rect(game, bounds);
-            let ships = self
-                .snapshot
-                .ships
-                .iter()
-                .map(|ship| (ship.grid, ship.visible));
-            for (region, at) in fog_markers(ships, centers) {
-                if visible(at) && panel.is_some_and(|rect| contains(rect, at)) {
-                    labels.push(Mark::Icon {
-                        at,
-                        radius: (size / 2).max(4),
-                        glyph: Glyph::Ship,
-                    });
-                    if hovered.is_none()
-                        && mouse.is_some_and(|[x, y]| {
-                            (x - at[0]).abs() <= size / 2 && (y - at[1]).abs() <= size / 2
-                        })
-                    {
-                        hovered = Some(region);
-                    }
-                }
-            }
-        }
-        if let Some(region) = hovered.filter(|_| settings.show_leylines) {
-            let points = centers
-                .keys()
-                .filter(|&&grid| chunk(grid) == region)
-                .filter_map(|&grid| Some((grid, graph_center(grid)?)))
-                .collect();
-            paint_leylines(
-                &points,
-                &self.snapshot.edges,
-                bounds,
-                visible,
-                settings.leyline_color,
-                settings.leyline_thickness * scale,
-                marks,
-            );
-        }
-    }
 }
 
 #[derive(Default)]
@@ -1665,79 +1567,6 @@ fn first_category(
         .enumerate()
         .find(|(index, group)| (!selected_only || group.route) && matches(*index, group))
         .map(|(_, group)| group)
-}
-
-fn paint_leylines(
-    region: &BTreeMap<Grid, Screen>,
-    edges: &[[Grid; 2]],
-    bounds: Bounds,
-    visible: impl Fn(Screen) -> bool,
-    color: Rgba,
-    thickness: f32,
-    marks: &mut Vec<Mark>,
-) {
-    let thickness = thickness.max(1.0);
-    for &[from, to] in edges {
-        if let (Some(&from), Some(&to)) = (region.get(&from), region.get(&to))
-            && segment_visible(from, to, bounds)
-        {
-            marks.push(Mark::Line {
-                from,
-                to,
-                color,
-                width: thickness.round() as i32,
-            });
-        }
-    }
-    marks.extend(
-        region
-            .values()
-            .copied()
-            .filter(|&point| visible(point))
-            .map(|at| Mark::Dot {
-                at,
-                color,
-                radius: (thickness * 0.9).round().max(2.0) as i32,
-                outline: None,
-            }),
-    );
-}
-
-fn chunk([x, y]: Grid) -> Grid {
-    [x.div_euclid(16), y.div_euclid(16)]
-}
-
-fn fog_markers(
-    ships: impl IntoIterator<Item = (Grid, bool)>,
-    centers: &BTreeMap<Grid, Screen>,
-) -> BTreeMap<Grid, Screen> {
-    let ships: Vec<_> = ships.into_iter().collect();
-    let visible: BTreeSet<_> = ships
-        .iter()
-        .filter(|(_, visible)| *visible)
-        .map(|&(grid, _)| chunk(grid))
-        .collect();
-    let mut markers = BTreeMap::new();
-    for (grid, shown) in ships {
-        let region = chunk(grid);
-        if shown || visible.contains(&region) || markers.contains_key(&region) {
-            continue;
-        }
-        let at = centers.get(&grid).or_else(|| {
-            centers
-                .iter()
-                .filter(|(neighbor, _)| chunk(**neighbor) == region)
-                .min_by_key(|(neighbor, _)| {
-                    u64::from(neighbor[0].abs_diff(grid[0]))
-                        + u64::from(neighbor[1].abs_diff(grid[1]))
-                })
-                .map(|(_, at)| at)
-        });
-        if let Some(&at) = at {
-            markers.insert(region, at);
-        }
-    }
-    markers
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2064,7 +1893,6 @@ mod tests {
         let snapshot = Snapshot {
             nodes: vec![node],
             edges: vec![],
-            ships: vec![],
         };
         let session = Session {
             state: 1,
@@ -2116,7 +1944,6 @@ mod tests {
             Snapshot {
                 nodes: vec![],
                 edges: vec![],
-                ships: vec![],
             },
             None,
         );
@@ -2144,7 +1971,6 @@ mod tests {
         let snapshot = Snapshot {
             nodes: Vec::new(),
             edges: vec![[path[0], path[1]]],
-            ships: Vec::new(),
         };
         let mut prepared = Prepared::default();
         prepared.restore_loaded_hideout_segments(&path, &Routes::build(&snapshot));
@@ -2244,7 +2070,6 @@ mod tests {
         let settings = AtlasSettings::default();
         let snapshot = |edges| Snapshot {
             edges,
-            ships: Vec::new(),
             nodes: vec![Node {
                 widget: Widget {
                     address: 1,
@@ -2421,7 +2246,6 @@ mod tests {
         let snapshot = Snapshot {
             nodes: vec![node],
             edges: vec![],
-            ships: vec![],
         };
         let results: Vec<_> = discoveries(&snapshot).collect();
         assert_eq!(results.len(), 1);
@@ -2435,7 +2259,7 @@ mod tests {
             name: "Powerful Map Boss".into(),
             raw: 100,
             abbreviation: "B",
-            glyph: Some(Glyph::Boss),
+            glyph: Some(crate::atlas_revealer::Glyph::Boss),
         };
         let draw = |override_json| {
             let mut marks = Vec::new();
@@ -2464,83 +2288,6 @@ mod tests {
         let marks = draw(serde_json::json!({"show": false}));
         assert!(
             matches!(marks.as_slice(), [Mark::Label { text, .. }] if text == "Powerful Map Boss")
-        );
-    }
-
-    #[test]
-    fn hovered_ship_draws_only_its_region_and_keeps_edges_crossing_the_viewport() {
-        let origin = [-16, 0];
-        let offscreen = [-15, 0];
-        let other_region = [-17, 0];
-        let left = [-14, 0];
-        let points = BTreeMap::from([
-            (origin, [10, 10]),
-            (offscreen, [200, 10]),
-            (left, [-100, 10]),
-        ]);
-        let mut marks = Vec::new();
-        paint_leylines(
-            &points,
-            &[
-                [origin, offscreen],
-                [origin, other_region],
-                [left, offscreen],
-            ],
-            Bounds {
-                x: 0,
-                y: 0,
-                width: 100,
-                height: 100,
-            },
-            |[x, _]| (0..100).contains(&x),
-            [255; 4],
-            10.0,
-            &mut marks,
-        );
-        assert_eq!(
-            marks,
-            [
-                Mark::Line {
-                    from: [10, 10],
-                    to: [200, 10],
-                    color: [255; 4],
-                    width: 10
-                },
-                Mark::Line {
-                    from: [-100, 10],
-                    to: [200, 10],
-                    color: [255; 4],
-                    width: 10
-                },
-                Mark::Dot {
-                    at: [10, 10],
-                    color: [255; 4],
-                    radius: 9,
-                    outline: None
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn fog_ship_snaps_inside_its_chunk_and_respects_visible_ship() {
-        let centers = BTreeMap::from([
-            ([-18, 0], [4, 20]),
-            ([-15, 0], [12, 20]),
-            ([-3, 0], [24, 20]),
-            ([3, 0], [36, 20]),
-        ]);
-        assert_eq!(
-            fog_markers(
-                [
-                    ([-16, 0], false),
-                    ([-2, 0], false),
-                    ([3, 0], false),
-                    ([5, 3], true)
-                ],
-                &centers
-            ),
-            BTreeMap::from([([-1, 0], [12, 20])]),
         );
     }
 }
