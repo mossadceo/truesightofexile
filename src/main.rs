@@ -201,6 +201,7 @@ fn run_radar(
     let mut frame_interval = Duration::from_millis(16);
     let mut frame_monitor = None;
     let mut last_check = None;
+    let mut profile_check: Option<std::thread::JoinHandle<()>> = None;
     let mut atlas_scene = atlas_revealer::Scene::default();
     let mut atlas_frame = None;
     let mut atlas_world_seen = false;
@@ -231,17 +232,32 @@ fn run_radar(
         let check = last_check.is_none_or(|last| now - last >= Duration::from_millis(500));
         if check || reload {
             last_check = Some(now);
-            match editor.reload(reload) {
-                Ok(Some(profile)) => updated = Some(profile),
-                Ok(None) => {}
-                Err(error) => {
-                    if reload {
-                        overlay::settings_error(&error.to_string());
+            if !reload && profile_check.as_ref().is_none_or(|job| job.is_finished()) {
+                let editor = editor.clone();
+                profile_check = Some(std::thread::spawn(move || {
+                    if let Err(_error) = editor.reload(false) {
+                        #[cfg(feature = "diagnostics")]
+                        crate::bug_reports::event(
+                            "settings_error",
+                            serde_json::json!(_error.to_string()),
+                        );
                     }
-                    #[cfg(feature = "diagnostics")]
-                    {
-                        eprintln!("Settings reload failed: {error}");
-                        bug_reports::event("settings_error", serde_json::json!(error.to_string()));
+                }));
+            }
+            if reload {
+                match editor.reload(true) {
+                    Ok(Some(profile)) => updated = Some(profile),
+                    Ok(None) => {}
+                    Err(error) => {
+                        overlay::settings_error(&error.to_string());
+                        #[cfg(feature = "diagnostics")]
+                        {
+                            eprintln!("Settings reload failed: {error}");
+                            bug_reports::event(
+                                "settings_error",
+                                serde_json::json!(error.to_string()),
+                            );
+                        }
                     }
                 }
             }

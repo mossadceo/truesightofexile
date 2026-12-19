@@ -49,29 +49,24 @@ impl Game {
     ) -> Option<(usize, [Option<usize>; 2])> {
         let container = self.child(root, index)?;
         let views = [self.child(container, 0), self.child(container, 1)];
-        (!self.uses_steam_1_0_layout()
-            || views
-                .into_iter()
-                .flatten()
-                .any(|view| self.steam_map_widget(view)))
+        (views
+            .into_iter()
+            .flatten()
+            .any(|view| self.steam_map_widget(view)))
         .then_some((container, views))
     }
 
     pub fn passive_tree_visible(&self, session: Session) -> bool {
-        let Some(root) = self.mem.pointer(session.state + self.desktop_ui_offset()) else {
+        let Some(root) = self.mem.pointer(session.state + IN_GAME_UI) else {
             return false;
         };
-        let panels = if self.uses_steam_1_0_layout() {
-            if self
-                .desktop_map_container(root, MAP_VIEWPORTS - 1)
-                .is_some()
-            {
-                24..=25
-            } else {
-                25..=26
-            }
+        let panels = if self
+            .desktop_map_container(root, MAP_VIEWPORTS - 1)
+            .is_some()
+        {
+            24..=25
         } else {
-            PASSIVE_TREE_PANEL..=PASSIVE_TREE_PANEL
+            25..=26
         };
         panels
             .filter_map(|index| self.child(root, index))
@@ -86,18 +81,10 @@ impl Game {
         settings: &Settings,
         previous: Option<View>,
     ) -> Option<View> {
-        let desktop = self
-            .mem
-            .pointer(session.state + self.desktop_ui_offset())
-            .and_then(|ui| {
-                self.desktop_map_container(ui, MAP_VIEWPORTS).or_else(|| {
-                    if self.uses_steam_1_0_layout() {
-                        self.desktop_map_container(ui, MAP_VIEWPORTS - 1)
-                    } else {
-                        None
-                    }
-                })
-            });
+        let desktop = self.mem.pointer(session.state + IN_GAME_UI).and_then(|ui| {
+            self.desktop_map_container(ui, MAP_VIEWPORTS)
+                .or_else(|| self.desktop_map_container(ui, MAP_VIEWPORTS - 1))
+        });
         let layout = desktop.or_else(|| {
             let ui = self.mem.pointer(session.state + IN_GAME_CONTROLLER_UI)?;
             // The controller HUD can insert two widgets before the map container.
@@ -159,11 +146,11 @@ impl Game {
         let scale_x = width as f32 / 2560.0;
         let scale_y = height as f32 / 1600.0;
         let diagonal_per_height = 2560.0_f32.hypot(1600.0) / 1600.0;
-        let steam_1_0 = self.uses_steam_1_0_layout();
+
         let (clip, center, size_y, calibration) = if large_visible {
             let center = self.ui_rect(map, scale_x, scale_y)?.0;
             // Steam 1.0 renders the same reported zoom at a smaller map scale.
-            let calibration = if steam_1_0 { 0.09333333 } else { 0.187812 };
+            let calibration = 0.09333333;
             ([0, 0, width, height], center, height as f32, calibration)
         } else {
             let (position, size) = self.ui_rect(map, scale_x, scale_y)?;
@@ -177,15 +164,8 @@ impl Game {
                 ((position[1] + size[1]).round() as i32).clamp(0, height),
             ];
             // Steam 1.0 centers the player marker and halves the minimap scale.
-            let (inset, calibration) = if steam_1_0 {
-                (0.0, 0.374)
-            } else {
-                (5.0, 0.748)
-            };
-            let center = [
-                position[0] + size[0] / 2.0 - inset,
-                position[1] + size[1] / 2.0,
-            ];
+            let calibration = 0.374;
+            let center = [position[0] + size[0] / 2.0, position[1] + size[1] / 2.0];
             (clip, center, size[1], calibration)
         };
         let map = if large_visible {

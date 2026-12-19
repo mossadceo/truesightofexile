@@ -55,6 +55,14 @@ struct Atlas {
 }
 
 impl Atlas {
+    fn compatible(&self, other: &Self) -> bool {
+        let maps = other
+            .anchors
+            .iter()
+            .map(|(g, id)| (*g, id.as_str()))
+            .collect();
+        self.matching_maps(&maps).is_some()
+    }
     fn matching_maps(&self, maps: &BTreeMap<Grid, &str>) -> Option<usize> {
         let mut ids = BTreeSet::new();
         for (grid, id) in &self.anchors {
@@ -87,7 +95,7 @@ pub(crate) struct Journal {
 pub(crate) enum DiscoveryAction {
     Route(Grid, bool),
     Favorite(Grid, bool),
-    ClearFound,
+    ClearFound(Vec<Grid>),
 }
 
 pub(crate) struct JournalView {
@@ -202,13 +210,15 @@ impl Journal {
                     atlas.favorites.remove(&grid)
                 }
             }
-            DiscoveryAction::ClearFound => {
+            DiscoveryAction::ClearFound(grids) => {
                 let before = (atlas.dismissed.len(), atlas.routes.len());
                 // Keep discovery records as evidence for matching the same Atlas on reconnect.
-                atlas
-                    .dismissed
-                    .extend(atlas.discoveries.iter().map(|entry| entry.grid));
-                atlas.routes.retain(|grid| atlas.favorites.contains(grid));
+                for grid in grids {
+                    atlas.dismissed.insert(grid);
+                    if !atlas.favorites.contains(&grid) {
+                        atlas.routes.remove(&grid);
+                    }
+                }
                 before != (atlas.dismissed.len(), atlas.routes.len())
             }
         };
@@ -319,7 +329,10 @@ impl Journal {
                 .iter()
                 .enumerate()
                 .filter(|(index, atlas)| {
-                    if Some(*index) == provisional || atlas.matching_maps(maps).is_none() {
+                    if Some(*index) == provisional
+                        || atlas.matching_maps(maps).is_none()
+                        || provisional.is_some_and(|p| !atlas.compatible(&self.book.atlases[p]))
+                    {
                         return false;
                     }
                     let mut matching = std::collections::BTreeSet::new();
@@ -336,6 +349,8 @@ impl Journal {
                         }
                     }
                     matching.len() >= 2
+                        || provisional.is_some()
+                            && atlas.matching_maps(maps).is_some_and(|n| n >= 8)
                 })
                 .map(|(index, _)| index);
             if let Some(index) = candidates.next()
@@ -481,6 +496,9 @@ impl Journal {
                 .enumerate()
                 .filter(|&(index, _)| index != provisional)
                 .filter_map(|(_, saved)| {
+                    if !atlas.compatible(saved) {
+                        return None;
+                    }
                     let mut shared = Vec::new();
                     for entry in &atlas.discoveries {
                         if let Ok(index) = saved
@@ -688,7 +706,7 @@ mod tests {
         }
         assert_eq!(journal.routes().len(), 3);
         assert!(journal.view().dismissed.is_empty());
-        journal.edit_discovery(DiscoveryAction::ClearFound);
+        journal.edit_discovery(DiscoveryAction::ClearFound(vec![[1, 0], [2, 0], [3, 0]]));
         journal.observe(saved, |_| RouteStatus::Route(5));
         assert_eq!(journal.routes(), [[1, 0], [2, 0]]);
         assert_eq!(journal.view().dismissed.len(), 3);
@@ -722,7 +740,7 @@ mod tests {
         let status = |_| RouteStatus::Accessible;
         journal.connection(true);
         journal.observe([discovered.clone()], status);
-        journal.edit_discovery(DiscoveryAction::ClearFound);
+        journal.edit_discovery(DiscoveryAction::ClearFound(vec![[1, 0]]));
         journal.edit_discovery(DiscoveryAction::Favorite([1, 0], true));
         journal.edit_discovery(DiscoveryAction::Route([1, 0], true));
         for _ in 0..3 {
@@ -810,5 +828,33 @@ mod tests {
         journal.observe([first, second], status);
         assert_eq!(journal.book.atlases.len(), 1);
         assert_eq!(journal.view().discoveries[0].0.reward.quantity, Some(3));
+    }
+    #[test]
+    fn late_maps_restore_pins_and_conflicting_atlases_stay_separate() {
+        let ids: Vec<_> = (0..40).map(|i| format!("Map{i}")).collect();
+        let mut maps: BTreeMap<_, _> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| ([i as i32, 1], id.as_str()))
+            .collect();
+        let mut j = Journal::default();
+        let status = |_| RouteStatus::Unloaded;
+        j.connection(true);
+        j.observe_maps([reward(1, "A"), reward(2, "B")], &maps, status);
+        j.edit_discovery(DiscoveryAction::ClearFound(vec![[1, 0]]));
+        assert_eq!(j.view().discoveries.len(), 1);
+        j.edit_discovery(DiscoveryAction::Route([2, 0], true));
+        j.connection(true);
+        j.observe([reward(1, "A")], status);
+        j.observe_maps([], &maps, status);
+        assert_eq!(j.routes(), [[2, 0]]);
+        assert_eq!(j.book.atlases.len(), 1);
+        j.connection(true);
+        maps.insert([0, 1], "MapDifferent");
+        j.observe_maps([reward(1, "A")], &maps, status);
+        assert_eq!(j.view().discoveries.len(), 1);
+        j.observe([reward(2, "B")], status);
+        assert_eq!(j.book.atlases.len(), 2);
+        assert!(j.routes().is_empty());
     }
 }

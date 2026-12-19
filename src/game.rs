@@ -154,8 +154,7 @@ fn is_hub(code: &str, town: bool) -> bool {
 pub struct Game {
     pub mem: Memory,
     slot: usize,
-    local_player: usize,
-    terrain: usize,
+
     rotation: Option<([u8; 9], [u8; 27])>,
     #[cfg(feature = "diagnostics")]
     client: String,
@@ -182,8 +181,7 @@ impl Game {
         Self {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: 0x5e8,
-            terrain: 0x940,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -206,8 +204,7 @@ impl Game {
         Ok(Self {
             mem,
             slot: base + rva,
-            local_player: 0x5e8,
-            terrain: 0x940,
+
             rotation,
             #[cfg(feature = "diagnostics")]
             client: client_digest(&image),
@@ -244,7 +241,7 @@ impl Game {
     pub fn session(&self) -> Option<Session> {
         let state = self.active_game_state()?;
         let area = self.mem.pointer(state + IN_GAME_AREA)?;
-        let player = self.mem.pointer(area + self.local_player)?;
+        let player = self.mem.pointer(area + LOCAL_PLAYER)?;
         let components = self.components(player, &["Render", "Player"])?;
         let [Some(render), Some(_)] = components else {
             return None;
@@ -266,34 +263,15 @@ impl Game {
     }
 
     fn area_hash(&self, area: usize) -> Option<u32> {
-        let offset = if self.uses_steam_1_0_layout() {
-            0x12c
-        } else {
-            AREA_HASH
-        };
-        self.mem.u32(area + offset)
+        self.mem.u32(area + AREA_HASH)
     }
 
     pub fn controller(&self, session: Session) -> bool {
-        self.mem
-            .pointer(session.state + self.desktop_ui_offset())
-            .is_none()
+        self.mem.pointer(session.state + IN_GAME_UI).is_none()
             && self
                 .mem
                 .pointer(session.state + IN_GAME_CONTROLLER_UI)
                 .is_some()
-    }
-
-    pub(crate) fn desktop_ui_offset(&self) -> usize {
-        if self.uses_steam_1_0_layout() {
-            0x308
-        } else {
-            IN_GAME_UI
-        }
-    }
-
-    pub(crate) fn uses_steam_1_0_layout(&self) -> bool {
-        self.local_player == 0x5e8
     }
 
     #[cfg(feature = "diagnostics")]
@@ -315,24 +293,15 @@ impl Game {
     }
 
     pub fn tile_data(&self, session: Session) -> Option<Vec<u8>> {
-        let (start, count) = self.mem.vector(
-            session.area + self.terrain + TILE_VECTOR,
-            TILE_STRIDE,
-            131_072,
-        )?;
+        let (start, count) =
+            self.mem
+                .vector(session.area + TERRAIN + TILE_VECTOR, TILE_STRIDE, 131_072)?;
         let mut tiles = vec![0; count * TILE_STRIDE];
         self.mem.read(start, &mut tiles).then_some(tiles)
     }
 
     pub fn area(&self, session: Session) -> Option<Area> {
-        let row = if self.uses_steam_1_0_layout() {
-            self.mem.pointer(session.area + 0xa8)?
-        } else {
-            let world = self.mem.pointer(session.state + WORLD_DATA)?;
-            WORLD_AREA_CHAIN
-                .into_iter()
-                .try_fold(world, |address, offset| self.mem.pointer(address + offset))?
-        };
+        let row = self.mem.pointer(session.area + 0xa8)?;
         let code = self.mem.utf16(self.mem.pointer(row)?, 64)?;
         let _name = self.mem.utf16(self.mem.pointer(row + 8)?, 128)?;
         let town = self.mem.array::<1>(row + WORLD_AREA_IS_TOWN)? == [1];
@@ -375,7 +344,7 @@ impl Game {
     }
 
     pub fn terrain(&self, session: Session, tiles: &[[u8; TILE_STRIDE]]) -> Option<Grid> {
-        let terrain = session.area + self.terrain;
+        let terrain = session.area + TERRAIN;
         let dimensions = self.mem.array::<16>(terrain + TILES)?;
         let cols = word(&dimensions, 0).checked_mul(TILE_CELLS)?;
         let height = word(&dimensions, 8).checked_mul(TILE_CELLS)?;
@@ -472,11 +441,7 @@ impl Game {
         let encounters = self
             .area(session)
             .and_then(|area| crate::radar_encounters::for_area(&area.code));
-        let entity_maps = if self.uses_steam_1_0_layout() {
-            [0x750, 0x760]
-        } else {
-            ENTITY_MAPS
-        };
+        let entity_maps = ENTITY_MAPS;
         for (map, offset) in entity_maps.into_iter().enumerate() {
             let only_bosses = map != 0 && settings.hide_sleeping;
             if only_bosses && encounters.is_none() && !settings.style("supplies_chest").show {
@@ -1378,14 +1343,14 @@ mod tests {
     #[test]
     fn sekhemas_foyer_loads_full_terrain_and_last_tile() {
         let game = Game::steam_layout_fixture();
-        let mut area = vec![0_usize; (game.terrain + BYTES_PER_ROW + 8) / 8];
+        let mut area = vec![0_usize; (TERRAIN + BYTES_PER_ROW + 8) / 8];
         let session = Session {
             state: 0,
             area: area.as_ptr() as usize,
             hash: 0,
             render: 0,
         };
-        let terrain = &mut area[game.terrain / 8..];
+        let terrain = &mut area[TERRAIN / 8..];
         let (cols, rows) = (305_usize, 281_usize);
         let stride = (cols * TILE_CELLS).div_ceil(2);
         terrain[TILES / 8..][..2].copy_from_slice(&[cols, rows]);
@@ -1424,8 +1389,7 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: LOCAL_PLAYER,
-            terrain: TERRAIN,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1490,8 +1454,7 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: &slot as *const usize as usize,
-            local_player: LOCAL_PLAYER,
-            terrain: TERRAIN,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1520,7 +1483,13 @@ mod tests {
 
         let mut maps = [0_usize; UI_FLAGS / 8 + 1];
         maps[1] = maps.as_ptr() as usize;
-        let mut large = [0_usize; UI_FLAGS / 8 + 1];
+        let mut large = [0_usize; 0x400 / 8];
+        for (i, v) in [0.5f32, -0.5, 0.5, 0., -0.5, -0.5, 0.5]
+            .into_iter()
+            .enumerate()
+        {
+            large[0x3c8 / 8 + i / 2] |= (v.to_bits() as usize) << ((i % 2) * 32);
+        }
         let mut small = [0_usize; UI_FLAGS / 8 + 1];
         large[1] = large.as_ptr() as usize;
         small[1] = small.as_ptr() as usize;
@@ -1535,9 +1504,9 @@ mod tests {
         let mut adjacent_panel = [0_usize; UI_FLAGS / 8 + 1];
         adjacent_panel[1] = adjacent_panel.as_ptr() as usize;
         adjacent_panel[UI_FLAGS / 8] = 0x5626f5;
-        let mut children = [0_usize; 25];
+        let mut children = [0_usize; 27];
         children[MAP_VIEWPORTS] = maps.as_ptr() as usize;
-        children[23] = passive_panel.as_ptr() as usize;
+        children[25] = passive_panel.as_ptr() as usize;
         children[24] = adjacent_panel.as_ptr() as usize;
         let mut ui = [0_usize; UI_CHILDREN / 8 + 3];
         ui[UI_CHILDREN / 8..].copy_from_slice(&[
@@ -1550,8 +1519,7 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: LOCAL_PLAYER,
-            terrain: TERRAIN,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1613,14 +1581,13 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: 0x5e8,
-            terrain: 0x940,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
         };
         let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
-        state[game.desktop_ui_offset() / 8] = ui.as_ptr() as usize;
+        state[IN_GAME_UI / 8] = ui.as_ptr() as usize;
         let session = Session {
             state: state.as_ptr() as usize,
             area: 0,
@@ -1673,8 +1640,7 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: LOCAL_PLAYER,
-            terrain: TERRAIN,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
@@ -1765,14 +1731,13 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: 0x5e8,
-            terrain: 0x940,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),
         };
         let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
-        state[game.desktop_ui_offset() / 8] = ui.as_ptr() as usize;
+        state[IN_GAME_UI / 8] = ui.as_ptr() as usize;
         let session = Session {
             state: state.as_ptr() as usize,
             area: 0,
@@ -1880,8 +1845,7 @@ mod tests {
         let game = Game {
             mem: Memory::current_process(),
             slot: 0,
-            local_player: LOCAL_PLAYER,
-            terrain: TERRAIN,
+
             rotation: None,
             #[cfg(feature = "diagnostics")]
             client: String::new(),

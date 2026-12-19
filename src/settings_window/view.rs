@@ -105,6 +105,9 @@ impl View {
     }
 
     pub fn new(editor: Editor, settings: &Settings, path: PathBuf) -> Self {
+        Self::create(editor, settings, path, false)
+    }
+    fn create(editor: Editor, settings: &Settings, path: PathBuf, ritual_popup: bool) -> Self {
         Self {
             editor,
             header_logo: Arc::new(Image::from_bytes(ImageFormat::Png, HEADER_LOGO.to_vec())),
@@ -115,7 +118,11 @@ impl View {
             picker: None,
             picker_focus: None,
             picker_opener: None,
-            atlas: settings.load_atlas(&path).ok().flatten(),
+            atlas: if ritual_popup {
+                None
+            } else {
+                settings.load_atlas(&path).ok().flatten()
+            },
             sprites: BTreeMap::new(),
             error: None,
             hotkey_focus: None,
@@ -132,15 +139,13 @@ impl View {
             atlas_sliders: HashMap::new(),
             atlas_reward_weights: false,
             hideout_filter_limit: 64,
-            ritual_popup: false,
+            ritual_popup,
         }
     }
 
     pub(super) fn ritual_popup(editor: Editor, settings: &Settings) -> Self {
         let path = editor.path().to_owned();
-        let mut view = Self::new(editor, settings, path);
-        view.ritual_popup = true;
-        view
+        Self::create(editor, settings, path, true)
     }
 
     fn hotkey_control(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -203,7 +208,19 @@ impl View {
                         if m.shift { "Shift+" } else { "" },
                         key.key.to_ascii_uppercase()
                     );
-                    if m.platform || crate::overlay::parse_hotkey(&binding).is_none() {
+                    if cfg!(feature = "diagnostics")
+                        && crate::overlay::parse_hotkey(&binding).is_some()
+                        && !crate::overlay::settings_shortcut_allowed(&binding)
+                    {
+                        view.error = Some(
+                            view.language()
+                                .text(
+                                    "F9 и Ctrl+Shift+F9 заняты диагностикой.",
+                                    "F9 and Ctrl+Shift+F9 are reserved for diagnostics.",
+                                )
+                                .into(),
+                        );
+                    } else if m.platform || !crate::overlay::settings_shortcut_allowed(&binding) {
                         view.error = Some(
                             view.language()
                                 .text(
@@ -245,7 +262,15 @@ impl View {
     }
 
     pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(settings) = self.editor.take_reload() {
+        if let Some((settings, full)) = self.editor.take_reload() {
+            if !full {
+                self.data["atlas_revealer"]["ritual_reward_filter"] =
+                    json!(settings.atlas_revealer.ritual_reward_filter);
+                self.data["atlas_revealer"]["ritual_planner"] =
+                    json!(settings.atlas_revealer.ritual_planner);
+                cx.notify();
+                return;
+            }
             self.confirm_preset_delete = false;
             self.preset_name_error = false;
             self.visibility_undo.clear();

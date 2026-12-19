@@ -14,7 +14,6 @@ use crate::{
 pub type Grid = [i32; 2];
 pub type Rect = ([f32; 2], [f32; 2]);
 
-const DESKTOP_WORLD_PATHS: &[&[usize]] = &[&[21]];
 const STEAM_DESKTOP_WORLD_PATHS: &[&[usize]] = &[&[23], &[22]];
 const CONTROLLER_WORLD_PATH: &[usize] = &[17, 2, 3, 0];
 const CONTROLLER_ALTERNATE_WORLD_PATH: &[usize] = &[16, 2, 3, 0];
@@ -27,9 +26,7 @@ const NODE_STATUS: usize = 0x32f;
 const NODE_GRID: usize = 0x320;
 const NODE_MODS: usize = 0x360;
 const NODE_BADGES: usize = 0x378;
-const SHIP_ROW: usize = 0x308;
-const SHIP_GRID: usize = 0x318;
-const SHIP_KIND: usize = 0x320;
+
 const VISIBLE: u32 = 0x800;
 const MAX_CHILDREN: usize = 65_536;
 const MAX_EDGES: usize = 4 * MAX_CHILDREN;
@@ -58,12 +55,8 @@ impl Panel {
     }
 
     pub fn find(game: &Game, session: Session) -> Option<Self> {
-        let desktop = game.desktop_ui_offset();
-        let desktop_paths = if game.uses_steam_1_0_layout() {
-            STEAM_DESKTOP_WORLD_PATHS
-        } else {
-            DESKTOP_WORLD_PATHS
-        };
+        let desktop = crate::offsets::IN_GAME_UI;
+        let desktop_paths = STEAM_DESKTOP_WORLD_PATHS;
         for (offset, world_path) in desktop_paths.iter().map(|&path| (desktop, path)).chain([
             (IN_GAME_CONTROLLER_UI, CONTROLLER_WORLD_PATH),
             (IN_GAME_CONTROLLER_UI, CONTROLLER_ALTERNATE_WORLD_PATH),
@@ -115,9 +108,6 @@ impl Panel {
 }
 
 fn panel_shift(game: &Game, address: usize) -> usize {
-    if !game.uses_steam_1_0_layout() {
-        return 0;
-    }
     // Steam 1.0 uses two layouts. Prefer a populated vector. While the
     // graph is loading, keep the map widgets available independently.
     [0x60, 0x58]
@@ -384,24 +374,19 @@ impl Rows {
     }
 
     fn ship(&mut self, game: &Game, address: usize, flags: u32) -> Option<Grid> {
-        if game.uses_steam_1_0_layout() {
-            if flags & !VISIBLE != 0x5026f1 {
-                return None;
-            }
-            let data = game.mem.array::<24>(address + QUICK_ACTION_ROW)?;
-            let row = word(&data, 0);
-            let ocean = self.actions.entry(row).or_insert_with(|| {
-                game.mem
-                    .pointer(row)
-                    .and_then(|p| game.mem.utf16(p, 32))
-                    .as_deref()
-                    == Some("Ocean_Reveal")
-            });
-            return ocean.then(|| grid(&data, QUICK_ACTION_GRID - QUICK_ACTION_ROW));
+        if flags & !VISIBLE != 0x5026f1 {
+            return None;
         }
-        (game.mem.u32(address + SHIP_KIND)? == 2).then_some(())?;
-        game.mem.pointer(address + SHIP_ROW)?;
-        Some(grid(&game.mem.array::<8>(address + SHIP_GRID)?, 0))
+        let data = game.mem.array::<24>(address + QUICK_ACTION_ROW)?;
+        let row = word(&data, 0);
+        let ocean = self.actions.entry(row).or_insert_with(|| {
+            game.mem
+                .pointer(row)
+                .and_then(|p| game.mem.utf16(p, 32))
+                .as_deref()
+                == Some("Ocean_Reveal")
+        });
+        return ocean.then(|| grid(&data, QUICK_ACTION_GRID - QUICK_ACTION_ROW));
     }
 }
 
@@ -410,11 +395,7 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
     // EndgameMaps moved by 0x20, but WorldAreas and the grid moved by 0x28.
     // A player hideout's map type identifies the reward-bearing node while
     // its chosen WorldAreas row supplies the individual hideout name.
-    let (row_shift, node_shift) = if game.uses_steam_1_0_layout() {
-        (0x20, 0x28)
-    } else {
-        (0, 0)
-    };
+    let (row_shift, node_shift) = (0x20, 0x28);
     let data = game
         .mem
         .array::<{ NODE_BADGES + 24 - NODE_MAP_DATA }>(address + NODE_MAP_DATA + row_shift)?;
@@ -486,7 +467,7 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
     }
     // EndgameMapContent 70 marks the player-submitted hideout itself.
     // 71 marks neighbouring maps with modifiers, 74 a claimable hideout.
-    if game.uses_steam_1_0_layout() && badges.contains(&70) && id != "PlayerAtlasHideoutInert" {
+    if badges.contains(&70) && id != "PlayerAtlasHideoutInert" {
         id = PLAYER_HIDEOUT.into();
     }
     let reward = (id == PLAYER_HIDEOUT)

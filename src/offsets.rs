@@ -7,16 +7,12 @@ pub const STATE_VECTOR: usize = 0x10;
 pub const IN_GAME_SLOT: usize = 0x90;
 pub const ESCAPE_STATE_SLOT: usize = 0x80;
 pub const IN_GAME_AREA: usize = 0x290;
-pub const IN_GAME_UI: usize = 0x2f0;
+pub const IN_GAME_UI: usize = 0x308;
 pub const IN_GAME_CONTROLLER_UI: usize = 0x318;
-pub const AREA_HASH: usize = 0x11c;
-#[cfg(test)]
-pub const LOCAL_PLAYER: usize = 0x5d8;
-pub const ENTITY_MAPS: [usize; 2] = [0x718, 0x728];
-#[cfg(test)]
-pub const TERRAIN: usize = 0x8f8;
-pub const WORLD_DATA: usize = 0x368;
-pub const WORLD_AREA_CHAIN: [usize; 2] = [0x98, 0xa0];
+pub const AREA_HASH: usize = 0x12c;
+pub const LOCAL_PLAYER: usize = 0x5e8;
+pub const ENTITY_MAPS: [usize; 2] = [0x750, 0x760];
+pub const TERRAIN: usize = 0x940;
 pub const WORLD_AREA_IS_TOWN: usize = 0x14;
 pub const TILES: usize = 0x18;
 pub const TILE_VECTOR: usize = 0x28;
@@ -37,7 +33,6 @@ pub const GRID_TO_WORLD: f32 = 250.0 / TILE_CELLS as f32;
 pub const TILE_CELLS: usize = 23;
 
 pub const MAP_VIEWPORTS: usize = 6;
-pub const PASSIVE_TREE_PANEL: usize = 23;
 pub const UI_CHILDREN: usize = 0x10;
 pub const UI_PARENT: usize = 0xb8;
 pub const UI_POSITION: usize = 0x100;

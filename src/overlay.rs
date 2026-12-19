@@ -85,6 +85,13 @@ const RUN_MARK: usize = 9;
 const TRAY_ENGLISH: isize = 1;
 const TRAY_RADAR_PAUSED: isize = 2;
 
+pub fn settings_shortcut_allowed(value: &str) -> bool {
+    parse_hotkey(value).is_some_and(|(mods, key)| {
+        !(cfg!(feature = "diagnostics")
+            && key == u32::from(VK_F1) + 8
+            && (mods == 0 || mods == MOD_CONTROL | MOD_SHIFT))
+    })
+}
 pub fn parse_hotkey(value: &str) -> Option<(u32, u32)> {
     let mut parts = value.split('+').peekable();
     let mut modifiers = 0;
@@ -301,9 +308,7 @@ impl Overlay {
 
     pub fn set_input_active(&mut self, active: bool, hotkey: &str) -> Option<bool> {
         let requested = if active { parse_hotkey(hotkey) } else { None };
-        let binding = requested;
-        #[cfg(feature = "diagnostics")]
-        let binding = binding.filter(|binding| *binding != (0, u32::from(VK_F1) + 8));
+        let binding = requested.filter(|_| settings_shortcut_allowed(hotkey));
         unsafe {
             if active != self.input_active {
                 if active {
@@ -1723,6 +1728,12 @@ mod tests {
 
     #[test]
     fn settings_hotkey_accepts_function_keys_and_safe_combinations() {
+        for key in ["F9", "Ctrl+Shift+F9", "Shift+Ctrl+F9"] {
+            assert_eq!(
+                settings_shortcut_allowed(key),
+                !cfg!(feature = "diagnostics")
+            );
+        }
         assert_eq!(parse_hotkey("F10"), Some((0, u32::from(VK_F1) + 9)));
         assert_eq!(
             parse_hotkey("Ctrl+Shift+K"),

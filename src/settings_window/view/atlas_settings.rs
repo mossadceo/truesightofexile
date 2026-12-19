@@ -751,20 +751,17 @@ impl View {
                     "Found rewards"
                 },
             ));
+            let grids: Vec<_> = entries.iter().map(|(entry, _)| entry.grid).collect();
             if !favorites {
                 card = card.child(
                     div().child(
                         Button::new("clear-found-hideouts")
                             .outline()
                             .label(lang.text("Очистить найденные", "Clear found rewards"))
-                            .disabled(
-                                journal
-                                    .discoveries
-                                    .iter()
-                                    .all(|(entry, _)| journal.dismissed.contains(&entry.grid)),
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.editor.edit_hideout(DiscoveryAction::ClearFound);
+                            .disabled(grids.is_empty())
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.editor
+                                    .edit_hideout(DiscoveryAction::ClearFound(grids.clone()));
                                 cx.notify();
                             })),
                     ),

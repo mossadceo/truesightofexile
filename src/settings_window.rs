@@ -166,7 +166,7 @@ struct State {
     radar_in_hub: bool,
     profile_status: String,
     pending: Option<Settings>,
-    reloaded: Option<Settings>,
+    reloaded: Option<(Settings, bool)>,
     dirty: Option<(Option<Instant>, Arc<Settings>)>,
     save_job: Option<(Arc<Settings>, std::thread::JoinHandle<io::Result<Vec<u8>>>)>,
     closing: bool,
@@ -474,7 +474,8 @@ impl Editor {
             return;
         };
         change(&mut settings.atlas_revealer);
-        shared.reloaded = Some(settings.clone());
+        let full = matches!(shared.reloaded, Some((_, true)));
+        shared.reloaded = Some((settings.clone(), full));
         stage_settings(&mut shared, settings);
     }
 
@@ -616,7 +617,7 @@ impl Editor {
     pub fn path(&self) -> &Path {
         &self.path
     }
-    pub fn take_reload(&self) -> Option<Settings> {
+    pub fn take_reload(&self) -> Option<(Settings, bool)> {
         self.shared.lock().unwrap().reloaded.take()
     }
     pub fn publish(&self, settings: Settings) -> bool {
@@ -715,7 +716,7 @@ impl Editor {
     }
 
     pub fn reload(&self, force: bool) -> Result<Option<Settings>, Box<dyn std::error::Error>> {
-        let mut state = self.shared.lock().unwrap();
+        let state = self.shared.lock().unwrap();
         if state.save_job.is_some() {
             if force {
                 return Err(state
@@ -731,11 +732,31 @@ impl Editor {
         if state.dirty.is_some() && !force {
             return Ok(None);
         }
+        let revision = state.revision;
+        let expected = state.source.clone();
+        drop(state);
         let source = Settings::profile_source(self.path())?;
-        if source == state.source && !force {
+        if source == expected && !force {
             return Ok(None);
         }
         let settings = Settings::from_source(self.path(), source.as_deref())?;
+        let mut state = self.shared.lock().unwrap();
+        if state.revision != revision
+            || state.source != expected
+            || state.closing
+            || state.save_job.is_some()
+        {
+            if force {
+                return Err(state
+                    .language
+                    .text(
+                        "Настройки изменились. Повторите загрузку.",
+                        "Settings changed. Retry reload.",
+                    )
+                    .into());
+            }
+            return Ok(None);
+        }
         let lang = settings.language;
         state.language = lang;
         state.profile_status = if let Some((_, dirty)) = &state.dirty {
@@ -749,9 +770,10 @@ impl Editor {
             lang.text("Настройки прочитаны", "Settings reloaded").into()
         };
         state.source = source;
-        state.pending = None;
+        state.pending = (!force).then(|| settings.clone());
+
         state.dirty = None;
-        state.reloaded = Some(settings.clone());
+        state.reloaded = Some((settings.clone(), true));
         state.current = Some(settings.clone());
         state.revision += 1;
         Ok(Some(settings))
@@ -1158,37 +1180,40 @@ fn replace_checked(
 }
 
 fn export_preset(path: &Path, profile: &Path, bytes: &[u8], lang: Language) -> io::Result<()> {
-    let same_name =
-        path.file_name()
-            .zip(profile.file_name())
-            .is_some_and(|(name, profile_name)| {
-                name.to_string_lossy().to_lowercase()
-                    == profile_name.to_string_lossy().to_lowercase()
-            });
-    let same_directory =
-        path.parent()
-            .zip(profile.parent())
-            .is_some_and(|(parent, profile_parent)| {
-                parent.canonicalize().ok().is_some_and(|parent| {
-                    profile_parent
-                        .canonicalize()
-                        .is_ok_and(|profile_parent| parent == profile_parent)
-                })
-            });
-    if path == profile
-        || same_name && same_directory
-        || path
-            .canonicalize()
-            .ok()
-            .is_some_and(|path| profile.canonicalize().is_ok_and(|profile| profile == path))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            lang.text(
-                "Выберите файл, отличный от активного профиля радара.",
-                "Choose a file other than the active radar profile.",
-            ),
-        ));
+    let journal = profile.with_extension("hideouts.json");
+    for profile in [profile, journal.as_path()] {
+        let same_name =
+            path.file_name()
+                .zip(profile.file_name())
+                .is_some_and(|(name, profile_name)| {
+                    name.to_string_lossy().to_lowercase()
+                        == profile_name.to_string_lossy().to_lowercase()
+                });
+        let same_directory =
+            path.parent()
+                .zip(profile.parent())
+                .is_some_and(|(parent, profile_parent)| {
+                    parent.canonicalize().ok().is_some_and(|parent| {
+                        profile_parent
+                            .canonicalize()
+                            .is_ok_and(|profile_parent| parent == profile_parent)
+                    })
+                });
+        if path == profile
+            || same_name && same_directory
+            || path
+                .canonicalize()
+                .ok()
+                .is_some_and(|path| profile.canonicalize().is_ok_and(|profile| profile == path))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                lang.text(
+                    "Выберите файл вне профиля и журнала радара.",
+                    "Choose a file other than the radar profile or journal.",
+                ),
+            ));
+        }
     }
     let expected = Settings::profile_source(path)?;
     write_checked(
@@ -1236,6 +1261,15 @@ mod tests {
             std::process::id()
         ));
         assert!(super::export_preset(&export, &profile, b"{}", Language::En).is_err());
+        assert!(
+            super::export_preset(
+                &profile.with_extension("hideouts.json"),
+                &profile,
+                b"{}",
+                Language::En
+            )
+            .is_err()
+        );
         assert!(!export.exists());
     }
 
@@ -1278,6 +1312,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
+        let path = std::env::temp_dir().join(format!("tsoe-refresh-{}.json", std::process::id()));
+        let editor = editor(path.clone(), None);
+        std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
+        editor.reload(false).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(!editor.poll_settings(Instant::now()).unwrap().auto_connect);
+        assert!(editor.take_reload().unwrap().1);
+        editor.change_ritual_settings(|s| s.ritual_planner = false);
+        let (settings, full) = editor.take_reload().unwrap();
+        assert!(!full && !settings.atlas_revealer.ritual_planner);
+    }
     #[test]
     fn icon_search_matches_russian_english_and_internal_names() {
         assert!(icon_matches("boss_arena", "arena"));

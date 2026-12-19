@@ -148,14 +148,7 @@ impl Live {
             };
             let actual = game
                 .mem
-                .pointer(
-                    node.widget.address
-                        + if game.uses_steam_1_0_layout() {
-                            0x420
-                        } else {
-                            0x3f8
-                        },
-                )
+                .pointer(node.widget.address + 0x420)
                 .and_then(|child| game.mem.wstring(child + 0x490))
                 .filter(|text| !text.trim().is_empty());
             let prediction = self

@@ -26,6 +26,16 @@ pub fn verify() -> std::io::Result<()> {
     }
     for (name, text, expected) in [
         (
+            "radar-encounters.tsv",
+            include_str!("../data/radar-encounters.tsv"),
+            "0808d96677b3f05d476625155ce41008ae5919c805b64770afd43da50639abd7",
+        ),
+        (
+            "radar-campaign-encounters.tsv",
+            include_str!("../data/radar-campaign-encounters.tsv"),
+            "8c706456883183caf4c025bd3a485e2ce78cea0c9a07249c633717afd532daf1",
+        ),
+        (
             "hideout-rewards.tsv",
             crate::atlas_revealer::rewards::CATALOGUE,
             "2866bc3e7192419d26e6d18cdf764140f835055c88828a7582f4436998708772",
