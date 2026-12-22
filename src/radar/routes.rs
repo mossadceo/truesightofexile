@@ -1,4 +1,12 @@
+//! A route job belongs to a single scene. Dropping it invalidates every
+//! pending batch. Ordinary movement never invalidates a job on its own.
 use super::*;
+
+pub(super) struct RouteJob {
+    pub(super) targets: Arc<[usize]>,
+    pub(super) updates: mpsc::Receiver<RouteBatch>,
+}
+
 pub(super) struct RouteBatch {
     pub(super) finished_search: Option<RouteSearch>,
     pub(super) selected: Option<usize>,
@@ -14,6 +22,32 @@ impl Scene {
         self.cached.clear();
         self.routes.clear();
     }
+
+    /// A target can disappear between the fast selected route and the final
+    /// batch. Check only submitted and visible targets when a scan arrives.
+    pub(super) fn reconcile_routes(&mut self, previous: &[Point]) {
+        let current = &self.points;
+        let lost = |id: usize| {
+            let Some(old) = previous.iter().find(|p| p.id == id) else {
+                return true;
+            };
+            !current
+                .iter()
+                .any(|p| p.id == id && p.kind == old.kind && p.style == old.style)
+        };
+        let reschedule = self.selected.is_some_and(lost)
+            || self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.targets.iter().copied().any(lost));
+        if reschedule {
+            self.job = None;
+            self.last_job = None;
+        }
+        self.routes.retain(|route| !lost(route.id));
+        self.cached.retain(|&id, _| !lost(id));
+    }
+
     fn select(&mut self, player: Position, settings: &Settings, reached: &HashSet<usize>) -> bool {
         let candidates = self
             .points
@@ -62,7 +96,7 @@ impl Scene {
             self.routes.clear();
         }
         if let Some(job) = &self.job {
-            match job.try_recv() {
+            match job.updates.try_recv() {
                 Ok(batch) => {
                     let complete = batch.finished_search.is_some();
                     if let Some(search) = batch.finished_search {
@@ -158,7 +192,12 @@ impl Scene {
         let options = options.clone();
         let budget = Duration::from_millis(options.interval_ms.clamp(80, 160));
         let (sender, job) = mpsc::channel();
-        self.job = Some(job);
+        let ids: Arc<[usize]> = targets.iter().map(|target| target.0).collect();
+        let active = Arc::downgrade(&ids);
+        self.job = Some(RouteJob {
+            targets: ids,
+            updates: job,
+        });
         std::thread::spawn(move || {
             let mut batch = RouteBatch {
                 finished_search: None,
@@ -168,6 +207,9 @@ impl Scene {
             };
             let count = targets.len();
             for (id, target, color, chosen) in targets {
+                if active.strong_count() == 0 {
+                    return;
+                }
                 let share = if count == 1 {
                     budget
                 } else if chosen {

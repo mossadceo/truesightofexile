@@ -26,7 +26,7 @@ mod terrain;
 #[cfg(test)]
 mod tests;
 
-use routes::RouteBatch;
+use routes::RouteJob;
 use terrain::InitialScan;
 
 const REFRESH: Duration = Duration::from_millis(350);
@@ -345,7 +345,7 @@ struct Scene {
     point_scan: Option<mpsc::Receiver<Vec<Point>>>,
     scan_options: ScanOptions,
     motion_cursor: usize,
-    job: Option<mpsc::Receiver<RouteBatch>>,
+    job: Option<RouteJob>,
     search: RouteSearch,
     last_job: Option<Instant>,
     last_full: Option<Instant>,

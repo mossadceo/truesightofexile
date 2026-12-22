@@ -154,6 +154,7 @@ impl Scene {
         self.points
             .sort_by_key(|point| (std::cmp::Reverse(point.kind), point.id));
         self.motion_cursor %= self.points.len().max(1);
+        self.reconcile_routes(&previous_points);
     }
 }
 pub(super) fn remembered_exit<'a>(landmark: &'a Point, previous: &'a [Point]) -> &'a Point {
