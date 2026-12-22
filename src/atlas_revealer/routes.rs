@@ -33,7 +33,7 @@ impl Routes {
         #[cfg(feature = "diagnostics")]
         let _perf = super::perf::scope("tree");
         let mut links: BTreeMap<Grid, Vec<Grid>> = BTreeMap::new();
-        for &[a, b] in &snapshot.edges {
+        for &[a, b] in snapshot.links() {
             links.entry(a).or_default().push(b);
             links.entry(b).or_default().push(a);
         }

@@ -277,16 +277,51 @@ pub struct Node {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     pub nodes: Vec<Node>,
-    pub edges: Vec<[Grid; 2]>,
+    // None means unreadable or still loading. Older captures store an array.
+    pub edges: Option<Vec<[Grid; 2]>>,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub unread_nodes: usize,
+}
+
+fn read_edges(game: &Game, panel: Panel, has_origin: bool) -> Option<Vec<[Grid; 2]>> {
+    let address = panel.address + panel.shift + PANEL_EDGES;
+    let Some((start, count)) = edge_vector(game, address) else {
+        // A structurally valid, empty vector is distinct from a failed read.
+        return game
+            .mem
+            .vector(address, 20, MAX_EDGES)
+            .filter(|&(_, count)| count == 0)
+            .map(|_| Vec::new());
+    };
+    let mut bytes = vec![0; count * 20];
+    if !game.mem.read(start, &mut bytes) {
+        return None;
+    }
+    let mut edges = Vec::with_capacity(count);
+    for edge in bytes.chunks_exact(20) {
+        let from = grid(edge, 4);
+        let to = grid(edge, 12);
+        if from != to && (to != [0, 0] || has_origin) {
+            edges.push([from.min(to), from.max(to)]);
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    Some(edges)
 }
 
 impl Snapshot {
+    pub fn links(&self) -> &[[Grid; 2]] {
+        self.edges.as_deref().unwrap_or_default()
+    }
+
     pub fn read(game: &Game, panel: Panel) -> Option<Self> {
         #[cfg(feature = "diagnostics")]
         let _perf = super::perf::read_scope("snapshot");
         let mut snapshot = Self {
             nodes: Vec::new(),
-            edges: Vec::new(),
+            edges: None,
+            unread_nodes: 0,
         };
         let mut addresses = vec![0; panel.count * 8];
         if !game.mem.read(panel.children, &mut addresses) {
@@ -309,27 +344,19 @@ impl Snapshot {
             if matches!(flags & !VISIBLE, 0x5426f3 | 0x4426f3) {
                 if let Some(node) = read_node(game, widget, &mut rows) {
                     snapshot.nodes.push(node);
+                } else {
+                    snapshot.unread_nodes += 1;
                 }
             }
         }
         if snapshot.nodes.is_empty() {
             return None;
         }
-        let has_origin = snapshot.nodes.iter().any(|node| node.grid == [0, 0]);
-        if let Some((start, count)) = edge_vector(game, panel.address + panel.shift + PANEL_EDGES) {
-            let mut edges = vec![0; count * 20];
-            if game.mem.read(start, &mut edges) {
-                for edge in edges.chunks_exact(20) {
-                    let from = grid(edge, 4);
-                    let to = grid(edge, 12);
-                    if from != to && (to != [0, 0] || has_origin) {
-                        snapshot.edges.push([from.min(to), from.max(to)]);
-                    }
-                }
-                snapshot.edges.sort_unstable();
-                snapshot.edges.dedup();
-            }
-        }
+        snapshot.edges = read_edges(
+            game,
+            panel,
+            snapshot.nodes.iter().any(|node| node.grid == [0, 0]),
+        );
         // Panning can append a block (and reallocate the vector) during a read.
         // Accept an unchanged prefix, never a reordered or recycled set of widgets.
         let (current, count) = game
@@ -539,7 +566,7 @@ mod tests {
         assert_eq!(map_node.name, "Canal");
         assert_eq!(map_node.state, State::Accessible);
 
-        assert_eq!(snapshot.edges, [[[46, 44], [49, 45]]]);
+        assert_eq!(snapshot.links(), [[[46, 44], [49, 45]]]);
 
         let prefix = Panel {
             address: panel.as_ptr() as usize,
@@ -589,8 +616,19 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(loading.edges.is_empty());
+        assert!(loading.edges.is_none());
         assert_eq!(loading.nodes.len(), 1);
+        panel[0x5f0 / 8..][..3].fill(edge_start);
+        std::hint::black_box(&panel);
+        let empty = Snapshot::read(
+            &game,
+            Panel {
+                shift: 0x60,
+                ..prefix
+            },
+        )
+        .unwrap();
+        assert_eq!(empty.edges, Some(Vec::new()));
         let old_children = [0, address];
         assert!(
             Snapshot::read(

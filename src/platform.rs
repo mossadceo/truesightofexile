@@ -216,3 +216,8 @@ pub fn parse_hotkey(value: &str) -> Option<(u32, u32)> {
     }
     None
 }
+
+pub fn cursor(bounds: Bounds) -> Option<crate::display::Screen> {
+    let mut p = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut p) } != 0).then_some([p.x - bounds.x, p.y - bounds.y])
+}

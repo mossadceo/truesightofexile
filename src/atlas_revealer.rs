@@ -61,11 +61,16 @@ pub fn probe(
     let node_positions: std::collections::BTreeSet<_> =
         snapshot.nodes.iter().map(|node| node.grid).collect();
     let connected = snapshot
-        .edges
+        .links()
         .iter()
         .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
         .count();
     println!("Atlas edges with both endpoints loaded: {connected}");
+    println!(
+        "Links confirmed: {}, unread map nodes: {}",
+        snapshot.edges.is_some(),
+        snapshot.unread_nodes
+    );
 
     let stats = ritual::atlas_stats(game, panel);
     println!(
@@ -95,7 +100,7 @@ pub fn probe(
         panel.address,
         panel.count,
         snapshot.nodes.len(),
-        snapshot.edges.len(),
+        snapshot.links().len(),
         panel.ritual(game),
     );
     if panel.ritual(game) {
