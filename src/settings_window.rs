@@ -286,8 +286,7 @@ pub fn launch(profile: Store) -> io::Result<()> {
                     false
                 });
                 let worker = editor.clone();
-                let view =
-                    cx.new(|_| View::new(editor.clone(), &settings, profile.path().to_owned()));
+                let view = cx.new(|_| View::new(editor.clone()));
                 let (done, finished) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     let result = crate::app::run(profile.clone(), worker);
@@ -428,7 +427,7 @@ impl Editor {
                     .change_ritual_settings(|settings| settings.ritual_planner = false);
                 false
             });
-            cx.new(|_| View::ritual_popup(editor.clone(), &settings))
+            cx.new(|_| View::ritual_popup(editor.clone()))
         }) {
             *opened = Some(window);
         }

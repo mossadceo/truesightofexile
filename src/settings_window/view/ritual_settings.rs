@@ -33,9 +33,8 @@ impl View {
             );
         if self.atlas_reward_weights {
             for &reward in options.iter().skip(1) {
-                let key = reward.replace('~', "~0").replace('/', "~1");
                 config = config.child(self.field(
-                    &format!("/atlas_revealer/ritual_weights/{key}"),
+                    Field::Text(TextField::RitualWeight(reward.to_owned())),
                     reward,
                     window,
                     cx,
@@ -45,11 +44,12 @@ impl View {
         div().flex().flex_col().gap_3().child(config)
     }
 
-    fn ritual_settings(&self) -> Settings {
+    fn ritual_settings(&self) -> Arc<Settings> {
         if self.ritual_popup {
-            return (*self.editor.profile.current()).clone();
+            self.editor.profile.current()
+        } else {
+            self.settings.clone()
         }
-        self.current_settings()
     }
 
     fn edit_ritual_filter(&mut self, filters: Vec<String>, cx: &mut Context<Self>) {
@@ -59,14 +59,17 @@ impl View {
                 .change_ritual_settings(|settings| settings.ritual_reward_filter = filters);
             cx.notify();
         } else {
-            self.edit("/atlas_revealer/ritual_reward_filter", json!(filters), cx);
+            self.edit(cx, |s| {
+                s.atlas_revealer.ritual_reward_filter = filters;
+                s.normalize_ritual_filter();
+            });
         }
     }
 
     pub(super) fn ritual_results(&mut self, cx: &mut Context<Self>) -> Div {
         let settings = self.ritual_settings();
         let lang = settings.language;
-        let settings = settings.atlas_revealer;
+        let settings = &settings.atlas_revealer;
         let ritual::Selection {
             planner,
             paths: selected,
@@ -95,8 +98,11 @@ impl View {
                             .label(reward_label(lang, reward))
                             .checked(filters.iter().any(|name| name == reward))
                             .on_change(cx.listener(move |view, checked: &bool, _, cx| {
-                                let mut filters =
-                                    view.ritual_settings().atlas_revealer.ritual_reward_filter;
+                                let mut filters = view
+                                    .ritual_settings()
+                                    .atlas_revealer
+                                    .ritual_reward_filter
+                                    .clone();
                                 filters.retain(|name| name != reward);
                                 if *checked {
                                     filters.push(reward.into());
