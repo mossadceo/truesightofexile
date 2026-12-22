@@ -196,19 +196,14 @@ fn run_radar(
     let mut area = None;
     let mut remembered = VecDeque::new();
     let mut last_refresh = None;
-    let mut last_frame = None;
+    let mut shown = overlay::Presented::default();
     let mut last_view = None;
     let mut frame_deadline = None::<Instant>;
     let mut frame_interval = Duration::from_millis(16);
     let mut frame_monitor = None;
-    let mut last_check = None;
-    let mut profile_check: Option<std::thread::JoinHandle<()>> = None;
+    let mut profiles = settings_window::ProfileWatch::default();
     let mut atlas_scene = atlas_revealer::Scene::default();
     let mut expedition = expedition::Checker::default();
-    let mut prices_visible = false;
-    let mut atlas_frame = None;
-    let mut atlas_world_seen = false;
-    let mut atlas_world_absent = None;
     #[cfg(feature = "diagnostics")]
     let mut report_save: Option<mpsc::Receiver<std::io::Result<PathBuf>>> = None;
     #[cfg(feature = "diagnostics")]
@@ -228,44 +223,15 @@ fn run_radar(
         else {
             break;
         };
-        let mut updated = editor.poll_settings(now);
         if toggle_radar {
             editor.toggle_radar();
         }
-        let check = last_check.is_none_or(|last| now - last >= Duration::from_millis(500));
-        if check || reload {
-            last_check = Some(now);
-            if !reload && profile_check.as_ref().is_none_or(|job| job.is_finished()) {
-                let editor = editor.clone();
-                profile_check = Some(std::thread::spawn(move || {
-                    if let Err(_error) = editor.reload(false) {
-                        #[cfg(feature = "diagnostics")]
-                        crate::bug_reports::event(
-                            "settings_error",
-                            serde_json::json!(_error.to_string()),
-                        );
-                    }
-                }));
-            }
-            if reload {
-                match editor.reload(true) {
-                    Ok(Some(profile)) => updated = Some(profile),
-                    Ok(None) => {}
-                    Err(error) => {
-                        overlay::settings_error(&error.to_string());
-                        #[cfg(feature = "diagnostics")]
-                        {
-                            eprintln!("Settings reload failed: {error}");
-                            bug_reports::event(
-                                "settings_error",
-                                serde_json::json!(error.to_string()),
-                            );
-                        }
-                    }
-                }
-            }
+        if let Err(error) = profiles.check(&editor, now, reload) {
+            overlay::settings_error(&error.to_string());
+            #[cfg(feature = "diagnostics")]
+            bug_reports::event("settings_error", serde_json::json!(error.to_string()));
         }
-        if let Some(profile) = updated.take() {
+        if let Some(profile) = editor.poll_settings(now) {
             if reload || settings.atlas != profile.atlas {
                 atlas = load_atlas(&profile, &config);
             }
@@ -289,7 +255,7 @@ fn run_radar(
                 last_refresh = None;
             }
             settings = profile;
-            last_frame = None;
+            shown.invalidate_radar();
             atlas_scene.invalidate_settings();
         }
         let (radar_paused, _) = editor.radar_visibility();
@@ -358,14 +324,14 @@ fn run_radar(
                     "entity_scan": context.as_ref().and_then(|(session, _)| bug_reports::current_scan(session.hash)),
                     "bounds": bounds.map(|b| [b.x, b.y, b.width, b.height]),
                     "radar_paused": radar_paused,
-                    "radar_frame_visible": last_frame.is_some(),
+                    "radar_frame_visible": shown.radar_view().is_some(),
                     "radar": radar.map(|scene| json!({
                         "terrain": [scene.grid.width, scene.grid.height], "tiles_ready": scene.tiles_ready,
                         "points": bug_reports::points(&scene.points), "selected": scene.selected,
                         "routes": scene.routes.iter().take(12).map(|route| route.path.len()).collect::<Vec<_>>(),
                     })),
                     "atlas": context.and_then(|(session, _)| atlas_scene.diagnostics(session)),
-                    "atlas_marks": atlas_frame.as_ref().map(|(_, frame): &(overlay::Bounds, atlas_revealer::Frame)| json!({
+                "atlas_marks": shown.atlas_frame().map(|frame| json!({
                         "total": frame.marks.len(), "sample": frame.marks.iter().take(128).map(|mark| format!("{mark:?}")).collect::<Vec<_>>(),
                     })),
                 });
@@ -395,13 +361,9 @@ fn run_radar(
             area_session = None;
             remembered.clear();
             last_refresh = None;
-            last_frame = None;
+            shown.hide(&overlay, &mut atlas_scene);
             last_view = None;
             atlas_scene.reset_world();
-
-            atlas_world_seen = false;
-            atlas_world_absent = None;
-            atlas_frame = None;
             editor.set_ritual(None);
         }
         if edit {
@@ -443,69 +405,41 @@ fn run_radar(
             current_window.filter(|_| game_focused),
             &editor,
         ) {
-            if !prices_visible || changed {
+            if shown.prices(changed) {
                 overlay.draw_atlas(bounds, frame)?;
-                atlas_frame = None;
             }
-            prices_visible = true;
-            last_frame = None;
             std::thread::sleep(Duration::from_millis(16));
             continue;
         }
-        if prices_visible {
-            prices_visible = false;
-            atlas_frame = None;
-            atlas_scene.invalidate_picture();
-            overlay.hide();
+        if matches!(shown, overlay::Presented::Prices) {
+            shown.hide(&overlay, &mut atlas_scene);
         }
         let Some((window, game)) = attached else {
-            overlay.hide();
+            shown.hide(&overlay, &mut atlas_scene);
             std::thread::sleep(Duration::from_millis(80));
             continue;
         };
         if !active {
             #[cfg(feature = "diagnostics")]
-            if last_frame.is_some() || atlas_frame.is_some() {
+            if !matches!(shown, overlay::Presented::Hidden) {
                 bug_reports::event("overlay_hidden", serde_json::json!("focus"));
             }
-            overlay.hide();
-            last_frame = None;
-            atlas_frame = None;
-            atlas_scene.invalidate_picture();
+            shown.hide(&overlay, &mut atlas_scene);
 
             std::thread::sleep(Duration::from_millis(80));
             continue;
         }
-        let atlas_session = settings
-            .atlas_revealer
-            .enabled
-            .then(|| game.session())
-            .flatten();
-        if atlas_session.is_some() {
-            atlas_world_seen = true;
-            atlas_world_absent = None;
-        } else if atlas_world_seen && game.world_unallocated() {
-            let absent = *atlas_world_absent.get_or_insert(now);
-            if now.duration_since(absent) >= Duration::from_millis(800) {
-                atlas_scene.reset_world();
-                atlas_world_seen = false;
-            }
-        } else {
-            atlas_world_absent = None;
-        }
+        let atlas_session = atlas_scene.world_session(game, settings.atlas_revealer.enabled, now);
 
         let checked_session = atlas_session.or(area_session);
         if checked_session
             .is_some_and(|session| game.passive_tree_visible(session) && game.is_current(session))
         {
             #[cfg(feature = "diagnostics")]
-            if last_frame.is_some() || atlas_frame.is_some() {
+            if !matches!(shown, overlay::Presented::Hidden) {
                 bug_reports::event("overlay_hidden", serde_json::json!("passive_tree"));
             }
-            overlay.hide();
-            last_frame = None;
-            atlas_frame = None;
-            atlas_scene.invalidate_picture();
+            shown.hide(&overlay, &mut atlas_scene);
             editor.set_ritual(None);
             std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
             continue;
@@ -524,25 +458,17 @@ fn run_radar(
                 &editor,
             )
         {
-            if let atlas_revealer::FrameUpdate::Draw(frame) = frame
-                && atlas_frame
-                    .as_ref()
-                    .is_none_or(|(previous_bounds, previous)| {
-                        *previous_bounds != bounds || previous != &frame
-                    })
-            {
-                overlay.draw_atlas(bounds, &frame)?;
-                atlas_frame = Some((bounds, frame));
+            if let Some(frame) = shown.atlas(bounds, frame) {
+                overlay.draw_atlas(bounds, frame)?;
             }
             editor.place_ritual(bounds);
-            last_frame = None;
             std::thread::sleep(Duration::from_millis(16).saturating_sub(now.elapsed()));
             continue;
         }
 
         atlas_scene.clear();
-        if atlas_frame.take().is_some() {
-            overlay.hide();
+        if matches!(shown, overlay::Presented::Atlas(..)) {
+            shown.hide(&overlay, &mut atlas_scene);
             editor.set_ritual(None);
         } else if settings.atlas_revealer.enabled {
             editor.set_ritual(None);
@@ -590,7 +516,7 @@ fn run_radar(
                         && let Some(updated) = Scene::read(game, session, area, &settings, &tiles)
                         && updated.tiles_ready
                     {
-                        last_frame = None;
+                        shown.invalidate_radar();
                         Some(updated)
                     } else {
                         Some(existing)
@@ -608,11 +534,10 @@ fn run_radar(
 
         if radar_paused {
             #[cfg(feature = "diagnostics")]
-            if last_frame.is_some() {
+            if shown.radar_view().is_some() {
                 bug_reports::event("overlay_hidden", serde_json::json!("paused"));
             }
-            overlay.hide();
-            last_frame = None;
+            shown.hide(&overlay, &mut atlas_scene);
             std::thread::sleep(Duration::from_millis(16));
             continue;
         }
@@ -651,11 +576,7 @@ fn run_radar(
             Some((
                 bounds,
                 Frame {
-                    player: scene.coop.as_ref().map_or(player, |other| Position {
-                        x: (player.x + other.position.x) / 2.0,
-                        y: (player.y + other.position.y) / 2.0,
-                        z: (player.z + other.position.z) / 2.0,
-                    }),
+                    player: radar_center(player, scene.coop.as_ref(), settings.auto_coop),
                     view,
                     contour: &scene.contour,
                     points: &scene.points,
@@ -675,14 +596,11 @@ fn run_radar(
             ))
         });
         if let Some((bounds, frame, updated, contour)) = frame {
-            let fingerprint = (bounds, frame.player, frame.view, frame.selected);
-            if updated || last_frame != Some(fingerprint) {
+            if shown.radar(bounds, &frame, updated) {
                 overlay.draw(bounds, frame, contour)?;
-                last_frame = Some(fingerprint);
             }
         } else {
-            overlay.hide();
-            last_frame = None;
+            shown.hide(&overlay, &mut atlas_scene);
         }
         #[cfg(feature = "diagnostics")]
         if last_report_event.is_none_or(|last| now - last >= Duration::from_secs(1)) {
@@ -692,8 +610,8 @@ fn run_radar(
                 serde_json::json!({
                     "area": area.as_ref().map(|area| &area.code),
                     "instance": area_session.map(|session| session.hash),
-                    "visible": last_frame.is_some(),
-                    "view": last_frame.map(|(_, _, view, _)| view.diagnostic()),
+                    "visible": shown.radar_view().is_some(),
+                "view": shown.radar_view().map(|view| view.diagnostic()),
                     "tiles_ready": scene.as_ref().is_some_and(|scene| scene.tiles_ready),
                     "terrain": scene.as_ref().map(|scene| [scene.grid.width, scene.grid.height]),
                     "targets": scene.as_ref().map(|scene| scene.points.iter()
@@ -704,7 +622,7 @@ fn run_radar(
                 }),
             );
         }
-        if last_frame.is_some() {
+        if shown.radar_view().is_some() {
             let deadline = frame_deadline
                 .map(|previous| previous + frame_interval)
                 .filter(|deadline| *deadline > now)
@@ -721,6 +639,17 @@ fn run_radar(
         save.recv()??;
     }
     Ok(())
+}
+
+fn radar_center(player: Position, companion: Option<&Point>, enabled: bool) -> Position {
+    let Some(other) = companion.filter(|_| enabled) else {
+        return player;
+    };
+    Position {
+        x: (player.x + other.position.x) / 2.0,
+        y: (player.y + other.position.y) / 2.0,
+        z: (player.z + other.position.z) / 2.0,
+    }
 }
 
 fn load_atlas(settings: &Settings, config: &std::path::Path) -> Option<atlas::Atlas> {
@@ -1272,6 +1201,34 @@ fn distance(a: Position, b: Position) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coop_centers_between_players_and_stops_before_the_next_scan() {
+        let player = Position {
+            x: 10.0,
+            y: 30.0,
+            z: 4.0,
+        };
+        let other = Point::fixture(
+            2,
+            Position {
+                x: 40.0,
+                y: 10.0,
+                z: -2.0,
+            },
+            Kind::Other,
+        );
+        assert_eq!(
+            radar_center(player, Some(&other), true),
+            Position {
+                x: 25.0,
+                y: 20.0,
+                z: 1.0
+            }
+        );
+        assert_eq!(radar_center(player, Some(&other), false), player);
+        assert_eq!(radar_center(player, None, true), player);
+    }
 
     #[test]
     fn named_exit_keeps_the_last_entity_position_when_it_unloads() {

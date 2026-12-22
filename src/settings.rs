@@ -219,11 +219,13 @@ impl Settings {
             }
         }
         if let Some(object) = input.as_object_mut() {
+            if let Some(serde_json::Value::Bool(enabled)) = object.remove("coop") {
+                object.entry("auto_coop").or_insert(enabled.into());
+            }
             for removed in [
                 "hide_background",
                 "hide_paused",
                 "hide_panels",
-                "coop",
                 "contour_color",
                 "label_background",
                 "terrain_labels",
@@ -609,6 +611,17 @@ mod tests {
         assert!(json.get("contour_color").is_none());
         for removed in ["hide_background", "hide_paused", "hide_panels"] {
             assert!(json.get(removed).is_none());
+        }
+    }
+
+    #[test]
+    fn legacy_coop_preserves_explicit_auto_coop() {
+        for (input, expected) in [
+            (json!({"coop": true}), true),
+            (json!({"coop": true, "auto_coop": false}), false),
+            (json!({"coop": false, "auto_coop": true}), true),
+        ] {
+            assert_eq!(Settings::from_profile(input).unwrap().auto_coop, expected);
         }
     }
 

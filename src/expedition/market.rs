@@ -1,6 +1,11 @@
 use super::{League, Reward, Runtime};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 use windows::{Foundation::Uri, Web::Http::HttpClient, core::HSTRING};
 
 const TYPES: &[&str] = &[
@@ -11,6 +16,63 @@ const TYPES: &[&str] = &[
     "UncutGems",
     "Ritual",
 ];
+
+#[derive(Default)]
+pub(super) struct Quotes {
+    league: Option<League>,
+    next: Option<Instant>,
+    download: Option<(League, thread::JoinHandle<Option<Market>>)>,
+    pub status: super::Status,
+}
+
+impl Quotes {
+    fn select(&mut self, league: Option<League>) -> bool {
+        if self.league == league {
+            return false;
+        }
+        self.league = league;
+        self.next = None;
+        self.status = super::Status::default();
+        true
+    }
+
+    fn accept(&mut self, league: League, result: Option<Market>, now: Instant) -> bool {
+        if self.league != Some(league) {
+            return false;
+        }
+        let retry = result.as_ref().is_none_or(|m| m.partial);
+        self.next = Some(now + Duration::from_secs(if retry { 300 } else { 3600 }));
+        self.status.failed = result.is_none();
+        if let Some(prices) = result {
+            self.status.market = Arc::new(prices);
+        }
+        true
+    }
+
+    pub fn update(&mut self, wanted: Option<League>) -> bool {
+        let mut changed = self.select(wanted);
+        let now = Instant::now();
+        if self
+            .download
+            .as_ref()
+            .is_some_and(|(_, job)| job.is_finished())
+        {
+            let (league, job) = self.download.take().unwrap();
+            changed |= self.accept(league, job.join().ok().flatten(), now);
+        }
+        if let Some(league) = wanted
+            && self.download.is_none()
+            && self.next.is_none_or(|t| now >= t)
+        {
+            self.download = Some((league, thread::spawn(move || fetch(league))));
+        }
+        changed
+    }
+
+    pub fn scannable(&self) -> bool {
+        !self.status.failed && self.status.market.updated.is_some()
+    }
+}
 
 #[derive(Default)]
 pub struct Market {
@@ -177,6 +239,34 @@ pub(super) fn fetch(league: League) -> Option<Market> {
 mod tests {
     use super::*;
     use crate::expedition::catalog;
+
+    #[test]
+    fn league_changes_reject_old_prices_and_failures_keep_display_only_quotes() {
+        let mut quotes = Quotes::default();
+        let now = Instant::now();
+        let prices = |partial| {
+            Some(Market {
+                updated: Some((12, 0)),
+                partial,
+                ..Market::default()
+            })
+        };
+        quotes.select(Some(League::Current));
+        quotes.select(Some(League::Hc));
+        assert!(!quotes.accept(League::Current, prices(false), now));
+        assert!(quotes.next.is_none() && !quotes.scannable());
+        assert!(quotes.accept(League::Hc, prices(true), now));
+        assert_eq!(quotes.next, Some(now + Duration::from_secs(300)));
+        assert!(quotes.scannable());
+        quotes.accept(League::Hc, prices(false), now);
+        assert_eq!(quotes.next, Some(now + Duration::from_secs(3600)));
+        quotes.accept(League::Hc, None, now);
+        assert_eq!(quotes.next, Some(now + Duration::from_secs(300)));
+        assert!(!quotes.scannable());
+        assert_eq!(quotes.status.market.updated, Some((12, 0)));
+        quotes.select(None);
+        assert!(quotes.status.market.updated.is_none());
+    }
 
     #[test]
     fn converts_primary_currency_and_prices_the_whole_stack() {

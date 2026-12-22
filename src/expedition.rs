@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, LazyLock, mpsc},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use windows_sys::Win32::Foundation::HWND;
@@ -106,10 +106,7 @@ pub struct Status {
 
 #[derive(Default)]
 pub struct Checker {
-    league: Option<League>,
-    status: Status,
-    next_update: Option<Instant>,
-    download: Option<(League, thread::JoinHandle<Option<Market>>)>,
+    quotes: market::Quotes,
     scanner: Option<Scanner>,
     frame: Option<(Bounds, Frame)>,
 }
@@ -201,41 +198,12 @@ impl Checker {
     ) -> Option<(Bounds, &Frame, bool)> {
         let mut changed = false;
         let wanted = settings.enabled.then_some(settings.league);
-        if self.league != wanted {
-            self.league = wanted;
-            self.next_update = None;
-            self.status = Status::default();
+        if self.quotes.update(wanted) {
             self.scanner = None;
             self.frame = None;
-            editor.set_expedition(self.status.clone());
+            editor.set_expedition(self.quotes.status.clone());
         }
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|(_, job)| job.is_finished())
-        {
-            let (league, job) = self.download.take().unwrap();
-            let result = job.join().ok().flatten();
-            if wanted == Some(league) {
-                self.status.failed = result.is_none();
-                let retry = result.as_ref().is_none_or(|m| m.partial);
-                self.next_update =
-                    Some(Instant::now() + Duration::from_secs(if retry { 300 } else { 3600 }));
-                if let Some(prices) = result {
-                    self.status.market = Arc::new(prices);
-                    self.scanner = None;
-                    self.frame = None;
-                }
-                editor.set_expedition(self.status.clone());
-            }
-        }
-        let league = wanted?;
-        if self.download.is_none() && self.next_update.is_none_or(|t| Instant::now() >= t) {
-            self.download = Some((league, thread::spawn(move || market::fetch(league))));
-        }
-        let Some(window) = game.filter(|_| {
-            settings.scan && !self.status.failed && self.status.market.updated.is_some()
-        }) else {
+        let Some(window) = game.filter(|_| settings.scan && self.quotes.scannable()) else {
             self.scanner = None;
             self.frame = None;
             return None;
@@ -250,16 +218,16 @@ impl Checker {
             self.scanner = Some(Scanner::start(
                 window as usize,
                 client,
-                self.status.market.clone(),
+                self.quotes.status.market.clone(),
             ));
         }
         loop {
             match self.scanner.as_ref()?.output.try_recv() {
                 Ok((bounds, frame, error)) => {
                     changed = true;
-                    if self.status.ocr_error != error {
-                        self.status.ocr_error = error;
-                        editor.set_expedition(self.status.clone());
+                    if self.quotes.status.ocr_error != error {
+                        self.quotes.status.ocr_error = error;
+                        editor.set_expedition(self.quotes.status.clone());
                     }
                     self.frame = (!frame.marks.is_empty()).then_some((bounds, frame));
                 }

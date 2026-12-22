@@ -28,7 +28,16 @@ const GUIDE_COLOR: Rgba = [255, 213, 137, 255];
 const ENTRY: Rgba = [179, 226, 151, 255];
 
 #[derive(Default)]
+enum World {
+    #[default]
+    Unseen,
+    Present,
+    AbsentSince(Instant),
+}
+
+#[derive(Default)]
 pub struct Scene {
+    world: World,
     cache: Option<Cache>,
     history: SearchHistory,
     ritual: Option<Live>,
@@ -161,6 +170,11 @@ pub(super) fn replay(snapshot: Snapshot, settings: &AtlasSettings, lang: Languag
     let prepared = cache.prepare(settings, lang);
     let count = prepared.maps.iter().filter(|m| m.visible).count();
     println!(
+        "Routes {}, segments {}",
+        prepared.starts.values().map(Vec::len).sum::<usize>(),
+        prepared.segments.len()
+    );
+    println!(
         "Nodes {}, unique {}, edges {}, matching {}",
         cache.snapshot.nodes.len(),
         cache.states.len(),
@@ -247,7 +261,31 @@ impl Scene {
         }))
     }
 
+    pub fn world_session(&mut self, game: &Game, enabled: bool, now: Instant) -> Option<Session> {
+        let session = enabled.then(|| game.session()).flatten();
+        self.observe_world(now, session.is_some(), || game.world_unallocated());
+        session
+    }
+
+    fn observe_world(&mut self, now: Instant, present: bool, unallocated: impl FnOnce() -> bool) {
+        if present {
+            self.world = World::Present;
+        } else if !matches!(self.world, World::Unseen) {
+            // A failed session read alone does not establish that the world is gone.
+            if !unallocated() {
+                self.world = World::Present;
+            } else if let World::AbsentSince(start) = self.world {
+                if now.duration_since(start) >= Duration::from_millis(800) {
+                    self.reset_world();
+                }
+            } else {
+                self.world = World::AbsentSince(now);
+            }
+        }
+    }
+
     pub fn reset_world(&mut self) {
+        self.world = World::Unseen;
         self.clear();
         self.history = SearchHistory::default();
         self.map_starts = Default::default();
@@ -421,7 +459,7 @@ impl Scene {
         if cache.ensure_prepared(settings, lang) {
             self.history.observe(cache);
             let prepared = cache.prepared.as_ref().unwrap();
-            if prepared.searching && !prepared.maps.iter().any(|item| item.visible) {
+            if prepared.searching && !prepared.maps.iter().any(|item| item.search_match) {
                 let missing = self.history.missing(cache, settings);
                 cache.prepared.as_mut().unwrap().remembered = missing;
             }
@@ -829,11 +867,8 @@ impl Cache {
         prepared.searching = filtered || !query.is_empty();
         let category_targets: Vec<_> = settings.groups.iter().map(group_targets).collect();
         for (index, (node, tags)) in self.snapshot.nodes.iter().zip(&self.content).enumerate() {
-            let recruit = settings.show_recruits && node.id == super::recruits::OUTPOST;
-            if !recruit && filtered && settings.biome_filter.get(node.biome as usize) != Some(&true)
-            {
-                continue;
-            }
+            let biome_match =
+                !filtered || settings.biome_filter.get(node.biome as usize) == Some(&true);
             let linked = self.routes.links.get(&node.grid).map_or(0, Vec::len);
             if node.name.is_empty() && linked == 0 {
                 continue;
@@ -854,6 +889,7 @@ impl Cache {
                 .collect();
             search_content.extend(node.content_labels.iter().cloned());
             let recruit_label;
+            let recruit = settings.show_recruits && node.id == super::recruits::OUTPOST;
             let name = if recruit {
                 let Some(i) = node.recruit_row.and_then(super::recruits::troop) else {
                     continue;
@@ -891,6 +927,9 @@ impl Cache {
                 _ => None,
             });
             let matches = |index: usize, group: &Group| {
+                if group.kind == GroupKind::Search && !biome_match {
+                    return false;
+                }
                 let targets = &category_targets[index];
                 if abyssal_depths && group.name == "Abyss" && targets.contains("abyssal depths") {
                     return true;
@@ -913,6 +952,10 @@ impl Cache {
             let selected_group = found
                 .then(|| first_category(settings, true, matches))
                 .flatten();
+            // Explicit category targets remain visible alongside biome results.
+            if !recruit && !biome_match && selected_group.is_none() {
+                continue;
+            }
             let route = selected_group.filter(|_| node.state != State::Completed);
             let visible_map = found
                 && !(settings.hide_completed && node.state == State::Completed)
@@ -944,6 +987,7 @@ impl Cache {
                 name: name.clone(),
                 group: group.map(|group| (group.text, group.background)),
                 visible: visible_map,
+                search_match: visible_map && biome_match && prepared.searching,
                 // A manual search must work even when its route switch is off.
                 selected: recruit || selected_group.is_some() || (prepared.searching && found),
                 vaal: has("vaal beacon"),
@@ -1168,7 +1212,7 @@ impl Cache {
         let mut count = 0;
         let mut distance = f64::INFINITY;
         let fit = estimate_atlas_projection(rects, bounds);
-        for item in prepared.maps.iter().filter(|item| item.visible) {
+        for item in prepared.maps.iter().filter(|item| item.search_match) {
             let grid = self.snapshot.nodes[item.index].grid;
             let actual = centers.get(&grid).copied();
             if actual.is_some_and(|[x, y]| {
@@ -1223,6 +1267,7 @@ struct PreparedMap {
     name: String,
     group: Option<(Rgba, Rgba)>,
     visible: bool,
+    search_match: bool,
     selected: bool,
     vaal: bool,
     corruption: bool,
@@ -1604,6 +1649,39 @@ fn label(at: Screen, text: String, font: i32, foreground: Rgba, background: Opti
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::atlas_revealer::reader::{Node, Widget};
+
+    fn canal_cache() -> Cache {
+        let node = Node {
+            widget: Widget {
+                address: 0,
+                index: 8,
+            },
+            grid: [-92, 48],
+            id: "MapCanal".into(),
+            name: "Canal".into(),
+            biome: 0,
+            state: State::Locked,
+            badges: vec![],
+            badge_widgets: vec![],
+            recruit_row: None,
+            content_labels: vec![],
+            tokens: vec![],
+        };
+        let snapshot = Snapshot {
+            nodes: vec![node],
+            edges: vec![],
+        };
+        let session = Session {
+            state: 1,
+            area: 2,
+            hash: 3,
+            render: 4,
+        };
+        Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None)
+    }
+
     #[test]
     fn recruitment_filter_keeps_matching_fogged_outposts_only() {
         let nodes = [
@@ -1658,39 +1736,52 @@ mod tests {
         settings.recruit_filter.fill(false);
         assert!(cache.prepare(&settings, Language::En).maps.is_empty());
     }
+    #[test]
+    fn panel_close_and_brief_world_loss_preserve_maps_until_continuous_absence() {
+        let cache = canal_cache();
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        scene.observe_world(now, false, || unreachable!());
+        scene.observe_world(now, true, || unreachable!());
+        scene.history.observe(&cache);
+        scene.map_starts = (Some(cache.session), BTreeSet::from([[-92, 48]]));
+        scene.cache = Some(cache);
+        scene.clear();
+        assert!(scene.cache.is_none());
+        assert!(scene.history.maps.contains_key(&[-92, 48]));
+        scene.observe_world(now, false, || true);
+        scene.observe_world(at(799), false, || true);
+        scene.observe_world(at(800), true, || unreachable!());
+        scene.observe_world(at(900), false, || true);
+        scene.observe_world(at(1700), false, || false);
+        scene.observe_world(at(1800), false, || true);
+        scene.observe_world(at(2599), false, || true);
+        assert!(scene.history.maps.contains_key(&[-92, 48]));
+        assert!(scene.map_starts.1.contains(&[-92, 48]));
+        scene.observe_world(at(2600), false, || true);
+        assert!(scene.history.maps.is_empty());
+        assert!(scene.map_starts.1.is_empty());
+        scene.observe_world(at(2601), false, || unreachable!());
+    }
 
-    use super::*;
-    use crate::atlas_revealer::reader::{Node, Widget};
+    #[test]
+    fn disconnect_forgets_maps_immediately() {
+        let cache = canal_cache();
+        let mut scene = Scene::default();
+        scene.observe_world(Instant::now(), true, || unreachable!());
+        scene.history.observe(&cache);
+        scene.map_starts = (Some(cache.session), BTreeSet::from([[-92, 48]]));
+        scene.reset_world();
+        assert!(scene.history.maps.is_empty());
+        assert!(scene.map_starts.1.is_empty());
+        scene.observe_world(Instant::now(), false, || unreachable!());
+    }
 
     #[test]
     fn manual_search_finds_distant_maps_without_turning_on_category_routes() {
-        let node = Node {
-            widget: Widget {
-                address: 0,
-                index: 8,
-            },
-            grid: [-92, 48],
-            id: "MapCanal".into(),
-            name: "Canal".into(),
-            biome: 0,
-            state: State::Locked,
-            badges: vec![],
-            badge_widgets: vec![],
-            recruit_row: None,
-            content_labels: vec![],
-            tokens: vec![],
-        };
-        let snapshot = Snapshot {
-            nodes: vec![node],
-            edges: vec![],
-        };
-        let session = Session {
-            state: 1,
-            area: 2,
-            hash: 3,
-            render: 4,
-        };
-        let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
+        let cache = canal_cache();
+        let session = cache.session;
         let settings = AtlasSettings {
             only_selected_categories: true,
             search: "mapcanal".into(),
@@ -1757,6 +1848,68 @@ mod tests {
                 matches!(biome, 6..=8)
             );
         }
+    }
+
+    #[test]
+    fn cities_keep_lineage_routes_separate_from_search_results() {
+        let node = |x, biome, id: &str, state| Node {
+            widget: Widget {
+                address: 0,
+                index: x as usize,
+            },
+            grid: [x, 0],
+            id: id.into(),
+            name: id.into(),
+            biome,
+            state,
+            badges: vec![],
+            badge_widgets: vec![],
+            recruit_row: None,
+            content_labels: vec![],
+            tokens: vec![],
+        };
+        let snapshot = Snapshot {
+            nodes: vec![
+                node(0, 6, "City", State::Accessible),
+                node(1, 0, "MapUberBoss_JadeCitadel", State::Locked),
+                node(2, 0, "MapUberBoss_JadeCitadel", State::Completed),
+                node(3, 0, "Other", State::Locked),
+            ],
+            edges: vec![[[0, 0], [1, 0]], [[0, 0], [2, 0]], [[0, 0], [3, 0]]],
+        };
+        let session = Session {
+            state: 0,
+            area: 0,
+            hash: 0,
+            render: 0,
+        };
+        let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
+        let mut settings = AtlasSettings {
+            biome_filter: super::super::settings::city_biomes(),
+            hide_completed: false,
+            only_selected_categories: true,
+            ..AtlasSettings::default()
+        };
+        let lineage = settings
+            .groups
+            .iter_mut()
+            .find(|g| g.name == "Lineage Maps")
+            .unwrap();
+        lineage.route = true;
+        let colors = (lineage.text, lineage.background);
+        let plan = cache.prepare(&settings, Language::En);
+        assert_eq!(plan.maps.len(), 3);
+        assert!(plan.maps[0].search_match);
+        for map in &plan.maps[1..] {
+            assert!(map.visible && map.selected && !map.search_match);
+            assert_eq!(map.group, Some(colors));
+        }
+        assert_eq!(plan.segments.len(), 1);
+        assert!(plan.segments.contains_key(&[[0, 0], [1, 0]]));
+        settings.hide_completed = true;
+        assert!(!cache.prepare(&settings, Language::En).maps[2].visible);
+        settings.search = "City".into();
+        assert_eq!(cache.prepare(&settings, Language::En).maps.len(), 1);
     }
 
     #[test]

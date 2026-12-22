@@ -68,7 +68,7 @@ Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** ta
 
 Manual searches also match map IDs with category routing switched off. When every match is off screen, a guide points toward a result and shows its grid coordinates and the match count. If no current map matches, a **Remembered** guide can point to a match previously seen in the same area session. It uses saved grid coordinates and does not invent routes through unloaded maps. Panning into empty fog does not guarantee that the client will supply more maps.
 
-The **Biome filter** works independently of border colors. **Cities** clears the text search and selects Ezomyte, Faridun and Vaal. It filters by biome and does not verify usable tablet slots. Clear all biome switches to remove the filter.
+The **Biome filter** works independently of border colors. **Cities** clears the text search and selects Ezomyte, Faridun and Vaal. It filters by biome and does not verify usable tablet slots. Enabled route categories also show their targets outside the selected biomes. The search guide counts only matches in the selected biomes. Clear all biome switches to remove the filter.
 
 For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from PowerShell and capture stderr. The trace reports calls and requested bytes for snapshot and camera reads, plus timing for tree building, route preparation, mark generation, rasterization, and window presentation. Quit from the tray to emit remaining samples.
 

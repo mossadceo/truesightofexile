@@ -266,14 +266,6 @@ impl Game {
         self.mem.u32(area + AREA_HASH)
     }
 
-    pub fn controller(&self, session: Session) -> bool {
-        self.mem.pointer(session.state + IN_GAME_UI).is_none()
-            && self
-                .mem
-                .pointer(session.state + IN_GAME_CONTROLLER_UI)
-                .is_some()
-    }
-
     #[cfg(feature = "diagnostics")]
     pub fn tile_paths(&self, session: Session) -> Option<Vec<String>> {
         let tiles = self.tile_data(session)?;
@@ -437,7 +429,10 @@ impl Game {
         let mut entities = HashSet::new();
         #[cfg(feature = "diagnostics")]
         let mut scan = crate::bug_reports::EntityScan::default();
-        let coop = settings.auto_coop && self.controller(session);
+        let coop = settings.auto_coop
+            && self
+                .map_layout(session)
+                .is_some_and(|(_, _, controller)| controller);
         let encounters = self
             .area(session)
             .and_then(|area| crate::radar_encounters::for_area(&area.code));
@@ -1652,6 +1647,8 @@ mod tests {
             render: 0,
         };
         let settings = Settings::default();
+        let desktop = [0_usize; UI_CHILDREN / 8 + 3];
+        state[IN_GAME_UI / 8] = desktop.as_ptr() as usize;
         for (root_children, show_large) in root_layouts
             .iter()
             .flat_map(|children| [true, false].map(|large| (children, large)))
@@ -1669,6 +1666,8 @@ mod tests {
                 &root_children,
                 &state,
             ));
+            std::hint::black_box(&desktop);
+            assert!(game.map_layout(session).unwrap().2);
             let view = game.map_view(session, 2560, 1440, &settings, None).unwrap();
             assert_eq!(view.large, show_large);
             assert_eq!(
@@ -1679,6 +1678,36 @@ mod tests {
                     [0, 0, 320, 240]
                 }
             );
+        }
+
+        // The first HUD keeps its minimap visible while a second opens the large map.
+        let mini_views = [0, 0, small.as_ptr() as usize];
+        let full_views = [0, large.as_ptr() as usize, 0];
+        let split = [map_address, 0, other_address];
+        set_children(&mut game_ui, &split);
+        set_children(&mut maps, &mini_views);
+        set_children(&mut other, &full_views);
+        other[UI_FLAGS / 8] = 0x502ef5;
+        small[UI_FLAGS / 8] = 0x800;
+        let mut previous = None;
+        for open in [false, true, false] {
+            large[UI_FLAGS / 8] = if open { 0x800 } else { 0 };
+            std::hint::black_box((
+                &game_ui,
+                &split,
+                &maps,
+                &other,
+                &mini_views,
+                &full_views,
+                &large,
+                &small,
+            ));
+            let view = game
+                .map_view(session, 2560, 1440, &settings, previous)
+                .unwrap();
+            assert_eq!(view.large, open);
+            assert_eq!(view.clip[2], if open { 2560 } else { 320 });
+            previous = Some(view);
         }
     }
 

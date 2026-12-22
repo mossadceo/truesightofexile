@@ -148,6 +148,49 @@ pub struct Editor {
     shared: Arc<Mutex<State>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Refresh {
+    Full,
+    Ritual,
+}
+
+#[derive(Default)]
+pub struct ProfileWatch {
+    last: Option<Instant>,
+    job: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ProfileWatch {
+    pub fn check(
+        &mut self,
+        editor: &Editor,
+        now: Instant,
+        force: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if force {
+            self.last = Some(now);
+            editor.reload(true)?;
+        } else if self
+            .last
+            .is_none_or(|last| now - last >= Duration::from_millis(500))
+            && self.job.as_ref().is_none_or(|job| job.is_finished())
+        {
+            self.last = Some(now);
+            let editor = editor.clone();
+            self.job = Some(std::thread::spawn(move || {
+                if let Err(_error) = editor.reload(false) {
+                    #[cfg(feature = "diagnostics")]
+                    crate::bug_reports::event(
+                        "settings_error",
+                        serde_json::json!(_error.to_string()),
+                    );
+                }
+            }));
+        }
+        Ok(())
+    }
+}
+
 struct State {
     expedition: crate::expedition::Status,
     #[cfg(feature = "diagnostics")]
@@ -164,7 +207,7 @@ struct State {
     radar_in_hub: bool,
     profile_status: String,
     pending: Option<Settings>,
-    reloaded: Option<(Settings, bool)>,
+    reloaded: Option<Refresh>,
     dirty: Option<(Option<Instant>, Arc<Settings>)>,
     save_job: Option<(Arc<Settings>, std::thread::JoinHandle<io::Result<Vec<u8>>>)>,
     closing: bool,
@@ -473,8 +516,7 @@ impl Editor {
             return;
         };
         change(&mut settings.atlas_revealer);
-        let full = matches!(shared.reloaded, Some((_, true)));
-        shared.reloaded = Some((settings.clone(), full));
+        shared.reloaded.get_or_insert(Refresh::Ritual);
         stage_settings(&mut shared, settings);
     }
 
@@ -562,8 +604,10 @@ impl Editor {
     pub fn path(&self) -> &Path {
         &self.path
     }
-    pub fn take_reload(&self) -> Option<(Settings, bool)> {
-        self.shared.lock().unwrap().reloaded.take()
+    fn take_reload(&self) -> Option<(Settings, Refresh)> {
+        let mut state = self.shared.lock().unwrap();
+        let refresh = state.reloaded.take()?;
+        Some((state.current.clone()?, refresh))
     }
     pub fn publish(&self, settings: Settings) -> bool {
         let mut state = self.shared.lock().unwrap();
@@ -657,7 +701,7 @@ impl Editor {
         })
     }
 
-    pub fn reload(&self, force: bool) -> Result<Option<Settings>, Box<dyn std::error::Error>> {
+    fn reload(&self, force: bool) -> Result<bool, Box<dyn std::error::Error>> {
         let state = self.shared.lock().unwrap();
         if state.save_job.is_some() {
             if force {
@@ -669,17 +713,17 @@ impl Editor {
                     )
                     .into());
             }
-            return Ok(None);
+            return Ok(false);
         }
         if state.dirty.is_some() && !force {
-            return Ok(None);
+            return Ok(false);
         }
         let revision = state.revision;
         let expected = state.source.clone();
         drop(state);
         let source = Settings::profile_source(self.path())?;
         if source == expected && !force {
-            return Ok(None);
+            return Ok(false);
         }
         let settings = Settings::from_source(self.path(), source.as_deref())?;
         let mut state = self.shared.lock().unwrap();
@@ -697,7 +741,7 @@ impl Editor {
                     )
                     .into());
             }
-            return Ok(None);
+            return Ok(false);
         }
         let lang = settings.language;
         state.language = lang;
@@ -712,13 +756,13 @@ impl Editor {
             lang.text("Настройки прочитаны", "Settings reloaded").into()
         };
         state.source = source;
-        state.pending = (!force).then(|| settings.clone());
+        state.pending = Some(settings.clone());
 
         state.dirty = None;
-        state.reloaded = Some((settings.clone(), true));
-        state.current = Some(settings.clone());
+        state.reloaded = Some(Refresh::Full);
+        state.current = Some(settings);
         state.revision += 1;
-        Ok(Some(settings))
+        Ok(true)
     }
 
     pub fn hotkey_available(&self, hotkey: &str) -> bool {
@@ -1186,6 +1230,7 @@ fn recovery_copy(profile: &Settings) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{Editor, Language, Settings, State, fit_axis, icon_matches, save};
+    use super::{ProfileWatch, Refresh};
     use std::{
         sync::{Arc, Mutex},
         time::{Duration, Instant},
@@ -1262,10 +1307,21 @@ mod tests {
         editor.reload(false).unwrap();
         std::fs::remove_file(path).unwrap();
         assert!(!editor.poll_settings(Instant::now()).unwrap().auto_connect);
-        assert!(editor.take_reload().unwrap().1);
+        editor.change_ritual_settings(|s| s.ritual_planner = true);
+        let (profile, refresh) = editor.take_reload().unwrap();
+        assert_eq!(refresh, Refresh::Full);
+        assert!(profile.atlas_revealer.ritual_planner && !profile.auto_connect);
+        assert!(
+            editor
+                .poll_settings(Instant::now())
+                .unwrap()
+                .atlas_revealer
+                .ritual_planner
+        );
         editor.change_ritual_settings(|s| s.ritual_planner = false);
-        let (settings, full) = editor.take_reload().unwrap();
-        assert!(!full && !settings.atlas_revealer.ritual_planner);
+        let (settings, refresh) = editor.take_reload().unwrap();
+        assert_eq!(refresh, Refresh::Ritual);
+        assert!(!settings.atlas_revealer.ritual_planner);
     }
     #[test]
     fn icon_search_matches_russian_english_and_internal_names() {
@@ -1439,10 +1495,14 @@ mod tests {
         wait_for_autosave(&editor);
         assert!(Settings::read(&path).unwrap().contour);
         assert!(!Settings::read(&path).unwrap().hide_hubs);
-        assert!(editor.reload(false).unwrap().is_none());
+        assert!(!editor.reload(false).unwrap());
         editor.poll_settings(Instant::now() + Duration::from_secs(10));
         assert!(editor.shared.lock().unwrap().save_job.is_none());
-        let reloaded = editor.reload(true).unwrap().unwrap();
+        ProfileWatch::default()
+            .check(&editor, Instant::now(), true)
+            .unwrap();
+        let reloaded = editor.poll_settings(Instant::now()).unwrap();
+        assert!(editor.poll_settings(Instant::now()).is_none());
         assert!(!reloaded.hide_hubs);
 
         let status = editor.presentation().1;

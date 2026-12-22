@@ -70,6 +70,46 @@ fn identify(line: &str, language: Language) -> Option<usize> {
     None
 }
 
+fn parchment([b, g, r, _]: [u8; 4]) -> bool {
+    r >= 148 && g >= 132 && b >= 95 && r >= g && g >= b && r - b <= 82
+}
+
+// The exchange and ground labels can match an entire stack name. Check the
+// parchment behind that specific line and the horizontal divider below it.
+// Runes can sit beside or above the text, even in a single visible recipe.
+fn reward_strip(pixels: &[[u8; 4]], w: usize, h: usize, right: usize, y: usize) -> bool {
+    let Some(left) = right.checked_sub(h / 3) else {
+        return false;
+    };
+    let end = right - h / 16;
+    let radius = (h / 140).max(1);
+    if y < radius || y + radius >= h {
+        return false;
+    }
+    let strip = |row: usize| &pixels[row * w + left..row * w + end];
+    let mut light = 0;
+    let mut green = 0;
+    for row in y - radius..=y + radius {
+        for &pixel in strip(row) {
+            light += usize::from(parchment(pixel));
+            green += pixel[1] as usize;
+        }
+    }
+    let area = (end - left) * (2 * radius + 1);
+    if light * 5 < area * 3 {
+        return false;
+    }
+    let mean = green / area;
+    (y + radius..(y + h / 30).min(h)).any(|row| {
+        strip(row)
+            .iter()
+            .filter(|p| p[1] as usize + 24 < mean)
+            .count()
+            * 3
+            >= (end - left) * 2
+    })
+}
+
 // Find repeated right edges of the light parchment rows. This works with
 // either panel alignment and avoids running OCR on ordinary gameplay.
 fn panel(pixels: &[[u8; 4]], w: usize, h: usize) -> Option<[usize; 4]> {
@@ -83,8 +123,7 @@ fn panel(pixels: &[[u8; 4]], w: usize, h: usize) -> Option<[usize; 4]> {
         let mut start = 0;
         let mut end = 0;
         for x in (0..w).step_by(step) {
-            let [b, g, r, _] = pixels[y * w + x];
-            if r >= 148 && g >= 132 && b >= 95 && r >= g && g >= b && r - b <= 82 {
+            if parchment(pixels[y * w + x]) {
                 if x.saturating_sub(end) > h / 80 {
                     start = x
                 }
@@ -164,11 +203,14 @@ pub(super) fn scan(
         if rect.X + rect.Width < width as f32 * 0.87 {
             continue;
         }
-        if let Some(index) = identify(&text, language) {
+        let y = top + ((rect.Y + rect.Height * 0.5) / scale as f32).round() as usize;
+        if let Some(index) = identify(&text, language)
+            && reward_strip(pixels, w, h, right, y)
+        {
             rows.push(Row {
                 index,
                 right: right as i32,
-                y: top as i32 + ((rect.Y + rect.Height * 0.5) / scale as f32).round() as i32,
+                y: y as i32,
             });
         }
     }
@@ -224,6 +266,23 @@ mod tests {
                 assert_eq!((found.en, found.count), (r.en, r.count), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn exchange_and_ground_labels_need_their_own_reward_strip() {
+        let (w, h) = (1280, 720);
+        let mut pixels = vec![[25, 30, 40, 0]; w * h];
+        let paper = [162, 182, 203, 0];
+        for y in 150..176 {
+            pixels[y * w + 160..y * w + 470].fill(paper);
+        }
+        let [_, _, right, _] = panel(&pixels, w, h).unwrap();
+        assert!(reward_strip(&pixels, w, h, right, 163));
+        // A bright exchange button elsewhere cannot validate a dark currency list.
+        assert!(!reward_strip(&pixels, w, h, right, 215));
+        // A light ground texture behind an item lacks the recipe divider.
+        pixels[300 * w..400 * w].fill(paper);
+        assert!(!reward_strip(&pixels, w, h, right, 345));
     }
 
     #[test]

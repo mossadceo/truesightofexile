@@ -73,6 +73,47 @@ impl Game {
             .any(|panel| self.ui_visibility(panel) == Some(true))
     }
 
+    pub(crate) fn map_layout(&self, session: Session) -> Option<(usize, [Option<usize>; 2], bool)> {
+        let desktop = self.mem.pointer(session.state + IN_GAME_UI).and_then(|ui| {
+            self.desktop_map_container(ui, MAP_VIEWPORTS)
+                .or_else(|| self.desktop_map_container(ui, MAP_VIEWPORTS - 1))
+        });
+        // A visible large map takes precedence even if another HUD still
+        // exposes its minimap. Keep the first layout on equal visibility.
+        let priority = |(maps, views, _): &(usize, [Option<usize>; 2], bool)| {
+            if self.ui_visibility(*maps) == Some(false) {
+                0
+            } else if views[0].and_then(|p| self.ui_visibility(p)) == Some(true) {
+                2
+            } else {
+                u8::from(views[1].and_then(|p| self.ui_visibility(p)) == Some(true))
+            }
+        };
+        let mut selected = desktop.map(|(maps, views)| (maps, views, false));
+        if let Some(ui) = self.mem.pointer(session.state + IN_GAME_CONTROLLER_UI) {
+            for index in [0, 2] {
+                let Some(maps) = self.child(ui, index) else {
+                    continue;
+                };
+                if self.mem.u32(maps + UI_FLAGS).map(|flags| flags & !0x800) != Some(0x5026f5) {
+                    continue;
+                }
+                let views = [self.child(maps, 1), self.child(maps, 2)];
+                if views == [None, None] {
+                    continue;
+                }
+                let candidate = (maps, views, true);
+                if selected
+                    .as_ref()
+                    .is_none_or(|current| priority(&candidate) > priority(current))
+                {
+                    selected = Some(candidate);
+                }
+            }
+        }
+        selected
+    }
+
     pub fn map_view(
         &self,
         session: Session,
@@ -81,25 +122,9 @@ impl Game {
         settings: &Settings,
         previous: Option<View>,
     ) -> Option<View> {
-        let desktop = self.mem.pointer(session.state + IN_GAME_UI).and_then(|ui| {
-            self.desktop_map_container(ui, MAP_VIEWPORTS)
-                .or_else(|| self.desktop_map_container(ui, MAP_VIEWPORTS - 1))
-        });
-        let layout = desktop.or_else(|| {
-            let ui = self.mem.pointer(session.state + IN_GAME_CONTROLLER_UI)?;
-            // The controller HUD can insert two widgets before the map container.
-            [0, 2].into_iter().find_map(|index| {
-                let maps = self.child(ui, index)?;
-                let flags = self.mem.u32(maps + UI_FLAGS)?;
-                if flags & !0x800 != 0x5026f5 {
-                    return None;
-                }
-                Some((
-                    maps,
-                    [Some(self.child(maps, 1)?), Some(self.child(maps, 2)?)],
-                ))
-            })
-        });
+        let layout = self
+            .map_layout(session)
+            .map(|(maps, views, _)| (maps, views));
         let Some((maps, views)) = layout else {
             return previous;
         };

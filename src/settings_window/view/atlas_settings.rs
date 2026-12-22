@@ -281,7 +281,7 @@ impl View {
                       })))
                     .child(Button::new("all-biomes").outline().label(lang.text("Все биомы","All biomes"))
                       .on_click(cx.listener(|view,_,_,cx|view.edit("/atlas_revealer/biome_filter",json!(vec![false; FILTER_BIOMES.len()]),cx)))))
-                  .child(div().text_sm().child(lang.text("Сити выбирает города эзомитов, фаридунов и ваал и очищает поиск. Без отметок видны все биомы.","Cities selects Ezomyte, Faridun and Vaal and clears search. Select none to show all biomes.")));
+                  .child(div().text_sm().child(lang.text("Сити выбирает города эзомитов, фаридунов и ваал и очищает поиск. Карты из включённых категорий видны и в других биомах.","Cities selects Ezomyte, Faridun and Vaal and clears search. Enabled categories also show maps in other biomes.")));
                 for (i, pair) in FILTER_BIOMES.chunks(2).enumerate() {
                     let mut row = div().flex().gap_2();
                     for (j, &(ru, en)) in pair.iter().enumerate() {

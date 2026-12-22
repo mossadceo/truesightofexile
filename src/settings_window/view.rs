@@ -267,8 +267,8 @@ impl View {
     }
 
     pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((settings, full)) = self.editor.take_reload() {
-            if !full {
+        if let Some((settings, refresh)) = self.editor.take_reload() {
+            if refresh == super::Refresh::Ritual {
                 self.data["atlas_revealer"]["ritual_reward_filter"] =
                     json!(settings.atlas_revealer.ritual_reward_filter);
                 self.data["atlas_revealer"]["ritual_planner"] =
