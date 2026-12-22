@@ -52,9 +52,11 @@ fn fixture(settings: &Settings) -> Scene {
     let position = |x| Position { x, y: 0.0, z: 0.0 };
     Scene {
         session: Session {
-            state: 0,
-            area: 0,
-            hash: 0,
+            world: WorldSession {
+                state: 0,
+                area: 0,
+                hash: 0,
+            },
             render: 0,
         },
         grid: Arc::new(Grid {

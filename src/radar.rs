@@ -3,7 +3,7 @@
 use crate::{
     atlas::{self, Atlas},
     display::Bounds,
-    game::{self, Area, Game, Grid, Kind, Point, Position, ScanOptions, Session},
+    game::{self, Area, Game, Grid, Kind, Point, Position, ScanOptions, Session, WorldSession},
     map_ui::View,
     navigation::{self, RouteSearch},
     offsets,
@@ -122,8 +122,8 @@ impl Radar {
             || old.uniform_icon_size != next.uniform_icon_size;
     }
 
-    pub fn session(&self) -> Option<Session> {
-        self.world.session
+    pub fn world_session(&self) -> Option<WorldSession> {
+        self.world.session.map(|s| s.world)
     }
 
     pub fn in_hub(&self) -> bool {
@@ -156,7 +156,7 @@ impl Radar {
                     world.building = None;
                     if scene.session == session
                         && scene.scan_options == scan_options(settings)
-                        && game.is_current(session)
+                        && game.is_current(session.world)
                     {
                         world.scene = Some(scene);
                         world.scan_due = false;
@@ -192,17 +192,18 @@ impl Radar {
         game: &Arc<Game>,
         settings: &'a Settings,
         bounds: Bounds,
-        checked: Option<Session>,
+        checked: Option<WorldSession>,
         now: Instant,
     ) -> Option<Update<'a>> {
         let world = &mut self.world;
         let scene = world.scene.as_mut()?;
-        if !game.is_current(scene.session)
-            || (checked != Some(scene.session) && game.passive_tree_visible(scene.session))
+        if !game.is_current(scene.session.world)
+            || (checked != Some(scene.session.world)
+                && game.passive_tree_visible(scene.session.world))
         {
             return None;
         }
-        let memory = area_memory(&mut world.remembered, scene.session.hash);
+        let memory = area_memory(&mut world.remembered, scene.session.world.hash);
         self.dirty |= scene.poll_points(
             game,
             scan_options(settings),
@@ -266,7 +267,7 @@ impl World {
             self.building = None;
         }
         self.session = session;
-        self.area = session.and_then(|s| game.area(s));
+        self.area = session.and_then(|s| game.area(s.world));
         #[cfg(feature = "diagnostics")]
         self.log_area(game, _settings);
     }
@@ -284,7 +285,7 @@ impl Scene {
         thread::spawn(move || {
             let tiles = game.tile_data(session).unwrap_or_default();
             let ready = expected.is_none_or(|length| length == tiles.len());
-            let next = if ready && game.is_current(session) {
+            let next = if ready && game.is_current(session.world) {
                 Self::read(&game, session, &area, options, &tiles)
                     .filter(|scene| expected.is_none() || scene.tiles_ready)
             } else {
@@ -437,7 +438,7 @@ impl Scene {
             options,
             &mut Remembered::default(),
         );
-        if !game.is_current(session) {
+        if !game.is_current(session.world) {
             return None;
         }
         #[cfg(feature = "diagnostics")]

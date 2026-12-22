@@ -129,10 +129,15 @@ impl Grid {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Session {
+pub struct WorldSession {
     pub state: usize,
     pub area: usize,
     pub hash: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub world: WorldSession,
     pub render: usize,
 }
 
@@ -244,25 +249,33 @@ impl Game {
                 .is_some_and(|(_, count)| count > 0)
     }
 
-    pub fn session(&self) -> Option<Session> {
+    /// Atlas and the passive tree belong to the world UI. Player telemetry
+    /// can be temporarily unavailable while that UI is still valid.
+    pub fn world(&self) -> Option<WorldSession> {
         let state = self.active_game_state()?;
         let area = self.mem.pointer(state + IN_GAME_AREA)?;
-        let player = self.mem.pointer(area + LOCAL_PLAYER)?;
+        Some(WorldSession {
+            state,
+            area,
+            hash: self.area_hash(area)?,
+        })
+    }
+
+    pub fn session(&self) -> Option<Session> {
+        self.player_session(self.world()?)
+    }
+
+    pub fn player_session(&self, world: WorldSession) -> Option<Session> {
+        let player = self.mem.pointer(world.area + LOCAL_PLAYER)?;
         let components = self.components(player, &["Render", "Player"])?;
         let [Some(render), Some(_)] = components else {
             return None;
         };
-        let hash = self.area_hash(area)?;
         self.position(render)?;
-        Some(Session {
-            state,
-            area,
-            hash,
-            render,
-        })
+        Some(Session { world, render })
     }
 
-    pub fn is_current(&self, session: Session) -> bool {
+    pub fn is_current(&self, session: WorldSession) -> bool {
         self.active_game_state() == Some(session.state)
             && self.mem.pointer(session.state + IN_GAME_AREA) == Some(session.area)
             && self.area_hash(session.area) == Some(session.hash)
@@ -291,14 +304,16 @@ impl Game {
     }
 
     pub fn tile_data(&self, session: Session) -> Option<Vec<u8>> {
-        let (start, count) =
-            self.mem
-                .vector(session.area + TERRAIN + TILE_VECTOR, TILE_STRIDE, 131_072)?;
+        let (start, count) = self.mem.vector(
+            session.world.area + TERRAIN + TILE_VECTOR,
+            TILE_STRIDE,
+            131_072,
+        )?;
         let mut tiles = vec![0; count * TILE_STRIDE];
         self.mem.read(start, &mut tiles).then_some(tiles)
     }
 
-    pub fn area(&self, session: Session) -> Option<Area> {
+    pub fn area(&self, session: WorldSession) -> Option<Area> {
         let row = self.mem.pointer(session.area + 0xa8)?;
         let code = self.mem.utf16(self.mem.pointer(row)?, 64)?;
         let _name = self.mem.utf16(self.mem.pointer(row + 8)?, 128)?;
@@ -342,7 +357,7 @@ impl Game {
     }
 
     pub fn terrain(&self, session: Session, tiles: &[[u8; TILE_STRIDE]]) -> Option<Grid> {
-        let terrain = session.area + TERRAIN;
+        let terrain = session.world.area + TERRAIN;
         let dimensions = self.mem.array::<16>(terrain + TILES)?;
         let cols = word(&dimensions, 0).checked_mul(TILE_CELLS)?;
         let height = word(&dimensions, 8).checked_mul(TILE_CELLS)?;
@@ -440,7 +455,7 @@ impl Game {
                 .map_layout(session)
                 .is_some_and(|(_, _, controller)| controller);
         let encounters = self
-            .area(session)
+            .area(session.world)
             .and_then(|area| crate::radar_encounters::for_area(&area.code));
         let entity_maps = ENTITY_MAPS;
         for (map, offset) in entity_maps.into_iter().enumerate() {
@@ -448,10 +463,10 @@ impl Game {
             if only_bosses && encounters.is_none() && !options.supplies_chest {
                 break;
             }
-            let Some(head) = self.mem.pointer(session.area + offset) else {
+            let Some(head) = self.mem.pointer(session.world.area + offset) else {
                 continue;
             };
-            let Some(size) = self.mem.u32(session.area + offset + 8) else {
+            let Some(size) = self.mem.u32(session.world.area + offset + 8) else {
                 continue;
             };
             #[cfg(feature = "diagnostics")]
@@ -505,8 +520,8 @@ impl Game {
             }
         }
         #[cfg(feature = "diagnostics")]
-        if self.is_current(session) {
-            scan.record(session.hash, entities.len(), &points);
+        if self.is_current(session.world) {
+            scan.record(session.world.hash, entities.len(), &points);
         }
         points
     }
@@ -735,11 +750,11 @@ impl Game {
             });
         }
         #[cfg(feature = "diagnostics")]
-        if self.is_current(session) {
+        if self.is_current(session.world) {
             let tile_paths: std::collections::BTreeSet<_> =
                 paths.values().filter_map(Option::as_deref).collect();
             crate::bug_reports::terrain(serde_json::json!({
-                "area": area_code, "instance": session.hash, "tiles": tiles.len(), "paths_read": paths.len(),
+                "area": area_code, "instance": session.world.hash, "tiles": tiles.len(), "paths_read": paths.len(),
                 "unique_tile_paths": tile_paths.len(),
                 "tile_paths": tile_paths.into_iter().take(256).collect::<Vec<_>>(),
                 "arenas": points.iter().filter(|point| point.kind == Kind::BossArena).count(),
@@ -1346,9 +1361,11 @@ mod tests {
         let game = Game::steam_layout_fixture();
         let mut area = vec![0_usize; (TERRAIN + BYTES_PER_ROW + 8) / 8];
         let session = Session {
-            state: 0,
-            area: area.as_ptr() as usize,
-            hash: 0,
+            world: WorldSession {
+                state: 0,
+                area: area.as_ptr() as usize,
+                hash: 0,
+            },
             render: 0,
         };
         let terrain = &mut area[TERRAIN / 8..];
@@ -1462,20 +1479,27 @@ mod tests {
             client: String::new(),
         };
         let session = Session {
-            state: state.as_ptr() as usize,
-            area: area.as_ptr() as usize,
-            hash,
+            world: WorldSession {
+                state: state.as_ptr() as usize,
+                area: area.as_ptr() as usize,
+                hash,
+            },
             render: 0,
         };
         std::hint::black_box((&slot, &root, &state, &area));
         for (active, expected) in [
-            (session.state, true),
+            (session.world.state, true),
             (loading.as_ptr() as usize, false),
             (escape.as_ptr() as usize, true),
         ] {
             visible[0] = active;
             std::hint::black_box(&visible);
-            assert_eq!(game.is_current(session), expected);
+            assert_eq!(game.is_current(session.world), expected);
+            assert_eq!(game.world(), expected.then_some(session.world));
+            assert!(
+                game.session().is_none(),
+                "a valid world need not have a player"
+            );
         }
     }
 
@@ -1527,9 +1551,11 @@ mod tests {
             client: String::new(),
         };
         let session = Session {
-            state: state.as_ptr() as usize,
-            area: 0,
-            hash: 0,
+            world: WorldSession {
+                state: state.as_ptr() as usize,
+                area: 0,
+                hash: 0,
+            },
             render: 0,
         };
         let cached = Some(View {
@@ -1559,7 +1585,7 @@ mod tests {
         for (flags, expected) in [(0x5626f5, false), (0x562ef5, true), (0x5626f5, false)] {
             passive_panel[UI_FLAGS / 8] = flags;
             std::hint::black_box((&passive_panel, &adjacent_panel));
-            assert_eq!(game.passive_tree_visible(session), expected);
+            assert_eq!(game.passive_tree_visible(session.world), expected);
         }
     }
 
@@ -1591,9 +1617,11 @@ mod tests {
         let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
         state[IN_GAME_UI / 8] = ui.as_ptr() as usize;
         let session = Session {
-            state: state.as_ptr() as usize,
-            area: 0,
-            hash: 0,
+            world: WorldSession {
+                state: state.as_ptr() as usize,
+                area: 0,
+                hash: 0,
+            },
             render: 0,
         };
         std::hint::black_box((&state, &ui, &children));
@@ -1603,7 +1631,7 @@ mod tests {
                 panel[UI_FLAGS / 8] = if index == visible_panel { 0x800 } else { 0 };
             }
             std::hint::black_box(&panels);
-            assert_eq!(game.passive_tree_visible(session), expected);
+            assert_eq!(game.passive_tree_visible(session.world), expected);
         }
     }
 
@@ -1648,9 +1676,11 @@ mod tests {
             client: String::new(),
         };
         let session = Session {
-            state: state.as_ptr() as usize,
-            area: 0,
-            hash: 0,
+            world: WorldSession {
+                state: state.as_ptr() as usize,
+                area: 0,
+                hash: 0,
+            },
             render: 0,
         };
         let settings = Settings::default();
@@ -1775,9 +1805,11 @@ mod tests {
         let mut state = [0_usize; IN_GAME_CONTROLLER_UI / 8 + 1];
         state[IN_GAME_UI / 8] = ui.as_ptr() as usize;
         let session = Session {
-            state: state.as_ptr() as usize,
-            area: 0,
-            hash: 0,
+            world: WorldSession {
+                state: state.as_ptr() as usize,
+                area: 0,
+                hash: 0,
+            },
             render: 0,
         };
         let settings = Settings::default();
@@ -1887,9 +1919,11 @@ mod tests {
             client: String::new(),
         };
         let session = Session {
-            state: state.as_ptr() as usize,
-            area: 0,
-            hash: 0,
+            world: WorldSession {
+                state: state.as_ptr() as usize,
+                area: 0,
+                hash: 0,
+            },
             render: 0,
         };
         std::hint::black_box((
@@ -1913,7 +1947,7 @@ mod tests {
                 &menu_children,
                 &controller_children,
             ));
-            let panel = Panel::find(&game, session).unwrap();
+            let panel = Panel::find(&game, session.world).unwrap();
             assert_eq!(panel.address, atlas.as_ptr() as usize);
             assert_eq!(panel.world_ui, world.as_ptr() as usize);
             controller_children.swap(16, 17);

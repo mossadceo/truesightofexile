@@ -119,10 +119,16 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         let window = platform::game_window().ok_or("Path of Exile 2 window not found")?;
         let game = Game::attach(platform::window_pid(window))?;
         let bounds = platform::game_bounds(window).ok_or("Game window has no client area")?;
-        let session = game.session().ok_or("No supported in-game state found")?;
         if atlas_probe {
-            return atlas_revealer::probe(&game, session, bounds, &settings, capture);
+            return atlas_revealer::probe(
+                &game,
+                game.world().ok_or("World unavailable")?,
+                bounds,
+                &settings,
+                capture,
+            );
         }
+        let session = game.session().ok_or("No supported in-game state found")?;
         return radar::probe(&game, session, bounds, &settings, dump_tiles);
     }
 
@@ -232,12 +238,12 @@ fn run_radar(
             if run_mark || report {
                 let context = attached.and_then(|(window, game)| {
                     let session = game.session()?;
-                    let area = game.area(session)?;
+                    let area = game.area(session.world)?;
                     let player = game.position(session.render);
                     let bounds = platform::game_bounds(window)?;
                     let view = game.map_view(session, bounds.width, bounds.height, &settings, None);
                     Some((session, json!({
-                        "code": area.code, "name": area.name, "instance": session.hash, "hub": area.hub,
+                        "code": area.code, "name": area.name, "instance": session.world.hash, "hub": area.hub,
                         "client": game.diagnostic_client(),
                         "player": player.map(|p| [p.x, p.y, p.z]),
                         "view": view.map(map_ui::View::diagnostic),
@@ -248,13 +254,13 @@ fn run_radar(
                 let state = json!({
                     "connection": format!("{:?}", editor.presentation().0),
                     "area": context.as_ref().map(|(_, area)| area),
-                    "terrain_candidates": context.as_ref().and_then(|(session, _)| bug_reports::current_terrain(session.hash)),
-                    "entity_scan": context.as_ref().and_then(|(session, _)| bug_reports::current_scan(session.hash)),
+                    "terrain_candidates": context.as_ref().and_then(|(session, _)| bug_reports::current_terrain(session.world.hash)),
+                    "entity_scan": context.as_ref().and_then(|(session, _)| bug_reports::current_scan(session.world.hash)),
                     "bounds": bounds.map(|b| [b.x, b.y, b.width, b.height]),
                     "radar_paused": radar_paused,
                     "radar_frame_visible": shown.radar_view().is_some(),
                     "radar": context.as_ref().and_then(|(session,_)| radar.diagnostics(*session)),
-                    "atlas": context.and_then(|(session, _)| atlas_scene.diagnostics(session)),
+                    "atlas": context.and_then(|(session, _)| atlas_scene.diagnostics(session.world)),
                 "atlas_marks": shown.atlas_frame().map(|frame| json!({
                         "total": frame.marks.len(), "sample": frame.marks.iter().take(128).map(|mark| format!("{mark:?}")).collect::<Vec<_>>(),
                     })),
@@ -359,7 +365,7 @@ fn run_radar(
         }
         let atlas_session = atlas_scene.world_session(game, settings.atlas_revealer.enabled, now);
 
-        let checked_session = atlas_session.or(radar.session());
+        let checked_session = atlas_session.or(radar.world_session());
         if checked_session
             .is_some_and(|session| game.passive_tree_visible(session) && game.is_current(session))
         {

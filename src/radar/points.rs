@@ -37,7 +37,7 @@ impl Scene {
             let session = self.session;
             std::thread::spawn(move || {
                 let points = game.points(session, &grid, options);
-                if game.is_current(session) {
+                if game.is_current(session.world) {
                     let _ = send.send(points);
                 }
             });

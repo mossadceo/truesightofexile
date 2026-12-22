@@ -8,7 +8,7 @@ use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPo
 
 use crate::{
     display::Bounds,
-    game::{Game, Session},
+    game::{Game, WorldSession},
     settings::Language,
     settings_window::Editor,
 };
@@ -45,9 +45,9 @@ pub struct Scene {
     last_ritual: Option<Instant>,
     preview: Option<(Grid, BTreeMap<Grid, [Option<usize>; 2]>)>,
     picture: Option<Picture>,
-    map_starts: (Option<Session>, BTreeSet<Grid>),
+    map_starts: (Option<WorldSession>, BTreeSet<Grid>),
     snapshot_job: Option<SnapshotJob>,
-    last_request: Option<(Session, Panel, Instant)>,
+    last_request: Option<(WorldSession, Panel, Instant)>,
 }
 
 pub enum FrameUpdate {
@@ -65,7 +65,7 @@ struct Picture {
 }
 
 type SnapshotJob = (
-    Session,
+    WorldSession,
     Panel,
     Instant,
     std::thread::JoinHandle<Option<Snapshot>>,
@@ -81,7 +81,7 @@ struct RememberedMap {
 
 #[derive(Default)]
 struct SearchHistory {
-    owner: Option<Session>,
+    owner: Option<WorldSession>,
     maps: BTreeMap<Grid, RememberedMap>,
 }
 
@@ -144,7 +144,7 @@ impl SearchHistory {
 }
 
 struct Cache {
-    session: Session,
+    session: WorldSession,
     panel: Panel,
     snapshot: Snapshot,
     routes: Routes,
@@ -160,11 +160,10 @@ struct Cache {
 #[cfg(feature = "diagnostics")]
 pub(super) fn replay(snapshot: Snapshot, settings: &AtlasSettings, lang: Language) {
     // No Game handle or projection: captured widgets have no process addresses.
-    let session = Session {
+    let session = WorldSession {
         state: 0,
         area: 0,
         hash: 0,
-        render: 0,
     };
     let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
     let prepared = cache.prepare(settings, lang);
@@ -195,7 +194,7 @@ pub(super) fn replay(snapshot: Snapshot, settings: &AtlasSettings, lang: Languag
 #[cfg(feature = "diagnostics")]
 pub(super) fn probe_frame(
     game: &Game,
-    session: Session,
+    session: WorldSession,
     panel: Panel,
     bounds: Bounds,
     snapshot: Snapshot,
@@ -240,7 +239,7 @@ impl Drop for Scene {
 
 impl Scene {
     #[cfg(feature = "diagnostics")]
-    pub fn diagnostics(&self, session: Session) -> Option<serde_json::Value> {
+    pub fn diagnostics(&self, session: WorldSession) -> Option<serde_json::Value> {
         use serde_json::json;
         let cache = self
             .cache
@@ -261,8 +260,13 @@ impl Scene {
         }))
     }
 
-    pub fn world_session(&mut self, game: &Game, enabled: bool, now: Instant) -> Option<Session> {
-        let session = enabled.then(|| game.session()).flatten();
+    pub fn world_session(
+        &mut self,
+        game: &Game,
+        enabled: bool,
+        now: Instant,
+    ) -> Option<WorldSession> {
+        let session = enabled.then(|| game.world()).flatten();
         self.observe_world(now, session.is_some(), || game.world_unallocated());
         session
     }
@@ -312,7 +316,7 @@ impl Scene {
     pub(crate) fn refresh_snapshot(
         &mut self,
         game: &Arc<Game>,
-        session: Session,
+        session: WorldSession,
         now: Instant,
         editor: &Editor,
     ) -> Option<Panel> {
@@ -416,7 +420,7 @@ impl Scene {
     pub fn frame(
         &mut self,
         game: &Arc<Game>,
-        session: Session,
+        session: WorldSession,
         bounds: Bounds,
         settings: &AtlasSettings,
         lang: Language,
@@ -588,7 +592,7 @@ fn mark_running_map(snapshot: &mut Snapshot, code: &str, previous_starts: &BTree
 
 impl Cache {
     fn new(
-        session: Session,
+        session: WorldSession,
         panel: Panel,
         read_at: Instant,
         snapshot: Snapshot,
@@ -1673,11 +1677,10 @@ mod tests {
             nodes: vec![node],
             edges: vec![],
         };
-        let session = Session {
+        let session = WorldSession {
             state: 1,
             area: 2,
             hash: 3,
-            render: 4,
         };
         Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None)
     }
@@ -1707,11 +1710,10 @@ mod tests {
         })
         .collect();
         let cache = Cache::new(
-            Session {
+            WorldSession {
                 state: 0,
                 area: 0,
                 hash: 0,
-                render: 0,
             },
             Panel::fixture(),
             Instant::now(),
@@ -1877,11 +1879,10 @@ mod tests {
             ],
             edges: vec![[[0, 0], [1, 0]], [[0, 0], [2, 0]], [[0, 0], [3, 0]]],
         };
-        let session = Session {
+        let session = WorldSession {
             state: 0,
             area: 0,
             hash: 0,
-            render: 0,
         };
         let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
         let mut settings = AtlasSettings {
@@ -1982,11 +1983,10 @@ mod tests {
     fn route_recovers_with_loaded_links_and_reuses_the_plan_during_panning() {
         let start = [1, 0];
         let target = [2, 0];
-        let session = Session {
+        let session = WorldSession {
             state: 1,
             area: 2,
             hash: 3,
-            render: 4,
         };
         let panel = Panel::fixture();
         let now = Instant::now();

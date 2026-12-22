@@ -8,7 +8,7 @@ impl World {
             "area",
             json!(self.area.as_ref().map(|area| json!({
                 "code": area.code, "name": area.name, "hub": area.hub,
-                "instance": self.session.map(|session| session.hash),
+                "instance": self.session.map(|session| session.world.hash),
                 "client": game.diagnostic_client(),
             }))),
         );
@@ -42,7 +42,7 @@ impl Radar {
             "radar",
             json!({
                 "area": world.area.as_ref().map(|area| &area.code),
-                "instance": world.session.map(|session| session.hash),
+                "instance": world.session.map(|session| session.world.hash),
                 "visible": view.is_some(),
                 "view": view.map(View::diagnostic),
                 "building": world.building.is_some(),
@@ -65,7 +65,7 @@ pub fn probe(
     settings: &Settings,
     dump_tiles: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let area = game.area(session).ok_or("World area unavailable")?;
+    let area = game.area(session.world).ok_or("World area unavailable")?;
     println!(
         "Area {} ({}) hub={}, radar_hidden={}",
         area.name,

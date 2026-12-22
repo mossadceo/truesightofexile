@@ -1,5 +1,5 @@
 use crate::{
-    game::{Game, Session, float},
+    game::{Game, Session, WorldSession, float},
     memory::dword,
     offsets::*,
     settings::Settings,
@@ -56,7 +56,7 @@ impl Game {
         .then_some((container, views))
     }
 
-    pub fn passive_tree_visible(&self, session: Session) -> bool {
+    pub fn passive_tree_visible(&self, session: WorldSession) -> bool {
         let Some(root) = self.mem.pointer(session.state + IN_GAME_UI) else {
             return false;
         };
@@ -74,10 +74,13 @@ impl Game {
     }
 
     pub(crate) fn map_layout(&self, session: Session) -> Option<(usize, [Option<usize>; 2], bool)> {
-        let desktop = self.mem.pointer(session.state + IN_GAME_UI).and_then(|ui| {
-            self.desktop_map_container(ui, MAP_VIEWPORTS)
-                .or_else(|| self.desktop_map_container(ui, MAP_VIEWPORTS - 1))
-        });
+        let desktop = self
+            .mem
+            .pointer(session.world.state + IN_GAME_UI)
+            .and_then(|ui| {
+                self.desktop_map_container(ui, MAP_VIEWPORTS)
+                    .or_else(|| self.desktop_map_container(ui, MAP_VIEWPORTS - 1))
+            });
         // A visible large map takes precedence even if another HUD still
         // exposes its minimap. Keep the first layout on equal visibility.
         let priority = |(maps, views, _): &(usize, [Option<usize>; 2], bool)| {
@@ -90,7 +93,10 @@ impl Game {
             }
         };
         let mut selected = desktop.map(|(maps, views)| (maps, views, false));
-        if let Some(ui) = self.mem.pointer(session.state + IN_GAME_CONTROLLER_UI) {
+        if let Some(ui) = self
+            .mem
+            .pointer(session.world.state + IN_GAME_CONTROLLER_UI)
+        {
             for index in [0, 2] {
                 let Some(maps) = self.child(ui, index) else {
                     continue;

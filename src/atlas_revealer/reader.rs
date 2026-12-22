@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::{
     display::Bounds,
-    game::{Game, Session, float},
+    game::{Game, WorldSession, float},
     memory::{dword, word},
     offsets::{
         IN_GAME_CONTROLLER_UI, UI_CHILDREN, UI_FLAGS, UI_MODIFIER, UI_MULTIPLIER, UI_PARENT,
@@ -52,7 +52,7 @@ impl Panel {
         }
     }
 
-    pub fn find(game: &Game, session: Session) -> Option<Self> {
+    pub fn find(game: &Game, session: WorldSession) -> Option<Self> {
         let desktop = crate::offsets::IN_GAME_UI;
         let desktop_paths = STEAM_DESKTOP_WORLD_PATHS;
         for (offset, world_path) in desktop_paths.iter().map(|&path| (desktop, path)).chain([

@@ -1,7 +1,7 @@
 #[cfg(feature = "diagnostics")]
 use crate::{
     display::Bounds,
-    game::{Game, Session},
+    game::{Game, WorldSession},
 };
 
 mod content;
@@ -39,7 +39,7 @@ pub fn replay(
 #[cfg(feature = "diagnostics")]
 pub fn probe(
     game: &Game,
-    session: Session,
+    session: WorldSession,
     bounds: Bounds,
     settings: &crate::settings::Settings,
     capture: bool,
