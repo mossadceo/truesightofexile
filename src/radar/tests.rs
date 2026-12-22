@@ -353,5 +353,5 @@ fn disconnect_rejects_the_outstanding_terrain_and_forgets_all_visits() {
         .insert(8);
     radar.disconnect();
     assert!(radar.world.remembered.is_empty());
-    assert!(send.send(Some(fixture(&Settings::default()))).is_err());
+    assert!(send.send(None).is_err());
 }

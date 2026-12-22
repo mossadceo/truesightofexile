@@ -21,6 +21,20 @@ impl World {
     }
 }
 
+impl Scene {
+    pub(super) fn log_ready(&self, area: &Area) {
+        println!(
+            "{} ({}): {} x {} grid, {} POIs, cell elevations={}",
+            area.name,
+            area.code,
+            self.grid.width,
+            self.grid.height,
+            self.points.len(),
+            !self.grid.sub_heights.is_empty()
+        );
+    }
+}
+
 impl Radar {
     pub fn diagnostics(&self, session: Session) -> Option<serde_json::Value> {
         let scene = self
@@ -77,8 +91,10 @@ pub fn probe(
         return Ok(());
     }
     let tiles = game.tile_data(session).unwrap_or_default();
-    let scene = Scene::read(game, session, &area, scan_options(settings), &tiles)
-        .ok_or("Terrain unavailable")?;
+    let scene = InitialScan::read(game, session, &area, scan_options(settings), &tiles)
+        .ok_or("Terrain unavailable")?
+        .into_scene(&mut Remembered::default(), None);
+    scene.log_ready(&area);
     let player = game
         .position(session.render)
         .ok_or("Player position unavailable")?;

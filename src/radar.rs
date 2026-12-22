@@ -22,10 +22,12 @@ mod diagnostics;
 pub use diagnostics::probe;
 mod points;
 mod routes;
+mod terrain;
 #[cfg(test)]
 mod tests;
 
 use routes::RouteBatch;
+use terrain::InitialScan;
 
 const REFRESH: Duration = Duration::from_millis(350);
 pub type Contour = Arc<[[Position; 2]]>;
@@ -48,7 +50,7 @@ struct World {
     area: Option<Area>,
     remembered: VecDeque<(u32, Remembered)>,
     scene: Option<Scene>,
-    building: Option<mpsc::Receiver<Option<Scene>>>,
+    building: Option<mpsc::Receiver<Option<InitialScan>>>,
     next_refresh: Option<Instant>,
     scan_due: bool,
     last_view: Option<(i32, i32, View)>,
@@ -135,12 +137,19 @@ impl Radar {
     }
 
     /// Keep hub detection alive when only Radar is paused.
-    pub fn prepare(&mut self, game: &Arc<Game>, settings: &Settings, now: Instant) {
+    pub fn prepare(
+        &mut self,
+        game: &Arc<Game>,
+        settings: &Settings,
+        known_world: Option<WorldSession>,
+        now: Instant,
+    ) {
         let world = &mut self.world;
-        let refresh = world.next_refresh.is_none_or(|due| now >= due);
+        let refresh = world.next_refresh.is_none_or(|due| now >= due)
+            || matches!((known_world,world.session), (Some(known),Some(active)) if known!=active.world);
         if refresh {
             world.next_refresh = Some(now + REFRESH);
-            world.observe_area(game, settings);
+            world.observe_area(game, settings, known_world);
             world.scan_due = true;
         }
         let (Some(session), Some(area)) = (world.session, world.area.as_ref()) else {
@@ -156,17 +165,24 @@ impl Radar {
         let mut retry = false;
         if let Some(job) = &world.building {
             match job.try_recv() {
-                Ok(Some(scene)) => {
+                Ok(Some(scan)) => {
                     world.building = None;
-                    if scene.session == session
-                        && scene.scan_options == scan_options(settings)
-                        && game.is_current(session.world)
-                    {
-                        world.scene = Some(scene);
-                        world.scan_due = false;
-                        self.dirty = true;
-                    } else {
+                    if !scan.belongs_to(session, scan_options(settings)) {
                         retry = true;
+                    } else if !game.is_current(session.world)
+                        || game.player_session(session.world) != Some(session)
+                    {
+                        world.next_refresh = None;
+                        world.scene = None;
+                        return;
+                    } else {
+                        let memory = area_memory(&mut world.remembered, session.world.hash);
+                        world.scan_due = now.saturating_duration_since(scan.scanned_at) >= REFRESH;
+                        let scene = scan.into_scene(memory, world.scene.take());
+                        #[cfg(feature = "diagnostics")]
+                        scene.log_ready(area);
+                        world.scene = Some(scene);
+                        self.dirty = true;
                     }
                 }
                 Ok(None) | Err(mpsc::TryRecvError::Disconnected) => world.building = None,
@@ -181,7 +197,7 @@ impl Radar {
                 .scene
                 .as_ref()
                 .map(|s| s.grid.tile_count() * offsets::TILE_STRIDE);
-            world.building = Some(Scene::build(
+            world.building = Some(InitialScan::build(
                 Arc::clone(game),
                 session,
                 area.clone(),
@@ -260,8 +276,14 @@ impl Radar {
 }
 
 impl World {
-    fn observe_area(&mut self, game: &Game, _settings: &Settings) {
-        let session = game.session();
+    fn observe_area(
+        &mut self,
+        game: &Game,
+        _settings: &Settings,
+        known_world: Option<WorldSession>,
+    ) {
+        let session =
+            known_world.map_or_else(|| game.session(), |world| game.player_session(world));
         if self.session == session && self.area.is_some() {
             return;
         }
@@ -277,29 +299,6 @@ impl World {
     }
 }
 
-impl Scene {
-    fn build(
-        game: Arc<Game>,
-        session: Session,
-        area: Area,
-        options: ScanOptions,
-        expected: Option<usize>,
-    ) -> mpsc::Receiver<Option<Scene>> {
-        let (send, receive) = mpsc::channel();
-        thread::spawn(move || {
-            let tiles = game.tile_data(session).unwrap_or_default();
-            let ready = expected.is_none_or(|length| length == tiles.len());
-            let next = if ready && game.is_current(session.world) {
-                Self::read(&game, session, &area, options, &tiles)
-                    .filter(|scene| expected.is_none() || scene.tiles_ready)
-            } else {
-                None
-            };
-            let _ = send.send(next);
-        });
-        receive
-    }
-}
 #[derive(Clone, Copy)]
 pub struct Frame<'a> {
     pub player: Position,
@@ -375,74 +374,6 @@ fn area_memory(areas: &mut VecDeque<(u32, Remembered)>, hash: u32) -> &mut Remem
     &mut areas.front_mut().unwrap().1
 }
 
-impl Scene {
-    fn read(
-        game: &Game,
-        session: Session,
-        area: &game::Area,
-        options: ScanOptions,
-        tiles: &[u8],
-    ) -> Option<Self> {
-        let tiles = tiles.as_chunks::<{ offsets::TILE_STRIDE }>().0;
-        let grid = game.terrain(session, tiles)?;
-        let tiles_ready = tiles.len() == grid.tile_count();
-        let player = game.position(session.render)?;
-        if !grid.contains(player) {
-            return None;
-        }
-        let contour = grid.contours().into();
-        let code = &area.code;
-        let landmarks = if tiles_ready {
-            game.landmarks(
-                &grid,
-                code,
-                tiles,
-                #[cfg(feature = "diagnostics")]
-                session,
-            )
-        } else {
-            Vec::new()
-        };
-        let mut scene = Self {
-            session,
-            grid: Arc::new(grid),
-            tiles_ready,
-            contour,
-            landmarks,
-            points: Vec::new(),
-            doors: HashSet::new(),
-            routes: Vec::new(),
-            selected: None,
-            coop: None,
-            point_scan: None,
-            scan_options: options,
-            motion_cursor: 0,
-            job: None,
-            search: RouteSearch::default(),
-            last_job: None,
-            last_full: None,
-            cached: HashMap::new(),
-        };
-        scene.set_points(
-            game.points(session, &scene.grid, options),
-            options,
-            &mut Remembered::default(),
-        );
-        if !game.is_current(session.world) {
-            return None;
-        }
-        #[cfg(feature = "diagnostics")]
-        println!(
-            "{} ({code}): {} x {} grid, {} POIs, cell elevations={}",
-            area.name,
-            scene.grid.width,
-            scene.grid.height,
-            scene.points.len(),
-            !scene.grid.sub_heights.is_empty()
-        );
-        Some(scene)
-    }
-}
 fn distance(a: Position, b: Position) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }

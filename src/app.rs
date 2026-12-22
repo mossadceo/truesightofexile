@@ -247,7 +247,7 @@ impl Runtime {
                 Some((world.bounds, frame))
             },
             |world| {
-                radar.prepare(world.game, settings, now);
+                radar.prepare(world.game, settings, world.session, now);
                 let hub = radar.in_hub();
                 editor.set_radar_in_hub(hub);
                 if paused {
