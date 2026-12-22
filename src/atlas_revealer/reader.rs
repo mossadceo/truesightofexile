@@ -105,19 +105,31 @@ impl Panel {
     }
 }
 
-fn panel_shift(game: &Game, address: usize) -> usize {
-    // Steam 1.0 uses two layouts. Prefer a populated vector. While the
-    // graph is loading, keep the map widgets available independently.
-    [0x60, 0x58]
-        .into_iter()
-        .filter_map(|shift| {
-            let (_, count) = game
-                .mem
-                .vector(address + PANEL_EDGES + shift, 20, MAX_EDGES)?;
-            Some((count, shift))
+// Adjacent layouts overlap by two pointers. The preceding field and the
+// real vector start can look like a much larger vector of unrelated data.
+fn edge_vector(game: &Game, address: usize) -> Option<(usize, usize)> {
+    let (start, count) = game.mem.vector(address, 20, MAX_EDGES)?;
+    let mut sample = [0; 20 * 8];
+    let bytes = &mut sample[..count.min(8) * 20];
+    if bytes.is_empty() || !game.mem.read(start, bytes) {
+        return None;
+    }
+    let nearby = bytes
+        .chunks_exact(20)
+        .filter(|edge| {
+            let a = grid(edge, 4);
+            let b = grid(edge, 12);
+            a != b && a[0].abs_diff(b[0]) <= 32 && a[1].abs_diff(b[1]) <= 32
         })
-        .max()
-        .map_or(0x60, |(_, shift)| shift)
+        .count();
+    (nearby * 2 > count.min(8)).then_some((start, count))
+}
+
+fn panel_shift(game: &Game, address: usize) -> usize {
+    [0x68, 0x60, 0x58]
+        .into_iter()
+        .find(|shift| edge_vector(game, address + PANEL_EDGES + shift).is_some())
+        .unwrap_or(0x60)
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -304,10 +316,7 @@ impl Snapshot {
             return None;
         }
         let has_origin = snapshot.nodes.iter().any(|node| node.grid == [0, 0]);
-        if let Some((start, count)) =
-            game.mem
-                .vector(panel.address + panel.shift + PANEL_EDGES, 20, MAX_EDGES)
-        {
+        if let Some((start, count)) = edge_vector(game, panel.address + panel.shift + PANEL_EDGES) {
             let mut edges = vec![0; count * 20];
             if game.mem.read(start, &mut edges) {
                 for edge in edges.chunks_exact(20) {
@@ -557,7 +566,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updated.edges, snapshot.edges);
-        panel[0x5f0 / 8..][..3].fill(0);
+        // A larger, structurally valid decoy immediately precedes the real links.
+        let mut storage = [0_u32; 55];
+        storage[50..].copy_from_slice(&edge);
+        let base = storage.as_ptr() as usize;
+        panel[0x5f0 / 8..][..4].copy_from_slice(&[base, base + 200, base + 220, base + 220]);
+        std::hint::black_box((&storage, &panel));
+        assert!(edge_vector(&game, prefix.address + 0x5f0).is_none());
+        let shift = panel_shift(&game, prefix.address);
+        assert_eq!(shift, 0x68);
+        let current = Snapshot::read(&game, Panel { shift, ..prefix }).unwrap();
+        assert_eq!(current.edges, snapshot.edges);
+        panel[0x5f0 / 8..][..4].fill(0);
+        let shift = panel_shift(&game, prefix.address);
         std::hint::black_box(&panel);
         let loading = Snapshot::read(
             &game,
