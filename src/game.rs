@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     memory::{Memory, dword, pointer, word},
     offsets::*,
-    settings::Settings,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,7 +136,14 @@ pub struct Session {
     pub render: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanOptions {
+    pub hide_sleeping: bool,
+    pub auto_coop: bool,
+    pub supplies_chest: bool,
+}
+
+#[derive(Default, Clone)]
 pub struct Area {
     pub code: String,
     #[cfg(feature = "diagnostics")]
@@ -424,12 +430,12 @@ impl Game {
         })
     }
 
-    pub fn points(&self, session: Session, grid: &Grid, settings: &Settings) -> Vec<Point> {
+    pub fn points(&self, session: Session, grid: &Grid, options: ScanOptions) -> Vec<Point> {
         let mut points = Vec::new();
         let mut entities = HashSet::new();
         #[cfg(feature = "diagnostics")]
         let mut scan = crate::bug_reports::EntityScan::default();
-        let coop = settings.auto_coop
+        let coop = options.auto_coop
             && self
                 .map_layout(session)
                 .is_some_and(|(_, _, controller)| controller);
@@ -438,8 +444,8 @@ impl Game {
             .and_then(|area| crate::radar_encounters::for_area(&area.code));
         let entity_maps = ENTITY_MAPS;
         for (map, offset) in entity_maps.into_iter().enumerate() {
-            let only_bosses = map != 0 && settings.hide_sleeping;
-            if only_bosses && encounters.is_none() && !settings.style("supplies_chest").show {
+            let only_bosses = map != 0 && options.hide_sleeping;
+            if only_bosses && encounters.is_none() && !options.supplies_chest {
                 break;
             }
             let Some(head) = self.mem.pointer(session.area + offset) else {
@@ -1426,6 +1432,7 @@ mod tests {
         assert!((point.position.x - 28.0).abs() < 0.001);
     }
     use super::*;
+    use crate::settings::Settings;
 
     #[test]
     fn a_loading_screen_invalidates_cached_area_data_before_the_area_changes() {

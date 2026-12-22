@@ -1,0 +1,355 @@
+use super::*;
+use super::{points::remembered_exit, routes::route_candidate};
+
+#[test]
+fn coop_centers_between_players_and_stops_before_the_next_scan() {
+    let player = Position {
+        x: 10.0,
+        y: 30.0,
+        z: 4.0,
+    };
+    let other = Point::fixture(
+        2,
+        Position {
+            x: 40.0,
+            y: 10.0,
+            z: -2.0,
+        },
+        Kind::Other,
+    );
+    assert_eq!(
+        radar_center(player, Some(&other), true),
+        Position {
+            x: 25.0,
+            y: 20.0,
+            z: 1.0
+        }
+    );
+    assert_eq!(radar_center(player, Some(&other), false), player);
+    assert_eq!(radar_center(player, None, true), player);
+}
+
+#[test]
+fn named_exit_keeps_the_last_entity_position_when_it_unloads() {
+    let point = |id, x, name: &str| {
+        let mut point = Point::fixture(id, Position { x, y: 0.0, z: 0.0 }, Kind::Exit);
+        point.name = name.to_owned();
+        point
+    };
+    let landmark = point(1 << 31, 150.0, "Cemetery of the Eternals");
+    let resolved = point(10, 124.0, &landmark.name);
+    let unrelated = point(11, 144.0, "Forgotten Riches");
+    let distant = point(12, 300.0, &landmark.name);
+    let other_tile = point((1 << 31) + 1, 142.0, &landmark.name);
+    let previous = [unrelated, distant, other_tile, resolved];
+    let pinned = remembered_exit(&landmark, &previous);
+    assert_eq!(pinned.id, 10);
+    assert_eq!(pinned.position.x, 124.0);
+    assert_eq!(remembered_exit(&landmark, &[]).id, landmark.id);
+}
+
+fn fixture(settings: &Settings) -> Scene {
+    let position = |x| Position { x, y: 0.0, z: 0.0 };
+    Scene {
+        session: Session {
+            state: 0,
+            area: 0,
+            hash: 0,
+            render: 0,
+        },
+        grid: Arc::new(Grid {
+            width: 120,
+            height: 1,
+            walkable: vec![1; 120],
+            tile_heights: vec![],
+            sub_heights: vec![],
+        }),
+        tiles_ready: true,
+        contour: Arc::from([]),
+        landmarks: vec![],
+        points: vec![
+            Point::fixture(1, position(20.0), Kind::Quest),
+            Point::fixture(2, position(70.0), Kind::Boss),
+            Point::fixture(3, position(100.0), Kind::Exit),
+        ],
+        doors: HashSet::new(),
+        routes: vec![],
+        selected: Some(1),
+        coop: None,
+        point_scan: None,
+        scan_options: scan_options(settings),
+        motion_cursor: 0,
+        job: None,
+        search: RouteSearch::default(),
+        last_job: None,
+        last_full: None,
+        cached: HashMap::new(),
+    }
+}
+
+#[test]
+fn routes_follow_visibility_and_independent_display_options() {
+    let mut settings = Settings::default();
+    settings.routes.selected = true;
+    for key in ["quest", "boss", "exit"] {
+        settings.styles.get_mut(key).unwrap().path = true;
+    }
+    let position = |x| Position { x, y: 0.0, z: 0.0 };
+    let mut scene = fixture(&settings);
+    let now = Instant::now();
+    let mut memory = Remembered::default();
+    scene.update_routes(position(0.0), &mut memory, &settings, now);
+    assert!(memory.reached.contains(&1));
+    assert_eq!(scene.selected, Some(2));
+    let batch = scene
+        .job
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(batch.routes[0].path.last().unwrap().x, 70.0);
+
+    let player = position(0.0);
+    scene.update_routes(
+        player,
+        &mut memory,
+        &settings,
+        now + Duration::from_millis(79),
+    );
+    assert!(scene.job.is_none());
+    scene.update_routes(
+        player,
+        &mut memory,
+        &settings,
+        now + Duration::from_millis(80),
+    );
+    scene
+        .job
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap();
+
+    settings.styles.get_mut("boss").unwrap().show = false;
+    scene.update_routes(
+        position(0.0),
+        &mut memory,
+        &settings,
+        now + Duration::from_secs(1),
+    );
+    assert_eq!(scene.selected, Some(3));
+    let batch = scene
+        .job
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(batch.routes[0].path.last().unwrap().x, 100.0);
+
+    settings.styles.get_mut("boss").unwrap().show = true;
+    scene.selected = None;
+    for (seconds, selected, multiple, endpoints) in [
+        (2, true, false, &[70.0][..]),
+        (3, false, true, &[100.0, 70.0][..]),
+        (4, true, true, &[100.0, 70.0][..]),
+    ] {
+        settings.routes.selected = selected;
+        settings.routes.multiple = multiple;
+        scene.update_routes(
+            position(0.0),
+            &mut memory,
+            &settings,
+            now + Duration::from_secs(seconds),
+        );
+        let job = scene.job.take().unwrap();
+        let mut batch = job.recv_timeout(Duration::from_secs(1)).unwrap();
+        if selected && multiple {
+            assert!(batch.finished_search.is_none());
+            assert_eq!(batch.routes.len(), 1);
+            assert_eq!(batch.routes[0].id, 2);
+            batch = job.recv_timeout(Duration::from_secs(1)).unwrap();
+        }
+        scene.search = batch.finished_search.unwrap();
+        let actual: Vec<_> = batch
+            .routes
+            .iter()
+            .map(|route| route.path.last().unwrap().x)
+            .collect();
+        assert_eq!(actual, endpoints);
+        let boss = batch.routes.last().unwrap();
+        let color = if selected {
+            [255, 204, 92]
+        } else {
+            settings.style("boss").color
+        };
+        assert_eq!(boss.color, color);
+        scene.routes = batch.routes;
+    }
+    assert!(!scene.routes.is_empty());
+    settings.routes.selected = false;
+    settings.routes.multiple = false;
+    scene.update_routes(
+        position(0.0),
+        &mut memory,
+        &settings,
+        now + Duration::from_secs(5),
+    );
+    assert!(scene.job.is_none());
+    assert!(scene.routes.is_empty());
+
+    settings.show_routes = false;
+    settings.routes.multiple = true;
+    settings.routes.hide_reached = true;
+    settings.routes.reached_distance = 1;
+    let target = scene.points.last().unwrap();
+    let (target_position, id) = (target.position, target.id);
+    assert!(!memory.reached.contains(&id));
+    scene.update_routes(
+        target_position,
+        &mut memory,
+        &settings,
+        now + Duration::from_secs(6),
+    );
+    assert!(memory.reached.contains(&id));
+    assert!(scene.job.is_none());
+
+    settings.show_routes = true;
+    settings.routes.selected = true;
+    settings.routes.multiple = false;
+    settings.routes.hide_reached = false;
+    scene.points = vec![Point::fixture(2, position(73.0), Kind::Boss)];
+    scene.selected = Some(2);
+    scene.last_job = None;
+    scene.last_full = Some(now + Duration::from_secs(7));
+    scene.cached = HashMap::from([(
+        2,
+        (
+            position(70.0),
+            vec![[0, 0], [10, 0], [20, 0], [30, 0], [40, 0], [50, 0], [70, 0]],
+        ),
+    )]);
+    for (elapsed_ms, target, endpoint) in [(7000, 73.0, 70.0), (7100, 76.0, 76.0)] {
+        scene.points[0].position = position(target);
+        scene.update_routes(
+            player,
+            &mut memory,
+            &settings,
+            now + Duration::from_millis(elapsed_ms),
+        );
+        let batch = scene
+            .job
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(batch.routes[0].path.last().unwrap().x, endpoint);
+        assert_eq!(batch.cached[&2].0.x, endpoint);
+        scene.cached = batch.cached;
+    }
+}
+
+#[test]
+fn remembered_areas_keep_recent_visits_and_evict_the_oldest() {
+    let mut areas = VecDeque::new();
+    for hash in 0..16 {
+        area_memory(&mut areas, hash).reached.insert(hash as usize);
+    }
+    assert!(area_memory(&mut areas, 0).reached.contains(&0));
+    area_memory(&mut areas, 16);
+    assert_eq!(areas.len(), 16);
+    assert!(area_memory(&mut areas, 1).reached.is_empty());
+}
+#[test]
+fn route_candidates_require_an_explicit_path_flag_even_for_tiles_and_bosses() {
+    let mut settings = Settings::default();
+    let position = Position {
+        x: 1.0,
+        y: 1.0,
+        z: 0.0,
+    };
+    let tile = Point::fixture(1 << 31, position, Kind::Quest);
+    let boss = Point::fixture(2, position, Kind::Boss);
+    for point in [tile, boss] {
+        settings.styles.get_mut(&point.style).unwrap().path = false;
+        assert!(!route_candidate(&point, &settings, &HashSet::new()));
+        settings.styles.get_mut(&point.style).unwrap().path = true;
+        assert!(route_candidate(&point, &settings, &HashSet::new()));
+        assert!(!route_candidate(
+            &point,
+            &settings,
+            &HashSet::from([point.id])
+        ));
+        settings.styles.get_mut(&point.style).unwrap().show = false;
+        assert!(!route_candidate(&point, &settings, &HashSet::new()));
+    }
+}
+
+#[test]
+fn supplies_visibility_rejects_an_older_scan_and_requests_another() {
+    let mut settings = Settings::default();
+    settings.hide_sleeping = true;
+    settings.styles.get_mut("supplies_chest").unwrap().show = false;
+    let mut scene = fixture(&settings);
+    let (send, receive) = mpsc::channel();
+    scene.point_scan = Some(receive);
+    send.send(Vec::new()).unwrap();
+    settings.styles.get_mut("supplies_chest").unwrap().show = true;
+    let next = scan_options(&settings);
+    assert!(!scene.collect_points(next, &mut Remembered::default()));
+    assert_eq!(scene.points.len(), 3);
+    assert!(scene.point_scan.is_none());
+    assert_ne!(scene.scan_options, next);
+}
+
+#[test]
+fn switching_league_preserves_radar_but_a_path_change_cancels_the_batch() {
+    let settings = Settings::default();
+    let mut scene = fixture(&settings);
+    let (send, receive) = mpsc::channel();
+    scene.job = Some(receive);
+    let mut radar = Radar {
+        icons: None,
+        dirty: false,
+        world: World {
+            scene: Some(scene),
+            ..World::default()
+        },
+    };
+    let mut next = settings.clone();
+    next.expedition.enabled = !settings.expedition.enabled;
+    next.expedition.league = crate::expedition::League::Hc;
+    radar.configure(&settings, &next, Path::new("unused"), false);
+    assert!(!radar.dirty);
+    assert!(radar.world.scene.as_ref().unwrap().job.is_some());
+    next.routes.smooth = !settings.routes.smooth;
+    radar.configure(&settings, &next, Path::new("unused"), false);
+    assert!(radar.dirty);
+    assert!(
+        send.send(RouteBatch {
+            finished_search: None,
+            selected: Some(1),
+            routes: vec![],
+            cached: HashMap::new()
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn disconnect_rejects_the_outstanding_terrain_and_forgets_all_visits() {
+    let (send, receive) = mpsc::channel();
+    let mut radar = Radar {
+        icons: None,
+        dirty: false,
+        world: World {
+            building: Some(receive),
+            ..World::default()
+        },
+    };
+    area_memory(&mut radar.world.remembered, 17)
+        .reached
+        .insert(8);
+    radar.disconnect();
+    assert!(radar.world.remembered.is_empty());
+    assert!(send.send(Some(fixture(&Settings::default()))).is_err());
+}

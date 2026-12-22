@@ -16,13 +16,16 @@ use windows_sys::Win32::{
 
 #[cfg(feature = "diagnostics")]
 use crate::platform::visible_game_bounds;
+use crate::radar::Frame;
+#[cfg(test)]
+use crate::{atlas::Atlas, game::Point, settings::Settings};
 use crate::{
-    atlas::{Atlas, blend},
+    atlas::blend,
     display::Bounds,
-    game::{Kind, Point, Position},
+    game::{Kind, Position},
     map_ui::View,
     platform::{game_bounds, parse_hotkey, settings_shortcut_allowed, wide},
-    settings::{Language, Settings},
+    settings::Language,
 };
 #[cfg(any(test, feature = "diagnostics"))]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_SHIFT, VK_F1};
@@ -118,12 +121,6 @@ impl Presented {
         match self {
             Self::Atlas(_, frame) => Some(frame),
             _ => unreachable!(),
-        }
-    }
-
-    pub fn invalidate_radar(&mut self) {
-        if matches!(self, Self::Radar(..)) {
-            *self = Self::Hidden;
         }
     }
 
@@ -755,27 +752,6 @@ impl ReportWindow {
         }
         Ok((width as u32, height as u32, pixels))
     }
-}
-
-#[derive(Clone, Copy)]
-pub struct Frame<'a> {
-    pub player: Position,
-    pub view: View,
-    pub contour: &'a [[Position; 2]],
-    pub points: &'a [Point],
-    pub routes: &'a [Route],
-    pub selected: Option<usize>,
-    pub atlas: Option<&'a Atlas>,
-    pub settings: &'a Settings,
-    pub reached_sockets: &'a std::collections::HashSet<usize>,
-    pub reached: &'a std::collections::HashSet<usize>,
-}
-
-#[derive(Clone, PartialEq)]
-pub struct Route {
-    pub id: usize,
-    pub path: Vec<Position>,
-    pub color: [u8; 3],
 }
 
 #[derive(Default)]

@@ -51,7 +51,7 @@ pub struct Settings {
     pub landmarks: Vec<Landmark>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MapSettings {
     pub scale: f32,
@@ -75,7 +75,7 @@ pub struct RouteSettings {
     pub socket_offset: [i32; 2],
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Style {
     pub show: bool,
