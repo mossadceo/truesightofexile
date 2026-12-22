@@ -14,18 +14,19 @@ use crate::{
     game::{Game, WorldSession},
     overlay::{Actions, Overlay},
     platform::{self, ClientWindow},
+    profiles::{ProfileWatch, Store},
     radar::Radar,
     settings::{Language, Settings},
-    settings_window::{Editor, ProfileWatch},
+    settings_window::Editor,
 };
 use cadence::Cadence;
 use presentation::{Mode, Presenter};
 use screen::{Focus, Hidden, Layer};
-use std::{io, path::PathBuf, sync::Arc, time::Instant};
+use std::{io, sync::Arc, time::Instant};
 
 struct Runtime {
-    settings: Settings,
-    config: PathBuf,
+    settings: Arc<Settings>,
+    profile: Store,
     editor: Editor,
     profiles: ProfileWatch,
     connection: Connection,
@@ -40,14 +41,15 @@ struct Runtime {
     reports: reports::Reports,
 }
 
-pub fn run(settings: Settings, config: PathBuf, editor: Editor) -> io::Result<()> {
-    let overlay = Overlay::new(&config)?;
+pub fn run(profile: Store, editor: Editor) -> io::Result<()> {
+    let settings = profile.current();
+    let overlay = Overlay::new(profile.path())?;
     let tray = (settings.language, false);
     overlay.set_tray_presentation(tray.0, tray.1);
     let mut app = Runtime {
-        radar: Radar::new(&settings, &config),
+        radar: Radar::new(&settings, profile.path()),
         settings,
-        config,
+        profile,
         editor,
         overlay,
         tray,
@@ -93,14 +95,14 @@ impl Runtime {
     }
 
     fn apply_settings(&mut self, reload: bool, now: Instant) {
-        if let Err(error) = self.profiles.check(&self.editor, now, reload) {
+        if let Err(error) = self.profiles.check(&self.profile, now, reload) {
             platform::settings_error(&error.to_string());
             #[cfg(feature = "diagnostics")]
             crate::bug_reports::event("settings_error", serde_json::json!(error.to_string()));
         }
-        if let Some(next) = self.editor.poll_settings(now) {
+        if let Some(next) = self.profile.poll_settings(now) {
             self.radar
-                .configure(&self.settings, &next, &self.config, reload);
+                .configure(&self.settings, &next, self.profile.path(), reload);
             if self.settings.atlas_revealer != next.atlas_revealer
                 || self.settings.language != next.language
             {

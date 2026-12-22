@@ -17,6 +17,7 @@ mod offsets;
 mod overlay;
 mod platform;
 mod poi;
+mod profiles;
 mod radar;
 mod radar_encounters;
 mod resources;
@@ -28,6 +29,7 @@ pub(crate) static GEOLOGICA: &[u8] = include_bytes!("../data/Geologica.ttf");
 
 #[cfg(feature = "diagnostics")]
 use game::Game;
+#[cfg(feature = "diagnostics")]
 use settings::Settings;
 use std::path::PathBuf;
 
@@ -94,11 +96,11 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         };
         Some(instance)
     };
-    let source = Settings::profile_source(&config)?;
-    let settings = Settings::from_source(&config, source.as_deref())?;
+    let profile = profiles::Store::open(config)?;
     platform::set_dpi_awareness();
     #[cfg(feature = "diagnostics")]
     if _diagnostic {
+        let settings = profile.current();
         let dump_tiles = args.iter().any(|arg| arg == "--tiles");
         if let Some(i) = args.iter().position(|a| a == "--atlas-replay") {
             return atlas_revealer::replay(
@@ -127,6 +129,6 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         return radar::probe(&game, session, bounds, &settings, dump_tiles);
     }
 
-    settings_window::launch(settings, config, source)?;
+    settings_window::launch(profile)?;
     Ok(())
 }

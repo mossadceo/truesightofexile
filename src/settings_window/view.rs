@@ -149,7 +149,7 @@ impl View {
     }
 
     pub(super) fn ritual_popup(editor: Editor, settings: &Settings) -> Self {
-        let path = editor.path().to_owned();
+        let path = editor.profile.path().to_owned();
         Self::create(editor, settings, path, true)
     }
 
@@ -267,8 +267,8 @@ impl View {
     }
 
     pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((settings, refresh)) = self.editor.take_reload() {
-            if refresh == super::Refresh::Ritual {
+        if let Some((settings, refresh)) = self.editor.profile.take_reload() {
+            if refresh == crate::profiles::Refresh::Ritual {
                 self.data["atlas_revealer"]["ritual_reward_filter"] =
                     json!(settings.atlas_revealer.ritual_reward_filter);
                 self.data["atlas_revealer"]["ritual_planner"] =
@@ -282,7 +282,7 @@ impl View {
             self.invalid_fields.clear();
             self.atlas_colors.clear();
             self.atlas_sliders.clear();
-            self.data = json!(settings);
+            self.data = json!(settings.as_ref());
             if self.data["styles"].get(&self.selected).is_none() {
                 self.selected = "boss".into();
             }
@@ -300,7 +300,10 @@ impl View {
     }
 
     fn reload_atlas(&mut self, settings: &Settings) {
-        self.atlas = settings.load_atlas(self.editor.path()).ok().flatten();
+        self.atlas = settings
+            .load_atlas(self.editor.profile.path())
+            .ok()
+            .flatten();
         self.sprites.clear();
         self.picker = None;
     }
@@ -328,7 +331,7 @@ impl View {
     fn commit_settings(&mut self, settings: Settings, cx: &mut Context<Self>) -> bool {
         self.confirm_preset_delete = false;
         let data = json!(settings);
-        let published = self.editor.publish(settings);
+        let published = self.editor.profile.publish(settings);
         if published {
             self.data = data;
             self.error = None;
@@ -605,7 +608,11 @@ impl View {
         };
         let editor = self.editor.clone();
         editor.set_preset_dialog(true);
-        let directory = editor.path().parent().unwrap_or(editor.path());
+        let directory = editor
+            .profile
+            .path()
+            .parent()
+            .unwrap_or(editor.profile.path());
         let prompt = cx.prompt_for_new_path(directory, Some("route-preset.json"));
         cx.spawn(async move |view, cx| {
             let result = prompt.await;
@@ -613,7 +620,12 @@ impl View {
             let _ = view.update(cx, |view, cx| {
                 let message = match result {
                     Ok(Ok(Some(path))) => {
-                        match super::export_preset(&path, editor.path(), &bytes, view.language()) {
+                        match crate::profiles::export_preset(
+                            &path,
+                            editor.profile.path(),
+                            &bytes,
+                            view.language(),
+                        ) {
                             Ok(()) => view
                                 .language()
                                 .text("Пресет экспортирован.", "Preset exported.")

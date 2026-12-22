@@ -46,10 +46,8 @@ impl View {
     }
 
     fn ritual_settings(&self) -> Settings {
-        if self.ritual_popup
-            && let Some(settings) = self.editor.ritual_profile()
-        {
-            return settings;
+        if self.ritual_popup {
+            return (*self.editor.profile.current()).clone();
         }
         self.current_settings()
     }
@@ -57,6 +55,7 @@ impl View {
     fn edit_ritual_filter(&mut self, filters: Vec<String>, cx: &mut Context<Self>) {
         if self.ritual_popup {
             self.editor
+                .profile
                 .change_ritual_settings(|settings| settings.ritual_reward_filter = filters);
             cx.notify();
         } else {

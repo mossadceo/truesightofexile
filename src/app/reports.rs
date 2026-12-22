@@ -1,7 +1,7 @@
 use super::*;
 use crate::{bug_reports, map_ui::View};
 use serde_json::json;
-use std::{sync::mpsc, time::Duration};
+use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 #[derive(Default)]
 pub(super) struct Reports {

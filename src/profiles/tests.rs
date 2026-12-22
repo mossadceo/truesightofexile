@@ -1,0 +1,269 @@
+use super::{ProfileWatch, Refresh, Store, save};
+use crate::settings::{Language, Settings};
+use std::time::{Duration, Instant};
+
+#[test]
+fn preset_export_cannot_replace_the_radar_profile() {
+    let directory = std::env::temp_dir();
+    let profile = directory.join(format!(
+        "TrueSightOfExile-Profile-{}.json",
+        std::process::id()
+    ));
+    let export = directory.join(format!(
+        "truesightofexile-profile-{}.json",
+        std::process::id()
+    ));
+    assert!(super::export_preset(&export, &profile, b"{}", Language::En).is_err());
+    assert!(
+        super::export_preset(
+            &profile.with_extension("hideouts.json"),
+            &profile,
+            b"{}",
+            Language::En
+        )
+        .is_err()
+    );
+    assert!(!export.exists());
+}
+
+fn store(path: std::path::PathBuf, source: Option<Vec<u8>>) -> Store {
+    Store::new(path, Settings::default(), source)
+}
+
+#[test]
+fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
+    let path = std::env::temp_dir().join(format!("tsoe-refresh-{}.json", std::process::id()));
+    let store = store(path.clone(), None);
+    std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
+    store.reload(false).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(!store.poll_settings(Instant::now()).unwrap().auto_connect);
+    store.change_ritual_settings(|s| s.ritual_planner = true);
+    let (profile, refresh) = store.take_reload().unwrap();
+    assert_eq!(refresh, Refresh::Full);
+    assert!(profile.atlas_revealer.ritual_planner && !profile.auto_connect);
+    assert!(
+        store
+            .poll_settings(Instant::now())
+            .unwrap()
+            .atlas_revealer
+            .ritual_planner
+    );
+    store.change_ritual_settings(|s| s.ritual_planner = false);
+    let (settings, refresh) = store.take_reload().unwrap();
+    assert_eq!(refresh, Refresh::Ritual);
+    assert!(!settings.atlas_revealer.ritual_planner);
+}
+#[test]
+fn settings_save_replaces_profile_and_preserves_other_fields() {
+    let path = std::env::temp_dir().join(format!(
+        "truesightofexile-settings-test-{}.json",
+        std::process::id()
+    ));
+    let mut profile = Settings::default();
+    let source = save(&path, &profile, None).unwrap();
+    profile.hide_hubs = false;
+    save(&path, &profile, Some(&source)).unwrap();
+    let updated = Settings::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(!updated.hide_hubs);
+    assert_eq!(updated.style("ritual").cell, Some([8, 40]));
+}
+
+fn wait_for_autosave(store: &Store) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store
+        .shared
+        .lock()
+        .unwrap()
+        .save_job
+        .as_ref()
+        .is_some_and(|write| !write.job.is_finished())
+    {
+        assert!(Instant::now() < deadline, "autosave did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    store.poll_settings(Instant::now());
+}
+
+#[test]
+fn completed_autosave_keeps_edits_made_while_writing() {
+    let store = store(Default::default(), None);
+    store.publish(Settings {
+        contour: false,
+        ..Settings::default()
+    });
+    let saved = {
+        let state = store.shared.lock().unwrap();
+        state.current.clone()
+    };
+    store.publish(Settings {
+        contour: true,
+        ..Settings::default()
+    });
+    let mut state = store.shared.lock().unwrap();
+    state
+        .apply_save(&saved, Ok(b"first save".to_vec()))
+        .unwrap();
+    assert_eq!(state.source.as_deref(), Some(b"first save".as_slice()));
+    assert!(state.current.contour && matches!(state.save, super::Save::After(_)));
+}
+
+#[test]
+fn replacement_preserves_a_late_external_edit() {
+    let dir = std::path::Path::new("target/diagnostics");
+    std::fs::create_dir_all(dir).unwrap();
+    let profile = dir.join(format!("late-profile-{}.json", std::process::id()));
+    let staged = profile.with_extension("tmp");
+    let backup = staged.with_extension("backup.json");
+    std::fs::write(&profile, b"external edit").unwrap();
+    std::fs::write(&staged, b"editor changes").unwrap();
+
+    let error = super::files::replace_checked(&profile, &staged, Some(b"expected"), Language::En)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(backup.file_name().unwrap().to_str().unwrap())
+    );
+    assert_eq!(std::fs::read(&profile).unwrap(), b"editor changes");
+    assert_eq!(std::fs::read(&backup).unwrap(), b"external edit");
+    std::fs::remove_file(profile).unwrap();
+    std::fs::remove_file(backup).unwrap();
+}
+
+#[test]
+fn failed_autosave_recovers_at_shutdown() {
+    let folder =
+        std::env::temp_dir().join(format!("truesightofexile-retry-{}", std::process::id()));
+    let path = folder.join("radar.json");
+    let store = store(path.clone(), None);
+    store.publish(Settings {
+        contour: false,
+        ..Settings::default()
+    });
+    store.poll_settings(Instant::now() + Duration::from_secs(1));
+    wait_for_autosave(&store);
+    assert!(store.status().contains("Ошибка сохранения"));
+    std::fs::create_dir(&folder).unwrap();
+    assert!(store.flush().is_none());
+    let saved = Settings::read(&path).unwrap();
+    if path.exists() {
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(folder).unwrap();
+    assert!(!saved.contour);
+}
+
+#[test]
+fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
+    let path = std::env::temp_dir().join(format!(
+        "truesightofexile-conflict-{}.json",
+        std::process::id()
+    ));
+    let source = save(&path, &Settings::default(), None).unwrap();
+    let store = store(path.clone(), Some(source.clone()));
+    assert!(store.publish(Settings {
+        contour: false,
+        ..Settings::default()
+    }));
+    let external = Settings {
+        hide_hubs: false,
+        ..Settings::default()
+    };
+    save(&path, &external, Some(&source)).unwrap();
+
+    let applied = store.poll_settings(Instant::now() + Duration::from_secs(1));
+    assert!(!applied.unwrap().contour);
+    wait_for_autosave(&store);
+    assert!(Settings::read(&path).unwrap().contour);
+    assert!(!Settings::read(&path).unwrap().hide_hubs);
+    assert!(!store.reload(false).unwrap());
+    store.poll_settings(Instant::now() + Duration::from_secs(10));
+    assert!(store.shared.lock().unwrap().save_job.is_none());
+    ProfileWatch::default()
+        .check(&store, Instant::now(), true)
+        .unwrap();
+    let reloaded = store.poll_settings(Instant::now()).unwrap();
+    assert!(store.poll_settings(Instant::now()).is_none());
+    assert!(!reloaded.hide_hubs);
+
+    let status = store.status();
+    let recovery = std::path::Path::new(
+        status
+            .strip_prefix("Копия несохранённых изменений: ")
+            .unwrap(),
+    );
+    assert!(!Settings::read(recovery).unwrap().contour);
+    std::fs::remove_file(recovery).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn settings_reach_radar_before_autosave() {
+    let path = std::env::temp_dir().join(format!(
+        "truesightofexile-live-gpui-{}.json",
+        std::process::id()
+    ));
+    let store = store(path.clone(), None);
+    let settings = Settings {
+        contour: false,
+        ..Settings::default()
+    };
+    store.publish(settings);
+    let now = Instant::now();
+    let published = store.poll_settings(now);
+    assert!(!published.unwrap().contour);
+    assert!(!path.exists());
+    store.poll_settings(now + Duration::from_secs(1));
+    wait_for_autosave(&store);
+    assert!(!Settings::read(&path).unwrap().contour);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn editor_and_runtime_share_the_same_revision_and_shutdown_seals_it() {
+    let path = std::env::temp_dir().join(format!("tsoe-final-profile-{}.json", std::process::id()));
+    let store = Store::open(path.clone()).unwrap();
+    let first = store.current();
+    let mut next = (*first).clone();
+    next.auto_connect = !first.auto_connect;
+    assert!(store.publish(next));
+    let applied = store.poll_settings(Instant::now()).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&applied, &store.current()));
+    assert_ne!(applied.auto_connect, first.auto_connect);
+    assert!(store.flush().is_none());
+    assert!(!store.publish(first));
+    assert_eq!(
+        Settings::read(&path).unwrap().auto_connect,
+        applied.auto_connect
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn repeated_edits_during_a_conflict_recover_the_latest_version_on_exit() {
+    let path = std::env::temp_dir().join(format!("tsoe-exit-conflict-{}.json", std::process::id()));
+    let store = Store::open(path.clone()).unwrap();
+    let mut local = Settings {
+        language: Language::En,
+        ..Settings::default()
+    };
+    store.publish(local.clone());
+    std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
+    store.poll_settings(Instant::now() + Duration::from_secs(2));
+    wait_for_autosave(&store);
+    let status = store.status();
+    assert!(status.contains("Save failed"));
+    local.uniform_icon_size = 101;
+    store.publish(local);
+    store.poll_settings(Instant::now() + Duration::from_secs(5));
+    assert!(store.shared.lock().unwrap().save_job.is_none());
+    assert_eq!(status, store.status());
+    let message = store.flush().unwrap();
+    let recovery = std::path::Path::new(message.split_once("Recovery copy: ").unwrap().1);
+    assert_eq!(Settings::read(recovery).unwrap().uniform_icon_size, 101);
+    assert_eq!(std::fs::read(&path).unwrap(), br#"{"auto_connect":false}"#);
+    std::fs::remove_file(recovery).unwrap();
+    std::fs::remove_file(path).unwrap();
+}

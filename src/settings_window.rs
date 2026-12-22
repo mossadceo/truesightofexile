@@ -2,6 +2,7 @@ use crate::{
     atlas_revealer::ritual::Selection,
     connection::ConnectionStatus,
     platform::wide,
+    profiles::Store,
     settings::{Language, Settings},
 };
 use gpui_kit::{
@@ -11,16 +12,15 @@ use gpui_kit::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     io, mem,
-    os::windows::ffi::{OsStrExt, OsStringExt},
+    os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     ptr,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
-    Storage::FileSystem::{MoveFileExW, ReplaceFileW},
     System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::*,
 };
@@ -143,51 +143,8 @@ impl Drop for Instance {
 #[derive(Clone)]
 pub struct Editor {
     hwnd: usize,
-    path: Arc<PathBuf>,
+    profile: Store,
     shared: Arc<Mutex<State>>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Refresh {
-    Full,
-    Ritual,
-}
-
-#[derive(Default)]
-pub struct ProfileWatch {
-    last: Option<Instant>,
-    job: Option<std::thread::JoinHandle<()>>,
-}
-
-impl ProfileWatch {
-    pub fn check(
-        &mut self,
-        editor: &Editor,
-        now: Instant,
-        force: bool,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        if force {
-            self.last = Some(now);
-            editor.reload(true)?;
-        } else if self
-            .last
-            .is_none_or(|last| now - last >= Duration::from_millis(500))
-            && self.job.as_ref().is_none_or(|job| job.is_finished())
-        {
-            self.last = Some(now);
-            let editor = editor.clone();
-            self.job = Some(std::thread::spawn(move || {
-                if let Err(_error) = editor.reload(false) {
-                    #[cfg(feature = "diagnostics")]
-                    crate::bug_reports::event(
-                        "settings_error",
-                        serde_json::json!(_error.to_string()),
-                    );
-                }
-            }));
-        }
-        Ok(())
-    }
 }
 
 struct State {
@@ -198,19 +155,11 @@ struct State {
     report_open: bool,
     #[cfg(feature = "diagnostics")]
     report_error: Option<String>,
-    language: Language,
     preset_dialog: bool,
     capturing_hotkey: bool,
     connection_status: ConnectionStatus,
     radar_hidden: bool,
     radar_in_hub: bool,
-    profile_status: String,
-    pending: Option<Settings>,
-    reloaded: Option<Refresh>,
-    dirty: Option<(Option<Instant>, Arc<Settings>)>,
-    save_job: Option<(Arc<Settings>, std::thread::JoinHandle<io::Result<Vec<u8>>>)>,
-    closing: bool,
-    source: Option<Vec<u8>>,
     unavailable_hotkey: Option<String>,
     overlay_game: usize,
     desktop: Option<(i32, i32)>,
@@ -218,12 +167,12 @@ struct State {
     ritual: Selection,
     ritual_toggles: Vec<Vec<[i32; 2]>>,
     display_error: bool,
-    current: Option<Settings>,
     ritual_hwnd: usize,
     ritual_anchor: Option<crate::display::Bounds>,
 }
 
-pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io::Result<()> {
+pub fn launch(profile: Store) -> io::Result<()> {
+    let settings = profile.current();
     gpui_kit::application()
         .with_assets(SettingsAssets)
         .run(move |cx| {
@@ -306,7 +255,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                 }
                 let editor = Editor {
                     hwnd: native.hwnd.get() as usize,
-                    path: Arc::new(path.clone()),
+                    profile: profile.clone(),
                     shared: Arc::new(Mutex::new(State {
                         expedition: Default::default(),
                         #[cfg(feature = "diagnostics")]
@@ -315,21 +264,11 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                         report_open: false,
                         #[cfg(feature = "diagnostics")]
                         report_error: None,
-                        language: lang,
                         preset_dialog: false,
                         capturing_hotkey: false,
                         connection_status: ConnectionStatus::default(),
                         radar_hidden: false,
                         radar_in_hub: false,
-                        profile_status: lang
-                            .text("Автосохранение включено", "Autosave enabled")
-                            .into(),
-                        pending: None,
-                        reloaded: None,
-                        dirty: None,
-                        save_job: None,
-                        closing: false,
-                        source,
                         unavailable_hotkey: None,
                         overlay_game: 0,
                         desktop: None,
@@ -337,7 +276,6 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                         ritual: Default::default(),
                         ritual_toggles: Vec::new(),
                         display_error: false,
-                        current: Some(settings.clone()),
                         ritual_hwnd: 0,
                         ritual_anchor: None,
                     })),
@@ -348,11 +286,12 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                     false
                 });
                 let worker = editor.clone();
-                let view = cx.new(|_| View::new(editor.clone(), &settings, path.clone()));
+                let view =
+                    cx.new(|_| View::new(editor.clone(), &settings, profile.path().to_owned()));
                 let (done, finished) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let result = crate::app::run(settings, path, worker.clone());
-                    let message = [result.err().map(|error| error.to_string()), worker.flush()]
+                    let result = crate::app::run(profile.clone(), worker);
+                    let message = [result.err().map(|error| error.to_string()), profile.flush()]
                         .into_iter()
                         .flatten()
                         .collect::<Vec<_>>()
@@ -362,7 +301,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                 let view_poll = view.clone();
                 window
                     .spawn(cx, async move |cx| {
-                        let mut revision = 0;
+                        let mut revision = (0, 0);
                         let mut ritual_window = None;
                         loop {
                             cx.background_executor()
@@ -379,7 +318,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                                     break;
                                 }
                                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                    let lang = editor.shared.lock().unwrap().language;
+                                    let lang = editor.profile.current().language;
                                     let _ = cx.update(|_, cx| {
                                         crate::platform::settings_error(lang.text(
                                             "Работа радара прервалась.",
@@ -391,7 +330,8 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                                 }
                                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                             }
-                            let next = editor.shared.lock().unwrap().revision;
+                            let ui_revision = editor.shared.lock().unwrap().revision;
+                            let next = (ui_revision, editor.profile.revision());
                             if next != revision {
                                 revision = next;
                                 if cx
@@ -426,16 +366,12 @@ impl Editor {
     }
 
     fn update_ritual_window(&self, opened: &mut Option<AnyWindowHandle>, cx: &mut App) {
-        let (show, anchor, settings) = {
-            let shared = self.shared.lock().unwrap();
+        let settings = self.profile.current();
+        let (show, anchor) = {
+            let state = self.shared.lock().unwrap();
             (
-                shared.ritual.planner.is_some()
-                    && shared
-                        .current
-                        .as_ref()
-                        .is_some_and(|settings| settings.atlas_revealer.ritual_planner),
-                shared.ritual_anchor,
-                opened.is_none().then(|| shared.current.clone()).flatten(),
+                state.ritual.planner.is_some() && settings.atlas_revealer.ritual_planner,
+                state.ritual_anchor,
             )
         };
         if !show {
@@ -449,9 +385,6 @@ impl Editor {
             let _ = window.update(cx, |_, window, _| window.refresh());
             return;
         }
-        let Some(settings) = settings else {
-            return;
-        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -490,33 +423,15 @@ impl Editor {
             }
             let close = editor.clone();
             window.on_window_should_close(cx, move |_, _| {
-                close.change_ritual_settings(|settings| settings.ritual_planner = false);
+                close
+                    .profile
+                    .change_ritual_settings(|settings| settings.ritual_planner = false);
                 false
             });
             cx.new(|_| View::ritual_popup(editor.clone(), &settings))
         }) {
             *opened = Some(window);
         }
-    }
-
-    fn ritual_profile(&self) -> Option<Settings> {
-        self.shared.lock().unwrap().current.clone()
-    }
-
-    fn change_ritual_settings(
-        &self,
-        change: impl FnOnce(&mut crate::atlas_revealer::settings::AtlasSettings),
-    ) {
-        let mut shared = self.shared.lock().unwrap();
-        if shared.closing {
-            return;
-        }
-        let Some(mut settings) = shared.current.clone() else {
-            return;
-        };
-        change(&mut settings.atlas_revealer);
-        shared.reloaded.get_or_insert(Refresh::Ritual);
-        stage_settings(&mut shared, settings);
     }
 
     pub fn ritual_focused(&self) -> bool {
@@ -593,170 +508,6 @@ impl Editor {
     fn hwnd(&self) -> HWND {
         self.hwnd as HWND
     }
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-    fn take_reload(&self) -> Option<(Settings, Refresh)> {
-        let mut state = self.shared.lock().unwrap();
-        let refresh = state.reloaded.take()?;
-        Some((state.current.clone()?, refresh))
-    }
-    pub fn publish(&self, settings: Settings) -> bool {
-        let mut state = self.shared.lock().unwrap();
-        if state.closing || state.reloaded.is_some() {
-            return false;
-        }
-        stage_settings(&mut state, settings);
-        true
-    }
-
-    pub fn poll_settings(&self, now: Instant) -> Option<Settings> {
-        let mut state = self.shared.lock().unwrap();
-
-        if state
-            .save_job
-            .as_ref()
-            .is_some_and(|(_, job)| job.is_finished())
-        {
-            let (settings, job) = state.save_job.take().unwrap();
-            let message = match apply_save(&mut state, &settings, join_save(job)) {
-                Ok(()) if state.dirty.is_some() => state.profile_status.clone(),
-                Ok(()) => state
-                    .language
-                    .text("Изменения сохранены", "Changes saved")
-                    .into(),
-                Err(error) => {
-                    if error.kind() == io::ErrorKind::AlreadyExists
-                        && let Some((due, _)) = &mut state.dirty
-                    {
-                        *due = None;
-                    }
-                    format!(
-                        "{}: {error}",
-                        state.language.text("Ошибка сохранения", "Save failed")
-                    )
-                }
-            };
-            if state.profile_status != message {
-                state.profile_status = message;
-                state.revision += 1;
-            }
-        }
-        if state.save_job.is_none()
-            && let Some((due, settings)) = &mut state.dirty
-            && due.is_some_and(|time| now >= time)
-        {
-            *due = Some(now + Duration::from_secs(1));
-            let settings = Arc::clone(settings);
-            let snapshot = Arc::clone(&settings);
-            let path = Arc::clone(&self.path);
-            let expected = state.source.clone();
-            let job = std::thread::spawn(move || save(&path, &snapshot, expected.as_deref()));
-            state.save_job = Some((settings, job));
-        }
-        state.pending.take()
-    }
-
-    fn flush(&self) -> Option<String> {
-        let job = {
-            let mut state = self.shared.lock().unwrap();
-            state.closing = true;
-            state.save_job.take()
-        };
-        if let Some((settings, job)) = job {
-            let result = join_save(job);
-            let mut state = self.shared.lock().unwrap();
-            let _ = apply_save(&mut state, &settings, result);
-        }
-        let (settings, expected, lang) = {
-            let state = self.shared.lock().unwrap();
-            let (_, settings) = state.dirty.as_ref()?;
-            (Arc::clone(settings), state.source.clone(), state.language)
-        };
-        let error = save(self.path(), &settings, expected.as_deref()).err()?;
-        let failed = lang.text("Ошибка сохранения", "Save failed");
-        Some(match recovery_copy(&settings) {
-            Ok(path) => format!(
-                "{failed}: {error}\n{}: {}",
-                lang.text("Копия изменений", "Recovery copy"),
-                path.display()
-            ),
-            Err(recovery) => {
-                format!(
-                    "{failed}: {error}\n{}: {recovery}",
-                    lang.text(
-                        "Не удалось сохранить копию",
-                        "Could not save a recovery copy"
-                    )
-                )
-            }
-        })
-    }
-
-    fn reload(&self, force: bool) -> Result<bool, Box<dyn std::error::Error>> {
-        let state = self.shared.lock().unwrap();
-        if state.save_job.is_some() {
-            if force {
-                return Err(state
-                    .language
-                    .text(
-                        "Дождитесь завершения сохранения и повторите загрузку.",
-                        "Wait for the current save to finish, then reload again.",
-                    )
-                    .into());
-            }
-            return Ok(false);
-        }
-        if state.dirty.is_some() && !force {
-            return Ok(false);
-        }
-        let revision = state.revision;
-        let expected = state.source.clone();
-        drop(state);
-        let source = Settings::profile_source(self.path())?;
-        if source == expected && !force {
-            return Ok(false);
-        }
-        let settings = Settings::from_source(self.path(), source.as_deref())?;
-        let mut state = self.shared.lock().unwrap();
-        if state.revision != revision
-            || state.source != expected
-            || state.closing
-            || state.save_job.is_some()
-        {
-            if force {
-                return Err(state
-                    .language
-                    .text(
-                        "Настройки изменились. Повторите загрузку.",
-                        "Settings changed. Retry reload.",
-                    )
-                    .into());
-            }
-            return Ok(false);
-        }
-        let lang = settings.language;
-        state.language = lang;
-        state.profile_status = if let Some((_, dirty)) = &state.dirty {
-            let path = recovery_copy(dirty)?;
-            format!(
-                "{}: {}",
-                lang.text("Копия несохранённых изменений", "Copy of unsaved changes"),
-                path.display()
-            )
-        } else {
-            lang.text("Настройки прочитаны", "Settings reloaded").into()
-        };
-        state.source = source;
-        state.pending = Some(settings.clone());
-
-        state.dirty = None;
-        state.reloaded = Some(Refresh::Full);
-        state.current = Some(settings);
-        state.revision += 1;
-        Ok(true)
-    }
-
     pub fn hotkey_available(&self, hotkey: &str) -> bool {
         self.shared.lock().unwrap().unavailable_hotkey.as_deref() != Some(hotkey)
     }
@@ -779,17 +530,20 @@ impl Editor {
     }
 
     pub fn presentation(&self) -> (ConnectionStatus, String) {
-        let s = self.shared.lock().unwrap();
-        (
-            s.connection_status,
-            if s.display_error {
-                s.language
-                    .text("Восстановление оверлея…", "Restoring overlay…")
-                    .into()
-            } else {
-                s.profile_status.clone()
-            },
-        )
+        let (connection, failed) = {
+            let state = self.shared.lock().unwrap();
+            (state.connection_status, state.display_error)
+        };
+        let status = if failed {
+            self.profile
+                .current()
+                .language
+                .text("Восстановление оверлея…", "Restoring overlay…")
+                .into()
+        } else {
+            self.profile.status()
+        };
+        (connection, status)
     }
 
     pub fn toggle_radar(&self) {
@@ -941,42 +695,6 @@ impl Editor {
     }
 }
 
-fn join_save(job: std::thread::JoinHandle<io::Result<Vec<u8>>>) -> io::Result<Vec<u8>> {
-    job.join()
-        .map_err(|_| io::Error::other("Profile save worker stopped unexpectedly"))?
-}
-
-fn apply_save(
-    state: &mut State,
-    settings: &Arc<Settings>,
-    result: io::Result<Vec<u8>>,
-) -> io::Result<()> {
-    state.source = Some(result?);
-    if state
-        .dirty
-        .as_ref()
-        .is_some_and(|(_, current)| Arc::ptr_eq(current, settings))
-    {
-        state.dirty = None;
-    }
-    Ok(())
-}
-
-fn stage_settings(state: &mut State, settings: Settings) {
-    state.pending = Some(settings.clone());
-    state.current = Some(settings.clone());
-    state.language = settings.language;
-    state.dirty = Some((
-        Some(Instant::now() + Duration::from_millis(180)),
-        Arc::new(settings),
-    ));
-    state.profile_status = state
-        .language
-        .text("Изменения применены", "Changes applied")
-        .into();
-    state.revision += 1;
-}
-
 fn icon_name(key: &str, lang: Language) -> String {
     match key {
         "normal" => "Normal Monster",
@@ -1055,275 +773,9 @@ fn fit_axis(desired: i32, size: i32, start: i32, end: i32) -> i32 {
     desired.clamp(start, (end - size).max(start))
 }
 
-fn save(path: &Path, profile: &Settings, expected: Option<&[u8]>) -> io::Result<Vec<u8>> {
-    let conflict = profile.language.text(
-        "Файл изменён на диске. Перечитайте настройки через меню в трее.",
-        "The profile changed on disk. Reload settings from the tray menu.",
-    );
-    let mut bytes = serde_json::to_vec_pretty(profile)?;
-    bytes.push(b'\n');
-    write_checked(path, &bytes, expected, conflict, profile.language)?;
-    Ok(bytes)
-}
-
-pub(crate) fn write_checked(
-    path: &Path,
-    bytes: &[u8],
-    expected: Option<&[u8]>,
-    conflict: &str,
-    lang: Language,
-) -> io::Result<()> {
-    use std::{fs::OpenOptions, io::Write};
-    let check_source = || {
-        if Settings::profile_source(path)?.as_deref() != expected {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, conflict));
-        }
-        Ok(())
-    };
-    check_source()?;
-    let time = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp = path.with_extension(format!("{}-{time}.tmp", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let result = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        check_source()?;
-        replace_checked(path, &temp, expected, lang)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temp);
-    }
-    result
-}
-
-fn replace_checked(
-    path: &Path,
-    temp: &Path,
-    expected: Option<&[u8]>,
-    lang: Language,
-) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .canonicalize()?;
-    let path = parent.join(
-        path.file_name()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
-    );
-    let temp = parent.join(
-        temp.file_name()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
-    );
-    let path_wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    let temp_wide: Vec<_> = temp.as_os_str().encode_wide().chain([0]).collect();
-    let Some(expected) = expected else {
-        return if unsafe { MoveFileExW(temp_wide.as_ptr(), path_wide.as_ptr(), 0) } != 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        };
-    };
-    // Keep the displaced bytes if another editor writes after the final check.
-    let backup = temp.with_extension("backup.json");
-    let backup_wide: Vec<_> = backup.as_os_str().encode_wide().chain([0]).collect();
-    if unsafe {
-        ReplaceFileW(
-            path_wide.as_ptr(),
-            temp_wide.as_ptr(),
-            backup_wide.as_ptr(),
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    } == 0
-    {
-        let error = io::Error::last_os_error();
-        return Err(io::Error::other(format!("{error} ({})", backup.display())));
-    }
-    if std::fs::read(&backup).is_ok_and(|displaced| displaced == expected) {
-        let _ = std::fs::remove_file(backup);
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!(
-                "{} {}",
-                lang.text(
-                    "Внешние изменения сохранены в копии:",
-                    "External changes were preserved in:"
-                ),
-                backup.display()
-            ),
-        ))
-    }
-}
-
-fn export_preset(path: &Path, profile: &Path, bytes: &[u8], lang: Language) -> io::Result<()> {
-    let journal = profile.with_extension("hideouts.json");
-    for profile in [profile, journal.as_path()] {
-        let same_name =
-            path.file_name()
-                .zip(profile.file_name())
-                .is_some_and(|(name, profile_name)| {
-                    name.to_string_lossy().to_lowercase()
-                        == profile_name.to_string_lossy().to_lowercase()
-                });
-        let same_directory =
-            path.parent()
-                .zip(profile.parent())
-                .is_some_and(|(parent, profile_parent)| {
-                    parent.canonicalize().ok().is_some_and(|parent| {
-                        profile_parent
-                            .canonicalize()
-                            .is_ok_and(|profile_parent| parent == profile_parent)
-                    })
-                });
-        if path == profile
-            || same_name && same_directory
-            || path
-                .canonicalize()
-                .ok()
-                .is_some_and(|path| profile.canonicalize().is_ok_and(|profile| profile == path))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                lang.text(
-                    "Выберите файл вне профиля и журнала радара.",
-                    "Choose a file other than the radar profile or journal.",
-                ),
-            ));
-        }
-    }
-    let expected = Settings::profile_source(path)?;
-    write_checked(
-        path,
-        bytes,
-        expected.as_deref(),
-        lang.text(
-            "Файл экспорта изменился. Выберите путь снова.",
-            "The export file changed. Choose the path again.",
-        ),
-        lang,
-    )
-}
-
-fn recovery_copy(profile: &Settings) -> io::Result<PathBuf> {
-    let time = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "truesightofexile-unsaved-{}-{time}.json",
-        std::process::id(),
-    ));
-    save(&path, profile, None)?;
-    Ok(path)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Editor, Language, Settings, State, fit_axis, icon_matches, save};
-    use super::{ProfileWatch, Refresh};
-    use std::{
-        sync::{Arc, Mutex},
-        time::{Duration, Instant},
-    };
-
-    #[test]
-    fn preset_export_cannot_replace_the_radar_profile() {
-        let directory = std::env::temp_dir();
-        let profile = directory.join(format!(
-            "TrueSightOfExile-Profile-{}.json",
-            std::process::id()
-        ));
-        let export = directory.join(format!(
-            "truesightofexile-profile-{}.json",
-            std::process::id()
-        ));
-        assert!(super::export_preset(&export, &profile, b"{}", Language::En).is_err());
-        assert!(
-            super::export_preset(
-                &profile.with_extension("hideouts.json"),
-                &profile,
-                b"{}",
-                Language::En
-            )
-            .is_err()
-        );
-        assert!(!export.exists());
-    }
-
-    fn editor(path: std::path::PathBuf, source: Option<Vec<u8>>) -> Editor {
-        Editor {
-            hwnd: 0,
-            path: Arc::new(path),
-            shared: Arc::new(Mutex::new(State {
-                expedition: Default::default(),
-                #[cfg(feature = "diagnostics")]
-                report: None,
-                #[cfg(feature = "diagnostics")]
-                report_open: false,
-                #[cfg(feature = "diagnostics")]
-                report_error: None,
-                language: Language::Ru,
-                preset_dialog: false,
-                capturing_hotkey: false,
-                connection_status: Default::default(),
-                radar_hidden: false,
-                radar_in_hub: false,
-                profile_status: String::new(),
-                pending: None,
-                reloaded: None,
-                dirty: None,
-                save_job: None,
-                closing: false,
-                source,
-                unavailable_hotkey: None,
-                overlay_game: 0,
-                desktop: None,
-                revision: 0,
-                ritual: Default::default(),
-                ritual_toggles: Vec::new(),
-                display_error: false,
-                current: None,
-                ritual_hwnd: 0,
-                ritual_anchor: None,
-            })),
-        }
-    }
-
-    #[test]
-    fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
-        let path = std::env::temp_dir().join(format!("tsoe-refresh-{}.json", std::process::id()));
-        let editor = editor(path.clone(), None);
-        std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
-        editor.reload(false).unwrap();
-        std::fs::remove_file(path).unwrap();
-        assert!(!editor.poll_settings(Instant::now()).unwrap().auto_connect);
-        editor.change_ritual_settings(|s| s.ritual_planner = true);
-        let (profile, refresh) = editor.take_reload().unwrap();
-        assert_eq!(refresh, Refresh::Full);
-        assert!(profile.atlas_revealer.ritual_planner && !profile.auto_connect);
-        assert!(
-            editor
-                .poll_settings(Instant::now())
-                .unwrap()
-                .atlas_revealer
-                .ritual_planner
-        );
-        editor.change_ritual_settings(|s| s.ritual_planner = false);
-        let (settings, refresh) = editor.take_reload().unwrap();
-        assert_eq!(refresh, Refresh::Ritual);
-        assert!(!settings.atlas_revealer.ritual_planner);
-    }
+    use super::{fit_axis, icon_matches};
     #[test]
     fn icon_search_matches_russian_english_and_internal_names() {
         assert!(icon_matches("boss_arena", "arena"));
@@ -1342,173 +794,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_save_replaces_profile_and_preserves_other_fields() {
-        let path = std::env::temp_dir().join(format!(
-            "truesightofexile-settings-test-{}.json",
-            std::process::id()
-        ));
-        let mut profile = Settings::default();
-        let source = save(&path, &profile, None).unwrap();
-        profile.hide_hubs = false;
-        save(&path, &profile, Some(&source)).unwrap();
-        let updated = Settings::read(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
-        assert!(!updated.hide_hubs);
-        assert_eq!(updated.style("ritual").cell, Some([8, 40]));
-    }
-
-    #[test]
     fn overlay_placement_respects_the_work_area() {
         assert_eq!(fit_axis(780, 640, 0, 1050), 410);
         assert_eq!(fit_axis(-50, 640, 0, 1050), 0);
         assert_eq!(fit_axis(10, 640, 0, 600), 0);
-    }
-    fn wait_for_autosave(editor: &Editor) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while editor
-            .shared
-            .lock()
-            .unwrap()
-            .save_job
-            .as_ref()
-            .is_some_and(|(_, job)| !job.is_finished())
-        {
-            assert!(Instant::now() < deadline, "autosave did not finish");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        editor.poll_settings(Instant::now());
-    }
-
-    #[test]
-    fn completed_autosave_keeps_edits_made_while_writing() {
-        let editor = editor(Default::default(), None);
-        editor.publish(Settings {
-            contour: false,
-            ..Settings::default()
-        });
-        let saved = {
-            let state = editor.shared.lock().unwrap();
-            std::sync::Arc::clone(&state.dirty.as_ref().unwrap().1)
-        };
-        editor.publish(Settings {
-            contour: true,
-            ..Settings::default()
-        });
-        let mut state = editor.shared.lock().unwrap();
-        super::apply_save(&mut state, &saved, Ok(b"first save".to_vec())).unwrap();
-        assert_eq!(state.source.as_deref(), Some(b"first save".as_slice()));
-        assert!(state.dirty.as_ref().unwrap().1.contour);
-    }
-
-    #[test]
-    fn replacement_preserves_a_late_external_edit() {
-        let dir = std::path::Path::new("target/diagnostics");
-        std::fs::create_dir_all(dir).unwrap();
-        let profile = dir.join(format!("late-profile-{}.json", std::process::id()));
-        let staged = profile.with_extension("tmp");
-        let backup = staged.with_extension("backup.json");
-        std::fs::write(&profile, b"external edit").unwrap();
-        std::fs::write(&staged, b"editor changes").unwrap();
-
-        let error =
-            super::replace_checked(&profile, &staged, Some(b"expected"), Language::En).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(backup.file_name().unwrap().to_str().unwrap())
-        );
-        assert_eq!(std::fs::read(&profile).unwrap(), b"editor changes");
-        assert_eq!(std::fs::read(&backup).unwrap(), b"external edit");
-        std::fs::remove_file(profile).unwrap();
-        std::fs::remove_file(backup).unwrap();
-    }
-
-    #[test]
-    fn failed_autosave_recovers_at_shutdown() {
-        let folder =
-            std::env::temp_dir().join(format!("truesightofexile-retry-{}", std::process::id()));
-        let path = folder.join("radar.json");
-        let editor = editor(path.clone(), None);
-        editor.publish(Settings {
-            contour: false,
-            ..Settings::default()
-        });
-        editor.poll_settings(Instant::now() + Duration::from_secs(1));
-        wait_for_autosave(&editor);
-        assert!(editor.presentation().1.contains("Ошибка сохранения"));
-        std::fs::create_dir(&folder).unwrap();
-        assert!(editor.flush().is_none());
-        let saved = Settings::read(&path).unwrap();
-        if path.exists() {
-            std::fs::remove_file(path).unwrap();
-        }
-        std::fs::remove_dir(folder).unwrap();
-        assert!(!saved.contour);
-    }
-
-    #[test]
-    fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
-        let path = std::env::temp_dir().join(format!(
-            "truesightofexile-conflict-{}.json",
-            std::process::id()
-        ));
-        let source = save(&path, &Settings::default(), None).unwrap();
-        let editor = editor(path.clone(), Some(source.clone()));
-        assert!(editor.publish(Settings {
-            contour: false,
-            ..Settings::default()
-        }));
-        let external = Settings {
-            hide_hubs: false,
-            ..Settings::default()
-        };
-        save(&path, &external, Some(&source)).unwrap();
-
-        let applied = editor.poll_settings(Instant::now() + Duration::from_secs(1));
-        assert!(!applied.unwrap().contour);
-        wait_for_autosave(&editor);
-        assert!(Settings::read(&path).unwrap().contour);
-        assert!(!Settings::read(&path).unwrap().hide_hubs);
-        assert!(!editor.reload(false).unwrap());
-        editor.poll_settings(Instant::now() + Duration::from_secs(10));
-        assert!(editor.shared.lock().unwrap().save_job.is_none());
-        ProfileWatch::default()
-            .check(&editor, Instant::now(), true)
-            .unwrap();
-        let reloaded = editor.poll_settings(Instant::now()).unwrap();
-        assert!(editor.poll_settings(Instant::now()).is_none());
-        assert!(!reloaded.hide_hubs);
-
-        let status = editor.presentation().1;
-        let recovery = std::path::Path::new(
-            status
-                .strip_prefix("Копия несохранённых изменений: ")
-                .unwrap(),
-        );
-        assert!(!Settings::read(recovery).unwrap().contour);
-        std::fs::remove_file(recovery).unwrap();
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn settings_reach_radar_before_autosave() {
-        let path = std::env::temp_dir().join(format!(
-            "truesightofexile-live-gpui-{}.json",
-            std::process::id()
-        ));
-        let editor = editor(path.clone(), None);
-        let settings = Settings {
-            contour: false,
-            ..Settings::default()
-        };
-        editor.publish(settings);
-        let now = Instant::now();
-        let published = editor.poll_settings(now);
-        assert!(!published.unwrap().contour);
-        assert!(!path.exists());
-        editor.poll_settings(now + Duration::from_secs(1));
-        wait_for_autosave(&editor);
-        assert!(!Settings::read(&path).unwrap().contour);
-        std::fs::remove_file(path).unwrap();
     }
 }
