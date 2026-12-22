@@ -320,11 +320,11 @@ fn switching_league_preserves_radar_but_a_path_change_cancels_the_batch() {
     let mut next = settings.clone();
     next.expedition.enabled = !settings.expedition.enabled;
     next.expedition.league = crate::expedition::League::Hc;
-    radar.configure(&settings, &next, Path::new("unused"), false);
+    radar.configure(&settings, &next, None);
     assert!(!radar.dirty);
     assert!(radar.world.scene.as_ref().unwrap().job.is_some());
     next.routes.smooth = !settings.routes.smooth;
-    radar.configure(&settings, &next, Path::new("unused"), false);
+    radar.configure(&settings, &next, None);
     assert!(radar.dirty);
     assert!(
         send.send(RouteBatch {

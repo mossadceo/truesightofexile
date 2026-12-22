@@ -14,7 +14,7 @@ use crate::{
     game::{Game, WorldSession},
     overlay::{Actions, Overlay},
     platform::{self, ClientWindow},
-    profiles::{ProfileWatch, Store},
+    profiles::{Active, ProfileWatch, Store},
     radar::Radar,
     settings::{Language, Settings},
     settings_window::Editor,
@@ -42,12 +42,12 @@ struct Runtime {
 }
 
 pub fn run(profile: Store, editor: Editor) -> io::Result<()> {
-    let settings = profile.current();
+    let Active { settings, icons } = profile.active();
     let overlay = Overlay::new(profile.path())?;
     let tray = (settings.language, false);
     overlay.set_tray_presentation(tray.0, tray.1);
     let mut app = Runtime {
-        radar: Radar::new(&settings, profile.path()),
+        radar: Radar::new(icons),
         settings,
         profile,
         editor,
@@ -100,9 +100,12 @@ impl Runtime {
             #[cfg(feature = "diagnostics")]
             crate::bug_reports::event("settings_error", serde_json::json!(error.to_string()));
         }
-        if let Some(next) = self.profile.poll_settings(now) {
-            self.radar
-                .configure(&self.settings, &next, self.profile.path(), reload);
+        if let Some(Active {
+            settings: next,
+            icons,
+        }) = self.profile.poll_settings(now)
+        {
+            self.radar.configure(&self.settings, &next, icons);
             if self.settings.atlas_revealer != next.atlas_revealer
                 || self.settings.language != next.language
             {

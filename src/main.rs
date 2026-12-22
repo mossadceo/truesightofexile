@@ -1,7 +1,6 @@
 #![windows_subsystem = "windows"]
 
 mod app;
-mod atlas;
 mod atlas_revealer;
 mod branding;
 #[cfg(feature = "diagnostics")]
@@ -10,6 +9,7 @@ mod connection;
 mod display;
 mod expedition;
 mod game;
+mod icons;
 mod map_ui;
 mod memory;
 mod navigation;
@@ -96,11 +96,10 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         };
         Some(instance)
     };
-    let profile = profiles::Store::open(config)?;
     platform::set_dpi_awareness();
     #[cfg(feature = "diagnostics")]
     if _diagnostic {
-        let settings = profile.current();
+        let settings = Settings::read(&config)?;
         let dump_tiles = args.iter().any(|arg| arg == "--tiles");
         if let Some(i) = args.iter().position(|a| a == "--atlas-replay") {
             return atlas_revealer::replay(
@@ -129,6 +128,6 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         return radar::probe(&game, session, bounds, &settings, dump_tiles);
     }
 
-    settings_window::launch(profile)?;
+    settings_window::launch(profiles::Store::open(config)?)?;
     Ok(())
 }

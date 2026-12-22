@@ -17,16 +17,16 @@ use windows_sys::Win32::{
 #[cfg(feature = "diagnostics")]
 use crate::platform::visible_game_bounds;
 use crate::radar::Frame;
-#[cfg(test)]
-use crate::{atlas::Atlas, game::Point, settings::Settings};
 use crate::{
-    atlas::blend,
     display::Bounds,
     game::{Kind, Position},
+    icons::blend,
     map_ui::View,
     platform::{game_bounds, parse_hotkey, settings_shortcut_allowed, wide},
     settings::Language,
 };
+#[cfg(test)]
+use crate::{game::Point, icons::IconSheet, settings::Settings};
 #[cfg(any(test, feature = "diagnostics"))]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_SHIFT, VK_F1};
 
@@ -1437,7 +1437,7 @@ mod tests {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&vec![255; 64 * 64 * 4]).unwrap();
         writer.finish().unwrap();
-        let atlas = Atlas::read(&path).unwrap();
+        let atlas = IconSheet::read(&path).unwrap();
         std::fs::remove_file(path).unwrap();
 
         let mut settings = Settings::default();

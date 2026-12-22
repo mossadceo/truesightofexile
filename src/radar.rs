@@ -1,9 +1,9 @@
 //! Owns the terrain scene, per-area memory, point scans and route jobs.
 //! The application only decides when Radar may run and where to display the frame.
 use crate::{
-    atlas::{self, Atlas},
     display::Bounds,
     game::{self, Area, Game, Grid, Kind, Point, Position, ScanOptions, Session, WorldSession},
+    icons::IconSheet,
     map_ui::View,
     navigation::{self, RouteSearch},
     offsets,
@@ -11,7 +11,6 @@ use crate::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::Path,
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
@@ -38,7 +37,7 @@ pub struct Update<'a> {
 }
 
 pub struct Radar {
-    icons: Option<Atlas>,
+    icons: Option<Arc<IconSheet>>,
     world: World,
     dirty: bool,
 }
@@ -81,9 +80,9 @@ fn routes_changed(old: &Settings, next: &Settings) -> bool {
 }
 
 impl Radar {
-    pub fn new(settings: &Settings, config: &Path) -> Self {
+    pub fn new(icons: Option<Arc<IconSheet>>) -> Self {
         Self {
-            icons: load_atlas(settings, config),
+            icons,
             world: World::default(),
             dirty: true,
         }
@@ -94,9 +93,14 @@ impl Radar {
         self.dirty = true;
     }
 
-    pub fn configure(&mut self, old: &Settings, next: &Settings, config: &Path, reload: bool) {
-        if reload || old.atlas != next.atlas {
-            self.icons = load_atlas(next, config);
+    pub fn configure(&mut self, old: &Settings, next: &Settings, icons: Option<Arc<IconSheet>>) {
+        let changed = match (&self.icons, &icons) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        };
+        if changed {
+            self.icons = icons;
             self.dirty = true;
         }
         let world = &mut self.world;
@@ -244,7 +248,7 @@ impl Radar {
                     &[]
                 },
                 selected: scene.selected,
-                atlas: self.icons.as_ref(),
+                atlas: self.icons.as_deref(),
                 settings,
                 reached_sockets: &memory.runestones,
                 reached: &memory.reached,
@@ -304,7 +308,7 @@ pub struct Frame<'a> {
     pub points: &'a [Point],
     pub routes: &'a [Route],
     pub selected: Option<usize>,
-    pub atlas: Option<&'a Atlas>,
+    pub atlas: Option<&'a IconSheet>,
     pub settings: &'a Settings,
     pub reached_sockets: &'a std::collections::HashSet<usize>,
     pub reached: &'a std::collections::HashSet<usize>,
@@ -325,20 +329,6 @@ fn radar_center(player: Position, companion: Option<&Point>, enabled: bool) -> P
         x: (player.x + other.position.x) / 2.0,
         y: (player.y + other.position.y) / 2.0,
         z: (player.z + other.position.z) / 2.0,
-    }
-}
-
-fn load_atlas(settings: &Settings, config: &std::path::Path) -> Option<atlas::Atlas> {
-    match settings.load_atlas(config) {
-        Ok(atlas) => atlas,
-        Err(_error) => {
-            #[cfg(feature = "diagnostics")]
-            eprintln!(
-                "Icon atlas {}: {_error}. Using map markers.",
-                settings.atlas_path(config).display()
-            );
-            None
-        }
     }
 }
 

@@ -21,9 +21,10 @@ use super::{
     RAISED, SECONDARY_INK, icon_matches, icon_name,
 };
 use crate::{
-    atlas::Atlas,
     branding::HEADER_LOGO,
     connection::ConnectionStatus,
+    icons::IconSheet,
+    profiles::Active,
     settings::{Language, Settings, Style},
 };
 
@@ -47,7 +48,7 @@ pub struct View {
     picker: Option<usize>,
     picker_focus: Option<FocusHandle>,
     picker_opener: Option<FocusHandle>,
-    atlas: Option<Atlas>,
+    atlas: Option<Arc<IconSheet>>,
     sprites: BTreeMap<[u8; 2], Arc<Image>>,
     error: Option<String>,
     hotkey_focus: Option<FocusHandle>,
@@ -114,12 +115,10 @@ impl View {
     }
 
     fn create(editor: Editor, ritual_popup: bool) -> Self {
-        let settings = editor.profile.current();
-        let atlas = if ritual_popup {
-            None
-        } else {
-            settings.load_atlas(editor.profile.path()).ok().flatten()
-        };
+        let Active {
+            settings,
+            icons: atlas,
+        } = editor.profile.active();
         Self {
             editor,
             header_logo: Arc::new(Image::from_bytes(ImageFormat::Png, HEADER_LOGO.to_vec())),
@@ -270,7 +269,7 @@ impl View {
     }
 
     pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((settings, refresh)) = self.editor.profile.take_reload() {
+        if let Some((Active { settings, icons }, refresh)) = self.editor.profile.take_reload() {
             if refresh == crate::profiles::Refresh::Ritual {
                 self.settings = settings;
                 cx.notify();
@@ -293,19 +292,12 @@ impl View {
                     input.update(cx, |input, cx| input.set_value(text, window, cx));
                 }
             }
-            self.reload_atlas(&settings);
+            self.atlas = icons;
+            self.sprites.clear();
+            self.picker = None;
             self.error = None;
         }
         cx.notify();
-    }
-
-    fn reload_atlas(&mut self, settings: &Settings) {
-        self.atlas = settings
-            .load_atlas(self.editor.profile.path())
-            .ok()
-            .flatten();
-        self.sprites.clear();
-        self.picker = None;
     }
 
     fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {

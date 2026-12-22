@@ -13,7 +13,7 @@ pub fn verify() -> std::io::Result<()> {
         ),
         (
             "radar-icons.png",
-            crate::atlas::BUNDLED_ATLAS,
+            crate::icons::BUNDLED_ATLAS,
             "2a24d3b35c72e6637fbc424bbdc70a14c25143208b45e7c60b3fa2042f5624df",
         ),
         (

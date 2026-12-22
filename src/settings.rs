@@ -182,7 +182,7 @@ impl Settings {
         Self::from_profile(input).map_err(|error| format!("{}: {error}", path.display()).into())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "diagnostics"))]
     pub fn read(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         Self::from_source(path, Self::profile_source(path)?.as_deref())
     }
@@ -276,27 +276,6 @@ impl Settings {
             self.uniform_icon_size
         } else {
             style.size
-        }
-    }
-
-    pub fn atlas_path(&self, config: &Path) -> std::path::PathBuf {
-        let path = config.with_file_name(&self.atlas);
-        if path.is_file() || self.atlas != "radar-icons.png" {
-            return path;
-        }
-        std::env::current_exe().map_or(path, |exe| exe.with_file_name("radar-icons.png"))
-    }
-
-    pub fn load_atlas(
-        &self,
-        config: &Path,
-    ) -> Result<Option<crate::atlas::Atlas>, Box<dyn std::error::Error>> {
-        if self.atlas.is_empty() {
-            return Ok(None);
-        }
-        match crate::atlas::Atlas::read(&self.atlas_path(config)) {
-            Err(_) if self.atlas == "radar-icons.png" => crate::atlas::Atlas::bundled().map(Some),
-            result => result.map(Some),
         }
     }
 }

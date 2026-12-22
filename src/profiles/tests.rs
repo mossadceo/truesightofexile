@@ -27,7 +27,7 @@ fn preset_export_cannot_replace_the_radar_profile() {
 }
 
 fn store(path: std::path::PathBuf, source: Option<Vec<u8>>) -> Store {
-    Store::new(path, Settings::default(), source)
+    Store::new(path, Settings::default(), source, None)
 }
 
 #[test]
@@ -37,20 +37,29 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
     std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
     store.reload(false).unwrap();
     std::fs::remove_file(path).unwrap();
-    assert!(!store.poll_settings(Instant::now()).unwrap().auto_connect);
+    assert!(
+        !store
+            .poll_settings(Instant::now())
+            .unwrap()
+            .settings
+            .auto_connect
+    );
     store.change_ritual_settings(|s| s.ritual_planner = true);
-    let (profile, refresh) = store.take_reload().unwrap();
+    let (active, refresh) = store.take_reload().unwrap();
+    let profile = active.settings;
     assert_eq!(refresh, Refresh::Full);
     assert!(profile.atlas_revealer.ritual_planner && !profile.auto_connect);
     assert!(
         store
             .poll_settings(Instant::now())
             .unwrap()
+            .settings
             .atlas_revealer
             .ritual_planner
     );
     store.change_ritual_settings(|s| s.ritual_planner = false);
-    let (settings, refresh) = store.take_reload().unwrap();
+    let (active, refresh) = store.take_reload().unwrap();
+    let settings = active.settings;
     assert_eq!(refresh, Refresh::Ritual);
     assert!(!settings.atlas_revealer.ritual_planner);
 }
@@ -174,7 +183,7 @@ fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
     save(&path, &external, Some(&source)).unwrap();
 
     let applied = store.poll_settings(Instant::now() + Duration::from_secs(1));
-    assert!(!applied.unwrap().contour);
+    assert!(!applied.unwrap().settings.contour);
     wait_for_autosave(&store);
     assert!(Settings::read(&path).unwrap().contour);
     assert!(!Settings::read(&path).unwrap().hide_hubs);
@@ -186,7 +195,7 @@ fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
         .unwrap();
     let reloaded = store.poll_settings(Instant::now()).unwrap();
     assert!(store.poll_settings(Instant::now()).is_none());
-    assert!(!reloaded.hide_hubs);
+    assert!(!reloaded.settings.hide_hubs);
 
     let status = store.status();
     let recovery = std::path::Path::new(
@@ -213,7 +222,7 @@ fn settings_reach_radar_before_autosave() {
     store.publish(settings);
     let now = Instant::now();
     let published = store.poll_settings(now);
-    assert!(!published.unwrap().contour);
+    assert!(!published.unwrap().settings.contour);
     assert!(!path.exists());
     store.poll_settings(now + Duration::from_secs(1));
     wait_for_autosave(&store);
@@ -229,7 +238,7 @@ fn editor_and_runtime_share_the_same_revision_and_shutdown_seals_it() {
     let mut next = (*first).clone();
     next.auto_connect = !first.auto_connect;
     assert!(store.publish(next));
-    let applied = store.poll_settings(Instant::now()).unwrap();
+    let applied = store.poll_settings(Instant::now()).unwrap().settings;
     assert!(std::sync::Arc::ptr_eq(&applied, &store.current()));
     assert_ne!(applied.auto_connect, first.auto_connect);
     assert!(store.flush().is_none());
@@ -265,5 +274,69 @@ fn repeated_edits_during_a_conflict_recover_the_latest_version_on_exit() {
     assert_eq!(Settings::read(recovery).unwrap().uniform_icon_size, 101);
     assert_eq!(std::fs::read(&path).unwrap(), br#"{"auto_connect":false}"#);
     std::fs::remove_file(recovery).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn editor_and_radar_share_custom_icons_and_tray_reload_replaces_both_together() {
+    let dir = std::env::temp_dir().join(format!("tsoe-sheet-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let config = dir.join("radar.json");
+    let file = dir.join("user.png");
+    let write_png = |color: [u8; 4]| {
+        let mut encoder = png::Encoder::new(std::fs::File::create(&file).unwrap(), 64, 64);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&color.repeat(64 * 64))
+            .unwrap();
+    };
+    let old = [12, 51, 100, 255];
+    let new = [44, 28, 2, 123];
+    write_png(old);
+    std::fs::write(&config, br#"{"atlas":"user.png","auto_connect":false}"#).unwrap();
+    let store = Store::open(config.clone()).unwrap();
+    let first = store.active().icons.unwrap();
+    assert_eq!(first.sample([0, 0], 0, 0), old);
+    write_png(new);
+    assert!(!store.reload(false).unwrap());
+    assert!(store.reload(true).unwrap());
+    let gui = store.take_reload().unwrap().0.icons.unwrap();
+    let radar = store.poll_settings(Instant::now()).unwrap().icons.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&gui, &radar));
+    assert_eq!(radar.sample([0, 0], 0, 0), new);
+    assert_eq!(first.sample([0, 0], 0, 0), old);
+    std::fs::write(
+        &config,
+        br#"{"atlas":"user.png","language":"en","auto_connect":false}"#,
+    )
+    .unwrap();
+    assert!(store.reload(false).unwrap());
+    assert!(std::sync::Arc::ptr_eq(&store.active().icons.unwrap(), &gui));
+    std::fs::remove_file(file).unwrap();
+    store.reload(true).unwrap();
+    assert!(store.active().icons.is_none());
+    std::fs::remove_file(config).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn malformed_or_newer_files_never_replace_the_last_usable_revision() {
+    let path = std::env::temp_dir().join(format!("tsoe-schema-{}.json", std::process::id()));
+    let store = store(path.clone(), None);
+    let initial = store.current();
+    for invalid in [
+        r#"{"schema_version":3}"#,
+        r#"{"unknown":{"future":true}}"#,
+        "{",
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(store.reload(false).is_err());
+        assert!(std::sync::Arc::ptr_eq(&initial, &store.current()));
+        assert!(store.poll_settings(Instant::now()).is_none());
+        assert!(store.take_reload().is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    }
     std::fs::remove_file(path).unwrap();
 }

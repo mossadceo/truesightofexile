@@ -5,7 +5,7 @@ mod files;
 #[cfg(test)]
 mod tests;
 
-use crate::settings::Settings;
+use crate::{icons::IconSheet, settings::Settings};
 pub(crate) use files::export_preset;
 use files::{recovery_copy, save};
 use std::{
@@ -65,7 +65,14 @@ impl ProfileWatch {
     }
 }
 
+/// A single publication keeps the icon sheet paired with the right settings.
+pub struct Active {
+    pub settings: Arc<Settings>,
+    pub icons: Option<Arc<IconSheet>>,
+}
+
 struct State {
+    icons: Option<Arc<IconSheet>>,
     current: Arc<Settings>,
     source: Option<Arc<[u8]>>,
     revision: u64,
@@ -89,6 +96,13 @@ struct Write {
 }
 
 impl State {
+    fn active(&self) -> Active {
+        Active {
+            settings: self.current.clone(),
+            icons: self.icons.clone(),
+        }
+    }
+
     fn stage(&mut self, settings: Arc<Settings>) {
         // Keep the conflict and its recovery instructions through further edits.
         if !matches!(self.save, Save::Conflict) {
@@ -138,14 +152,21 @@ impl Store {
     pub fn open(path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         let source = Settings::profile_source(&path)?;
         let settings = Settings::from_source(&path, source.as_deref())?;
-        Ok(Self::new(path, settings, source))
+        let icons = IconSheet::load(&path, &settings.atlas);
+        Ok(Self::new(path, settings, source, icons))
     }
 
-    fn new(path: PathBuf, settings: Settings, source: Option<Vec<u8>>) -> Self {
+    fn new(
+        path: PathBuf,
+        settings: Settings,
+        source: Option<Vec<u8>>,
+        icons: Option<Arc<IconSheet>>,
+    ) -> Self {
         let lang = settings.language;
         Self {
             path: Arc::new(path),
             shared: Arc::new(Mutex::new(State {
+                icons,
                 current: Arc::new(settings),
                 source: source.map(Into::into),
                 revision: 0,
@@ -159,6 +180,10 @@ impl Store {
                 closing: false,
             })),
         }
+    }
+
+    pub fn active(&self) -> Active {
+        self.shared.lock().unwrap().active()
     }
 
     pub fn current(&self) -> Arc<Settings> {
@@ -177,10 +202,10 @@ impl Store {
         &self.path
     }
 
-    pub fn take_reload(&self) -> Option<(Arc<Settings>, Refresh)> {
+    pub fn take_reload(&self) -> Option<(Active, Refresh)> {
         let mut state = self.shared.lock().unwrap();
         let refresh = state.reloaded.take()?;
-        Some((state.current.clone(), refresh))
+        Some((state.active(), refresh))
     }
 
     pub fn publish(&self, settings: impl Into<Arc<Settings>>) -> bool {
@@ -188,7 +213,18 @@ impl Store {
         if state.closing || state.reloaded.is_some() {
             return false;
         }
-        state.stage(settings.into());
+        let settings = settings.into();
+        if settings.atlas != state.current.atlas {
+            let previous = state.current.clone();
+            drop(state);
+            let icons = IconSheet::load(&self.path, &settings.atlas);
+            state = self.shared.lock().unwrap();
+            if state.closing || !Arc::ptr_eq(&previous, &state.current) {
+                return false;
+            }
+            state.icons = icons;
+        }
+        state.stage(settings);
         true
     }
 
@@ -206,7 +242,7 @@ impl Store {
         state.stage(Arc::new(settings));
     }
 
-    pub fn poll_settings(&self, now: Instant) -> Option<Arc<Settings>> {
+    pub fn poll_settings(&self, now: Instant) -> Option<Active> {
         let mut state = self.shared.lock().unwrap();
         if state
             .save_job
@@ -228,7 +264,7 @@ impl Store {
             let job = std::thread::spawn(move || save(&path, &snapshot, expected.as_deref()));
             state.save_job = Some(Write { settings, job });
         }
-        std::mem::take(&mut state.pending).then(|| state.current.clone())
+        std::mem::take(&mut state.pending).then(|| state.active())
     }
 
     pub fn flush(&self) -> Option<String> {
@@ -292,6 +328,7 @@ impl Store {
             return Ok(false);
         }
         let revision = state.revision;
+        let current = state.active();
         let expected = state.source.clone();
         drop(state);
         let source: Option<Arc<[u8]>> = Settings::profile_source(self.path())?.map(Into::into);
@@ -299,6 +336,11 @@ impl Store {
             return Ok(false);
         }
         let settings = Settings::from_source(self.path(), source.as_deref())?;
+        let icons = if force || current.settings.atlas != settings.atlas {
+            IconSheet::load(self.path(), &settings.atlas)
+        } else {
+            current.icons
+        };
         let mut state = self.shared.lock().unwrap();
         if state.revision != revision
             || state.source != expected
@@ -333,6 +375,7 @@ impl Store {
 
         state.save = Save::Clean;
         state.reloaded = Some(Refresh::Full);
+        state.icons = icons;
         state.current = Arc::new(settings);
         state.revision += 1;
         Ok(true)
