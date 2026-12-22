@@ -80,78 +80,6 @@ pub struct Actions {
     pub run_mark: bool,
 }
 
-#[derive(Default)]
-pub enum Presented {
-    #[default]
-    Hidden,
-    Radar(Bounds, Position, View, Option<usize>),
-    Atlas(Bounds, crate::display::Frame),
-    Prices,
-}
-
-impl Presented {
-    pub fn hide(&mut self, overlay: &Overlay, scene: &mut crate::atlas_revealer::Scene) {
-        self.clear(scene);
-        overlay.hide();
-    }
-
-    fn clear(&mut self, scene: &mut crate::atlas_revealer::Scene) {
-        scene.invalidate_picture();
-        *self = Self::Hidden;
-    }
-
-    pub fn prices(&mut self, changed: bool) -> bool {
-        let redraw = changed || !matches!(self, Self::Prices);
-        *self = Self::Prices;
-        redraw
-    }
-
-    pub fn atlas(
-        &mut self,
-        bounds: Bounds,
-        update: crate::atlas_revealer::FrameUpdate,
-    ) -> Option<&crate::display::Frame> {
-        let crate::atlas_revealer::FrameUpdate::Draw(next) = update else {
-            return None;
-        };
-        if matches!(self, Self::Atlas(old, frame) if *old == bounds && *frame == next) {
-            return None;
-        }
-        *self = Self::Atlas(bounds, next);
-        match self {
-            Self::Atlas(_, frame) => Some(frame),
-            _ => unreachable!(),
-        }
-    }
-
-    pub fn radar(&mut self, bounds: Bounds, frame: &Frame<'_>, changed: bool) -> bool {
-        if !changed
-            && matches!(self, Self::Radar(b,p,v,s) if (*b,*p,*v,*s) == (bounds,frame.player,frame.view,frame.selected))
-        {
-            return false;
-        }
-        *self = Self::Radar(bounds, frame.player, frame.view, frame.selected);
-        true
-    }
-
-    #[cfg(feature = "diagnostics")]
-    pub fn atlas_frame(&self) -> Option<&crate::display::Frame> {
-        if let Self::Atlas(_, frame) = self {
-            Some(frame)
-        } else {
-            None
-        }
-    }
-
-    pub fn radar_view(&self) -> Option<View> {
-        if let Self::Radar(_, _, view, _) = self {
-            Some(*view)
-        } else {
-            None
-        }
-    }
-}
-
 impl Overlay {
     pub fn set_tray_presentation(&self, language: Language, radar_paused: bool) {
         let flags = isize::from(language == Language::En) * TRAY_ENGLISH
@@ -363,6 +291,16 @@ impl Overlay {
     pub fn hide(&self) {
         self.hide_contour();
         unsafe { ShowWindow(self.window, SW_HIDE) };
+    }
+
+    pub fn discard_surfaces(&mut self) {
+        self.hide();
+        self.surface = None;
+        self.contour_layer = None;
+        #[cfg(feature = "diagnostics")]
+        {
+            self.dynamic_bounds = None;
+        }
     }
 
     fn hide_contour(&self) {
@@ -1333,30 +1271,6 @@ fn content_rect(pixels: &[u8], width: usize, height: usize, gdi: bool) -> RECT {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn identical_atlas_redraws_once_after_prices_or_focus_loss() {
-        let mut shown = Presented::default();
-        let mut scene = crate::atlas_revealer::Scene::default();
-        let bounds = Bounds {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        };
-        let draw = || crate::atlas_revealer::FrameUpdate::Draw(Default::default());
-        assert!(shown.atlas(bounds, draw()).is_some());
-        assert!(shown.atlas(bounds, draw()).is_none());
-        assert!(shown.prices(false));
-        assert!(!shown.prices(false));
-        assert!(shown.prices(true));
-        shown.clear(&mut scene);
-        assert!(shown.atlas(bounds, draw()).is_some());
-        assert!(shown.atlas(bounds, draw()).is_none());
-        shown.clear(&mut scene);
-        assert!(shown.atlas(bounds, draw()).is_some());
-        assert!(shown.atlas(bounds, draw()).is_none());
-    }
 
     #[cfg(feature = "diagnostics")]
     #[test]

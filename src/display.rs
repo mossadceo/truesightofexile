@@ -70,3 +70,8 @@ pub enum Mark {
 pub struct Frame {
     pub marks: Vec<Mark>,
 }
+
+pub enum FrameUpdate {
+    Draw(Frame),
+    Unchanged,
+}

@@ -68,7 +68,10 @@ impl View {
         let settings = self.ritual_settings();
         let lang = settings.language;
         let settings = settings.atlas_revealer;
-        let (planner, selected) = self.editor.ritual();
+        let ritual::Selection {
+            planner,
+            paths: selected,
+        } = self.editor.ritual();
         let filters = &settings.ritual_reward_filter;
         let filter_label = if filters.is_empty() {
             lang.text("Фильтр наград", "Reward filter").to_owned()

@@ -8,9 +8,9 @@ use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPo
 
 use crate::{
     display::Bounds,
+    display::FrameUpdate,
     game::{Game, WorldSession},
     settings::Language,
-    settings_window::Editor,
 };
 
 use super::{
@@ -41,18 +41,13 @@ pub struct Scene {
     cache: Option<Cache>,
     history: SearchHistory,
     ritual: Option<Live>,
-    planner: Option<Arc<Planner>>,
+    selection: ritual::Selection,
     last_ritual: Option<Instant>,
     preview: Option<(Grid, BTreeMap<Grid, [Option<usize>; 2]>)>,
     picture: Option<Picture>,
     map_starts: (Option<WorldSession>, BTreeSet<Grid>),
     snapshot_job: Option<SnapshotJob>,
     last_request: Option<(WorldSession, Panel, Instant)>,
-}
-
-pub enum FrameUpdate {
-    Draw(Frame),
-    Unchanged,
 }
 
 #[derive(PartialEq)]
@@ -251,7 +246,7 @@ impl Scene {
             "edges": cache.snapshot.edges.len(),
 
             "projected": self.picture.as_ref().map(|picture| picture.anchors.iter().flatten().count()),
-            "ritual_paths": self.planner.as_ref().map(|planner| planner.paths.len()),
+            "ritual_paths": self.selection.planner.as_ref().map(|planner| planner.paths.len()),
             "sample": cache.snapshot.nodes.iter().filter(|node| !node.id.is_empty()).take(128).map(|node| json!({
                 "grid": node.grid, "id": node.id, "name": node.name, "state": format!("{:?}", node.state),
                 "badges": node.badges, "labels": node.content_labels,
@@ -260,15 +255,8 @@ impl Scene {
         }))
     }
 
-    pub fn world_session(
-        &mut self,
-        game: &Game,
-        enabled: bool,
-        now: Instant,
-    ) -> Option<WorldSession> {
-        let session = enabled.then(|| game.world()).flatten();
+    pub fn observe(&mut self, game: &Game, session: Option<WorldSession>, now: Instant) {
         self.observe_world(now, session.is_some(), || game.world_unallocated());
-        session
     }
 
     fn observe_world(&mut self, now: Instant, present: bool, unallocated: impl FnOnce() -> bool) {
@@ -318,7 +306,6 @@ impl Scene {
         game: &Arc<Game>,
         session: WorldSession,
         now: Instant,
-        editor: &Editor,
     ) -> Option<Panel> {
         let Some(panel) = Panel::find(game, session) else {
             #[cfg(feature = "diagnostics")]
@@ -334,7 +321,6 @@ impl Scene {
             .is_none_or(|cache| cache.panel.address != panel.address || cache.session != session)
         {
             self.reset_ritual();
-            editor.set_ritual(None);
         }
 
         if self
@@ -425,13 +411,12 @@ impl Scene {
         settings: &AtlasSettings,
         lang: Language,
         now: Instant,
-        editor: &Editor,
     ) -> Option<FrameUpdate> {
         if !settings.enabled {
             self.clear();
             return None;
         }
-        let panel = self.refresh_snapshot(game, session, now, editor)?;
+        let panel = self.refresh_snapshot(game, session, now)?;
         let Some(cache) = self
             .cache
             .as_mut()
@@ -507,6 +492,7 @@ impl Scene {
 
         self.picture = Some(picture);
         if ritual_active {
+            let mut replan = self.selection.planner.is_none();
             if self
                 .last_ritual
                 .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(150))
@@ -516,19 +502,19 @@ impl Scene {
                 if updated != self.ritual {
                     self.ritual = updated;
                     self.preview = None;
-                    self.planner = None;
+                    replan = true;
                 }
             }
-            if settings.ritual_planner && self.planner.is_none() {
-                self.planner = Some(Arc::new(
+            if settings.ritual_planner && replan {
+                self.selection.replace(Some(Arc::new(
                     self.ritual
                         .as_ref()
                         .map_or_else(Planner::default, |live| live.plan(&cache.snapshot.nodes)),
-                ));
+                )));
             } else if !settings.ritual_planner {
-                self.planner = None;
+                self.selection.replace(None);
             }
-            editor.set_ritual(self.planner.clone());
+
             if let Some(live) = &self.ritual {
                 let hover = cursor
                     .filter(|_| settings.predict_ritual)
@@ -557,21 +543,28 @@ impl Scene {
                     bounds,
                     settings,
                     self.preview.as_ref().map(|(_, preview)| preview),
-                    self.planner.as_deref(),
-                    &editor.ritual().1,
+                    self.selection.planner.as_deref(),
+                    &self.selection.paths,
                     &mut frame.marks,
                 );
             }
         } else {
             self.reset_ritual();
-            editor.set_ritual(None);
         }
         game.is_current(session).then_some(FrameUpdate::Draw(frame))
     }
 
-    fn reset_ritual(&mut self) {
+    pub fn selection(&self) -> &ritual::Selection {
+        &self.selection
+    }
+
+    pub fn toggle_path(&mut self, path: &[Grid]) {
+        self.selection.toggle(path);
+    }
+
+    pub fn reset_ritual(&mut self) {
         self.ritual = None;
-        self.planner = None;
+        self.selection.replace(None);
         self.last_ritual = None;
         self.preview = None;
     }

@@ -1,3 +1,5 @@
+mod selection;
+pub use selection::Selection;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::{

@@ -1,5 +1,5 @@
 use crate::{
-    atlas_revealer::ritual::Planner,
+    atlas_revealer::ritual::Selection,
     connection::ConnectionStatus,
     platform::wide,
     settings::{Language, Settings},
@@ -10,7 +10,6 @@ use gpui_kit::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
-    collections::BTreeMap,
     io, mem,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
@@ -216,9 +215,9 @@ struct State {
     overlay_game: usize,
     desktop: Option<(i32, i32)>,
     revision: u64,
-    ritual: Option<Arc<Planner>>,
-
-    ritual_paths: BTreeMap<Vec<[i32; 2]>, usize>,
+    ritual: Selection,
+    ritual_toggles: Vec<Vec<[i32; 2]>>,
+    display_error: bool,
     current: Option<Settings>,
     ritual_hwnd: usize,
     ritual_anchor: Option<crate::display::Bounds>,
@@ -335,9 +334,9 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                         overlay_game: 0,
                         desktop: None,
                         revision: 0,
-                        ritual: None,
-
-                        ritual_paths: BTreeMap::new(),
+                        ritual: Default::default(),
+                        ritual_toggles: Vec::new(),
+                        display_error: false,
                         current: Some(settings.clone()),
                         ritual_hwnd: 0,
                         ritual_anchor: None,
@@ -352,7 +351,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                 let view = cx.new(|_| View::new(editor.clone(), &settings, path.clone()));
                 let (done, finished) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let result = crate::run_radar(settings, path, worker.clone());
+                    let result = crate::app::run(settings, path, worker.clone());
                     let message = [result.err().map(|error| error.to_string()), worker.flush()]
                         .into_iter()
                         .flatten()
@@ -430,7 +429,7 @@ impl Editor {
         let (show, anchor, settings) = {
             let shared = self.shared.lock().unwrap();
             (
-                shared.ritual.is_some()
+                shared.ritual.planner.is_some()
                     && shared
                         .current
                         .as_ref()
@@ -538,46 +537,39 @@ impl Editor {
         self.shared.lock().unwrap().ritual_anchor = Some(bounds);
     }
 
-    pub fn set_ritual(&self, planner: Option<Arc<Planner>>) {
-        let mut shared = self.shared.lock().unwrap();
-        if (shared.ritual.is_none() && planner.is_none())
-            || matches!((&shared.ritual, &planner), (Some(old), Some(new)) if Arc::ptr_eq(old, new))
-        {
-            return;
-        }
-        let old = std::mem::take(&mut shared.ritual_paths);
-        if let Some(new) = &planner {
-            for chain in &new.paths {
-                if let Some((_, &color)) = old.iter().find(|(path, _)| path.ends_with(&chain.grid))
-                {
-                    shared.ritual_paths.insert(chain.grid.clone(), color);
-                }
+    pub fn set_ritual(&self, selection: &Selection) {
+        let mut state = self.shared.lock().unwrap();
+        if !state.ritual.same_as(selection) {
+            state.ritual = selection.clone();
+            if selection.planner.is_none() {
+                state.ritual_toggles.clear();
             }
+            state.revision += 1;
         }
-        shared.ritual = planner;
-        shared.revision += 1;
     }
 
-    pub fn ritual(&self) -> (Option<Arc<Planner>>, BTreeMap<Vec<[i32; 2]>, usize>) {
-        let shared = self.shared.lock().unwrap();
-        (shared.ritual.clone(), shared.ritual_paths.clone())
+    fn ritual(&self) -> Selection {
+        self.shared.lock().unwrap().ritual.clone()
     }
 
-    pub fn toggle_ritual_path(&self, path: &[[i32; 2]]) {
-        let mut shared = self.shared.lock().unwrap();
-        if shared.ritual_paths.remove(path).is_none()
-            && shared
-                .ritual
-                .as_ref()
-                .is_some_and(|planner| planner.paths.iter().any(|chain| chain.grid == path))
-        {
-            let count = crate::atlas_revealer::ritual::COLORS.len();
-            let color = (0..count)
-                .find(|color| !shared.ritual_paths.values().any(|used| used == color))
-                .unwrap_or_else(|| shared.ritual_paths.len() % count);
-            shared.ritual_paths.insert(path.to_vec(), color);
+    fn toggle_ritual_path(&self, path: &[[i32; 2]]) {
+        self.shared
+            .lock()
+            .unwrap()
+            .ritual_toggles
+            .push(path.to_vec());
+    }
+
+    pub fn take_ritual_toggles(&self) -> Vec<Vec<[i32; 2]>> {
+        std::mem::take(&mut self.shared.lock().unwrap().ritual_toggles)
+    }
+
+    pub fn set_display_error(&self, failed: bool) {
+        let mut state = self.shared.lock().unwrap();
+        if state.display_error != failed {
+            state.display_error = failed;
+            state.revision += 1;
         }
-        shared.revision += 1;
     }
 
     pub fn preset_dialog_active(&self) -> bool {
@@ -788,7 +780,16 @@ impl Editor {
 
     pub fn presentation(&self) -> (ConnectionStatus, String) {
         let s = self.shared.lock().unwrap();
-        (s.connection_status, s.profile_status.clone())
+        (
+            s.connection_status,
+            if s.display_error {
+                s.language
+                    .text("Восстановление оверлея…", "Restoring overlay…")
+                    .into()
+            } else {
+                s.profile_status.clone()
+            },
+        )
     }
 
     pub fn toggle_radar(&self) {
@@ -1289,9 +1290,9 @@ mod tests {
                 overlay_game: 0,
                 desktop: None,
                 revision: 0,
-                ritual: None,
-
-                ritual_paths: Default::default(),
+                ritual: Default::default(),
+                ritual_toggles: Vec::new(),
+                display_error: false,
                 current: None,
                 ritual_hwnd: 0,
                 ritual_anchor: None,
@@ -1338,33 +1339,6 @@ mod tests {
             assert!(icon_matches(key, key));
         }
         assert!(!icon_matches("checkpoint", "exit"));
-    }
-
-    #[test]
-    fn ritual_selection_follows_the_remaining_chain_and_clears_on_exit() {
-        use crate::atlas_revealer::ritual::{Chain, Planner};
-
-        let editor = editor(std::path::PathBuf::from("radar.json"), None);
-        let path = [[1, 1], [2, 2], [3, 3]];
-        let planner = |path: &[[i32; 2]]| {
-            Arc::new(Planner {
-                ready: true,
-                paths: vec![Chain {
-                    grid: path.to_vec(),
-                    label: String::new(),
-                    rewards: vec![[None, None]; path.len() - 1],
-                }],
-                ..Planner::default()
-            })
-        };
-        editor.set_ritual(Some(planner(&path)));
-        editor.toggle_ritual_path(&path);
-        let initial_color = editor.ritual().1[path.as_slice()];
-        editor.set_ritual(Some(planner(&path[1..])));
-        assert_eq!(editor.ritual().1.get(&path[1..]), Some(&initial_color));
-        assert!(!editor.ritual().1.contains_key(path.as_slice()));
-        editor.set_ritual(None);
-        assert!(editor.ritual().1.is_empty());
     }
 
     #[test]

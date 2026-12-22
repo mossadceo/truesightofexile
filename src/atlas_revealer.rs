@@ -20,7 +20,6 @@ mod scene;
 pub mod settings;
 
 use crate::display::{Frame, Glyph, Mark, Screen};
-pub use scene::FrameUpdate;
 pub use scene::Scene;
 
 #[cfg(feature = "diagnostics")]
