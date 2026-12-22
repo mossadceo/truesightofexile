@@ -829,7 +829,9 @@ impl Cache {
         prepared.searching = filtered || !query.is_empty();
         let category_targets: Vec<_> = settings.groups.iter().map(group_targets).collect();
         for (index, (node, tags)) in self.snapshot.nodes.iter().zip(&self.content).enumerate() {
-            if filtered && settings.biome_filter.get(node.biome as usize) != Some(&true) {
+            let recruit = settings.show_recruits && node.id == super::recruits::OUTPOST;
+            if !recruit && filtered && settings.biome_filter.get(node.biome as usize) != Some(&true)
+            {
                 continue;
             }
             let linked = self.routes.links.get(&node.grid).map_or(0, Vec::len);
@@ -851,6 +853,21 @@ impl Cache {
                 .map(|tag| tag.name.clone())
                 .collect();
             search_content.extend(node.content_labels.iter().cloned());
+            let recruit_label;
+            let name = if recruit {
+                let Some(i) = node.recruit_row.and_then(super::recruits::troop) else {
+                    continue;
+                };
+                if node.state == State::Completed || settings.recruit_filter.get(i) != Some(&true) {
+                    continue;
+                }
+                let (ru, en, _) = super::recruits::TROOPS[i];
+                search_content.extend([name.clone(), ru.to_owned(), en.to_owned()]);
+                recruit_label = format!("{} · {}", lang.text("Наём", "Recruit"), lang.text(ru, en));
+                &recruit_label
+            } else {
+                name
+            };
             let stock = stock_name(&node.id).unwrap_or(name);
             let found = query
                 .iter()
@@ -899,7 +916,10 @@ impl Cache {
             let route = selected_group.filter(|_| node.state != State::Completed);
             let visible_map = found
                 && !(settings.hide_completed && node.state == State::Completed)
-                && !(settings.hide_locked && node.state == State::Locked && route.is_none());
+                && !(!recruit
+                    && settings.hide_locked
+                    && node.state == State::Locked
+                    && route.is_none());
 
             if let Some(group) = route
                 && let Some(path) = self.routes.path(node.grid, group.max_hops)
@@ -925,7 +945,7 @@ impl Cache {
                 group: group.map(|group| (group.text, group.background)),
                 visible: visible_map,
                 // A manual search must work even when its route switch is off.
-                selected: selected_group.is_some() || (prepared.searching && found),
+                selected: recruit || selected_group.is_some() || (prepared.searching && found),
                 vaal: has("vaal beacon"),
                 corruption: nexus || has("corruption"),
                 ritual: has("ritual"),
@@ -1584,6 +1604,61 @@ fn label(at: Screen, text: String, font: i32, foreground: Rgba, background: Opti
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recruitment_filter_keeps_matching_fogged_outposts_only() {
+        let nodes = [
+            (49, State::Locked),
+            (19, State::Accessible),
+            (49, State::Completed),
+            (255, State::Locked),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (row, state))| Node {
+            widget: Widget { address: 0, index },
+            grid: [index as i32, 0],
+            id: super::super::recruits::OUTPOST.into(),
+            name: "Recruitment Outpost".into(),
+            state,
+            biome: 0,
+            recruit_row: Some(row),
+            content_labels: vec![],
+            tokens: vec![],
+            badges: vec![],
+            badge_widgets: vec![],
+        })
+        .collect();
+        let cache = Cache::new(
+            Session {
+                state: 0,
+                area: 0,
+                hash: 0,
+                render: 0,
+            },
+            Panel::fixture(),
+            Instant::now(),
+            Snapshot {
+                nodes,
+                edges: vec![],
+            },
+            None,
+        );
+        let mut settings = AtlasSettings {
+            show_recruits: true,
+            hide_locked: true,
+            only_selected_categories: true,
+            ..Default::default()
+        };
+        settings.recruit_filter.fill(false);
+        settings.recruit_filter[49] = true;
+        let plan = cache.prepare(&settings, Language::En);
+        assert_eq!(plan.maps.len(), 1);
+        assert!(plan.maps[0].visible && plan.maps[0].selected);
+        assert_eq!(plan.maps[0].name, "Recruit · Gemling Shieldbearer");
+        settings.recruit_filter.fill(false);
+        assert!(cache.prepare(&settings, Language::En).maps.is_empty());
+    }
+
     use super::*;
     use crate::atlas_revealer::reader::{Node, Widget};
 
@@ -1601,6 +1676,7 @@ mod tests {
             state: State::Locked,
             badges: vec![],
             badge_widgets: vec![],
+            recruit_row: None,
             content_labels: vec![],
             tokens: vec![],
         };
@@ -1776,6 +1852,7 @@ mod tests {
                 state: State::Accessible,
                 badges: Vec::new(),
                 badge_widgets: Vec::new(),
+                recruit_row: None,
                 content_labels: Vec::new(),
                 tokens: Vec::new(),
             }],
@@ -1871,6 +1948,7 @@ mod tests {
             state: State::Accessible,
             badges: vec![],
             badge_widgets: vec![],
+            recruit_row: None,
             content_labels: vec![],
             tokens: vec![],
         };

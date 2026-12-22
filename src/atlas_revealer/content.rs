@@ -326,6 +326,7 @@ mod tests {
             state: State::Locked,
             badges: Vec::new(),
             badge_widgets: Vec::new(),
+            recruit_row: None,
             content_labels: Vec::new(),
             tokens: vec![[FOG_DEPTH, 80], [FOG_DEPTH, 200], [0xff01, 1]],
         };

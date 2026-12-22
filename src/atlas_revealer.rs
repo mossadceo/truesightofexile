@@ -10,6 +10,7 @@ mod metadata;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod perf;
 mod reader;
+pub mod recruits;
 
 #[cfg(test)]
 pub(crate) use reader::Panel;

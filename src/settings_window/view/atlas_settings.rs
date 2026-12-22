@@ -335,12 +335,68 @@ impl View {
                         );
                     }
                 }
+                use crate::atlas_revealer::recruits::TROOPS;
+                let mut recruits =
+                    panel(lang.text("Пункты найма", "Recruitment Outposts")).child(self.field(
+                        "/atlas_revealer/show_recruits",
+                        lang.text(
+                            "Показывать войска в том числе в тумане",
+                            "Show troops even in fog",
+                        ),
+                        window,
+                        cx,
+                    ));
+                if self
+                    .data
+                    .pointer("/atlas_revealer/show_recruits")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    let mut buttons = div().flex().gap_2();
+                    for (id, title, selection) in [
+                        (
+                            "all-recruits",
+                            lang.text("Все", "All"),
+                            vec![true; TROOPS.len()],
+                        ),
+                        (
+                            "no-recruits",
+                            lang.text("Снять все", "Clear all"),
+                            vec![false; TROOPS.len()],
+                        ),
+                        (
+                            "vampires",
+                            lang.text("Только вампиры", "Vampiric only"),
+                            TROOPS.iter().map(|t| t.2).collect(),
+                        ),
+                    ] {
+                        buttons = buttons.child(Button::new(id).outline().label(title).on_click(
+                            cx.listener(move |view, _, _, cx| {
+                                view.edit("/atlas_revealer/recruit_filter", json!(selection), cx)
+                            }),
+                        ));
+                    }
+                    recruits = recruits.child(buttons);
+                    for (i, pair) in TROOPS.chunks(2).enumerate() {
+                        let mut row = div().flex().gap_2();
+                        for (j, &(ru, en, _)) in pair.iter().enumerate() {
+                            row = row.child(div().flex_1().child(self.field(
+                                &format!("{ROOT}/recruit_filter/{}", 2 * i + j),
+                                lang.text(ru, en),
+                                window,
+                                cx,
+                            )));
+                        }
+                        recruits = recruits.child(row);
+                    }
+                }
                 let display = self.card(lang.text("Карта", "Map"), ATLAS_DISPLAY, window, cx);
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(display)
+                    .child(recruits)
                     .child(filter)
                     .child(self.card(
                         lang.text("Связи и маршруты", "Graph and routes"),

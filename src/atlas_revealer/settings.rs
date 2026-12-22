@@ -26,6 +26,8 @@ pub struct AtlasSettings {
     pub show_border: bool,
     pub border_thickness: f32,
     pub biomes: Vec<Biome>,
+    pub show_recruits: bool,
+    pub recruit_filter: Vec<bool>,
     pub biome_filter: [bool; FILTER_BIOMES.len()],
     pub content: BTreeMap<u16, ContentStyle>,
     pub show_graph: bool,
@@ -145,6 +147,8 @@ impl Default for AtlasSettings {
             debug_content: false,
             show_border: true,
             border_thickness: 2.5,
+            show_recruits: false,
+            recruit_filter: vec![true; super::recruits::TROOPS.len()],
             biome_filter: [false; FILTER_BIOMES.len()],
             biomes: [
                 [7, 0, 232, 230],
@@ -186,6 +190,7 @@ impl Default for AtlasSettings {
 impl AtlasSettings {
     pub fn valid(&self) -> bool {
         self.biomes.len() == BIOME_NAMES.len()
+            && self.recruit_filter.len() == super::recruits::TROOPS.len()
             && self
                 .groups
                 .iter()

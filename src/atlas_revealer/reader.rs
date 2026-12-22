@@ -23,6 +23,7 @@ const NODE_WORLD_AREA: usize = 0x300;
 const NODE_BIOME: usize = 0x32e;
 const NODE_STATUS: usize = 0x32f;
 const NODE_GRID: usize = 0x320;
+const NODE_RECRUIT: usize = 0x33f; // ConquerorsAtlasRecruits index, including locked nodes
 const NODE_MODS: usize = 0x360;
 const NODE_BADGES: usize = 0x378;
 
@@ -252,6 +253,11 @@ pub struct Node {
     pub state: State,
     pub badges: Vec<u8>,
     pub badge_widgets: Vec<u32>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub recruit_row: Option<u8>,
     pub content_labels: Vec<String>,
     pub tokens: Vec<[u32; 2]>,
 }
@@ -425,6 +431,7 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
     }
 
     Some(Node {
+        recruit_row: (id == super::recruits::OUTPOST).then(|| data[at(NODE_RECRUIT)]),
         widget,
         grid: grid(&data, at(NODE_GRID)),
         id,
