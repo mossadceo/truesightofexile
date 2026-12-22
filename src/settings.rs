@@ -296,7 +296,7 @@ impl Settings {
                 .into());
         }
         let lang = custom.language;
-        if crate::overlay::parse_hotkey(&custom.settings_hotkey).is_none() {
+        if crate::platform::parse_hotkey(&custom.settings_hotkey).is_none() {
             return Err(lang
                 .text(
                     "Поддерживаются F1–F11 или буква/цифра с Ctrl, Alt или Shift.",

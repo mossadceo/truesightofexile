@@ -6,6 +6,7 @@ mod branding;
 #[cfg(feature = "diagnostics")]
 mod bug_reports;
 mod connection;
+mod display;
 mod expedition;
 mod game;
 mod map_ui;
@@ -13,6 +14,7 @@ mod memory;
 mod navigation;
 mod offsets;
 mod overlay;
+mod platform;
 mod poi;
 mod radar_encounters;
 mod resources;
@@ -62,7 +64,7 @@ fn main() {
         if cfg!(feature = "diagnostics") && diagnostic {
             eprintln!("{error}");
         } else {
-            overlay::settings_error(&error.to_string());
+            platform::settings_error(&error.to_string());
         }
         std::process::exit(1);
     }
@@ -77,8 +79,8 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
     }
     #[cfg(feature = "diagnostics")]
     if args.iter().any(|arg| arg == "--client-build") {
-        let window = memory::game_window().ok_or("Path of Exile 2 window not found")?;
-        let (_, _, image) = memory::Memory::open(memory::window_pid(window))?;
+        let window = platform::game_window().ok_or("Path of Exile 2 window not found")?;
+        let (_, _, image) = memory::Memory::open(platform::window_pid(window))?;
         println!("{}", game::client_digest(&image));
         return Ok(());
     }
@@ -98,7 +100,7 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
     };
     let source = Settings::profile_source(&config)?;
     let settings = Settings::from_source(&config, source.as_deref())?;
-    overlay::set_dpi_awareness();
+    platform::set_dpi_awareness();
     #[cfg(feature = "diagnostics")]
     if _diagnostic {
         let dump_tiles = args.iter().any(|arg| arg == "--tiles");
@@ -113,9 +115,9 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         }
         let capture = args.iter().any(|a| a == "--atlas-capture");
         let atlas_probe = capture || args.iter().any(|arg| arg == "--atlas-probe");
-        let window = memory::game_window().ok_or("Path of Exile 2 window not found")?;
-        let game = Game::attach(memory::window_pid(window))?;
-        let bounds = overlay::game_bounds(window).ok_or("Game window has no client area")?;
+        let window = platform::game_window().ok_or("Path of Exile 2 window not found")?;
+        let game = Game::attach(platform::window_pid(window))?;
+        let bounds = platform::game_bounds(window).ok_or("Game window has no client area")?;
         let session = game.session().ok_or("No supported in-game state found")?;
         if atlas_probe {
             return atlas_revealer::probe(&game, session, bounds, &settings, capture);
@@ -227,7 +229,7 @@ fn run_radar(
             editor.toggle_radar();
         }
         if let Err(error) = profiles.check(&editor, now, reload) {
-            overlay::settings_error(&error.to_string());
+            platform::settings_error(&error.to_string());
             #[cfg(feature = "diagnostics")]
             bug_reports::event("settings_error", serde_json::json!(error.to_string()));
         }
@@ -263,15 +265,19 @@ fn run_radar(
             tray_presentation = (settings.language, radar_paused);
             overlay.set_tray_presentation(settings.language, radar_paused);
         }
-        connection.update(settings.auto_connect, now, |status| {
+        let previous = connection.status();
+        connection.update(settings.auto_connect, now);
+        let status = connection.status();
+        if previous != status {
             editor.set_connection_status(status);
             #[cfg(feature = "diagnostics")]
             bug_reports::event("connection", serde_json::json!(format!("{status:?}")));
-        });
-        let attached = connection.game();
-        let current_window = attached.map(|(window, _)| window);
+        }
+        let target = connection.window();
+        let current_window = target.map(platform::ClientWindow::handle);
+        let attached = current_window.zip(connection.game());
         #[cfg(feature = "diagnostics")]
-        let diagnostic_window = current_window.or_else(memory::game_window);
+        let diagnostic_window = current_window.or_else(platform::game_window);
         #[cfg(feature = "diagnostics")]
         {
             use serde_json::json;
@@ -293,7 +299,7 @@ fn run_radar(
                 }
             }
             let run_mark = run_mark
-                && diagnostic_window.is_some_and(overlay::active)
+                && diagnostic_window.is_some_and(platform::active)
                 && !editor.capturing_hotkey();
             let report = bug_report && report_save.is_none() && !editor.report_open();
             if run_mark || report {
@@ -301,7 +307,7 @@ fn run_radar(
                     let session = game.session()?;
                     let area = game.area(session)?;
                     let player = game.position(session.render);
-                    let bounds = overlay::game_bounds(window)?;
+                    let bounds = platform::game_bounds(window)?;
                     let view = game.map_view(session, bounds.width, bounds.height, &settings, None);
                     Some((session, json!({
                         "code": area.code, "name": area.name, "instance": session.hash, "hub": area.hub,
@@ -316,7 +322,7 @@ fn run_radar(
                         .is_some_and(|(session, _)| *session == scene.session)
                 });
                 let report_window = diagnostic_window;
-                let bounds = report_window.and_then(overlay::visible_game_bounds);
+                let bounds = report_window.and_then(platform::visible_game_bounds);
                 let state = json!({
                     "connection": format!("{:?}", editor.presentation().0),
                     "area": context.as_ref().map(|(_, area)| area),
@@ -348,11 +354,11 @@ fn run_radar(
                 }
             }
         }
-        if last_window != current_window {
+        if last_window != target {
             if last_window.is_some() {
                 editor.game_lost();
             }
-            last_window = current_window;
+            last_window = target;
             #[cfg(feature = "diagnostics")]
             bug_reports::event("area", serde_json::Value::Null);
             scene = None;
@@ -372,17 +378,17 @@ fn run_radar(
         let ritual_focused = settings.atlas_revealer.enabled && editor.ritual_focused();
         if toggle_settings
             && let Some((window, _)) = attached
-            && (overlay::active(window) || editor.focused_overlay() || ritual_focused)
-            && let Some(bounds) = overlay::game_bounds(window)
+            && (platform::active(window) || editor.focused_overlay() || ritual_focused)
+            && let Some(bounds) = platform::game_bounds(window)
         {
             editor.toggle_overlay(window, bounds);
         }
-        let game_focused = current_window.is_some_and(overlay::active);
+        let game_focused = current_window.is_some_and(platform::active);
         editor.sync_visibility();
         let active = game_focused || editor.focused_overlay() || ritual_focused;
         #[cfg(feature = "diagnostics")]
         overlay.set_report_hotkey(
-            diagnostic_window.is_some_and(overlay::active)
+            diagnostic_window.is_some_and(platform::active)
                 && !editor.capturing_hotkey()
                 && !editor.report_open(),
         );
@@ -399,12 +405,21 @@ fn run_radar(
         ) {
             editor.set_hotkey_available(&settings.settings_hotkey, available);
         }
-        if let Some((bounds, frame, changed)) = expedition.update(
+        let update = expedition.update(
             settings.expedition,
             settings.language,
-            current_window.filter(|_| game_focused),
-            &editor,
-        ) {
+            target.filter(|_| game_focused),
+            now,
+        );
+        if let Some(status) = update.status {
+            editor.set_expedition(status);
+        }
+        if let Some(expedition::Prices {
+            bounds,
+            frame,
+            changed,
+        }) = update.prices
+        {
             if shown.prices(changed) {
                 overlay.draw_atlas(bounds, frame)?;
             }
@@ -446,7 +461,7 @@ fn run_radar(
         }
 
         if settings.atlas_revealer.enabled
-            && let Some(bounds) = overlay::game_bounds(window)
+            && let Some(bounds) = platform::game_bounds(window)
             && let Some(session) = atlas_session
             && let Some(frame) = atlas_scene.frame(
                 game,
@@ -476,10 +491,10 @@ fn run_radar(
 
         let refresh = last_refresh.is_none_or(|at| now - at >= Duration::from_millis(350));
         if refresh {
-            let monitor = overlay::radar_monitor(window);
+            let monitor = platform::radar_monitor(window);
             if frame_monitor != Some(monitor) {
                 frame_monitor = Some(monitor);
-                frame_interval = overlay::radar_frame_interval(monitor);
+                frame_interval = platform::radar_frame_interval(monitor);
                 frame_deadline = None;
             }
             let session = game.session();
@@ -543,7 +558,7 @@ fn run_radar(
         }
 
         let frame = scene.as_mut().and_then(|scene| {
-            let bounds = overlay::game_bounds(window)?;
+            let bounds = platform::game_bounds(window)?;
             if !game.is_current(scene.session)
                 || (checked_session != Some(scene.session)
                     && game.passive_tree_visible(scene.session))

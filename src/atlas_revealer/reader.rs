@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use crate::{
+    display::Bounds,
     game::{Game, Session, float},
     memory::{dword, word},
     offsets::{
         IN_GAME_CONTROLLER_UI, UI_CHILDREN, UI_FLAGS, UI_MODIFIER, UI_MULTIPLIER, UI_PARENT,
         UI_POSITION, UI_SCALE_INDEX, UI_SIZE,
     },
-    overlay::Bounds,
 };
 
 pub type Grid = [i32; 2];

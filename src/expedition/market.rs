@@ -49,9 +49,8 @@ impl Quotes {
         true
     }
 
-    pub fn update(&mut self, wanted: Option<League>) -> bool {
+    pub fn update(&mut self, wanted: Option<League>, now: Instant) -> bool {
         let mut changed = self.select(wanted);
-        let now = Instant::now();
         if self
             .download
             .as_ref()
@@ -301,9 +300,9 @@ mod tests {
     #[test]
     fn highest_stack_is_highlighted_but_unpriced_rows_are_not() {
         use crate::{
-            atlas_revealer::Mark,
+            display::Bounds,
+            display::Mark,
             expedition::{labels, ocr::Row},
-            overlay::Bounds,
         };
         let mut market = Market {
             exalted: 100.,

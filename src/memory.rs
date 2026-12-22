@@ -1,6 +1,6 @@
-use std::{ffi::c_void, io, mem, ptr};
+use std::{ffi::c_void, io, mem};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     System::{
         Diagnostics::{
             Debug::ReadProcessMemory,
@@ -10,23 +10,7 @@ use windows_sys::Win32::{
         },
         Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ},
     },
-    UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId},
 };
-
-pub fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain([0]).collect()
-}
-
-pub fn game_window() -> Option<HWND> {
-    let window = unsafe { FindWindowW(ptr::null(), wide("Path of Exile 2").as_ptr()) };
-    (!window.is_null()).then_some(window)
-}
-
-pub fn window_pid(window: HWND) -> u32 {
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(window, &mut pid) };
-    pid
-}
 
 struct Handle(HANDLE);
 

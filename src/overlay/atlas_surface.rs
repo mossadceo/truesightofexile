@@ -1,5 +1,5 @@
 use super::*;
-use crate::atlas_revealer::{Frame, Glyph, Mark, Screen, settings::Rgba};
+use crate::display::{Frame, Glyph, Mark, Rgba, Screen};
 
 const MASK_WIDTH: i32 = 1024;
 const MASK_HEIGHT: i32 = 128;

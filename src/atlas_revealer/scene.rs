@@ -7,8 +7,8 @@ use std::{
 use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 
 use crate::{
+    display::Bounds,
     game::{Game, Session},
-    overlay::Bounds,
     settings::Language,
     settings_window::Editor,
 };

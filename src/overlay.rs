@@ -4,10 +4,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-            UnregisterHotKey, VK_F1,
+            GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
         },
         Shell::{
             NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -16,39 +14,21 @@ use windows_sys::Win32::{
     },
 };
 
+#[cfg(feature = "diagnostics")]
+use crate::platform::visible_game_bounds;
 use crate::{
     atlas::{Atlas, blend},
+    display::Bounds,
     game::{Kind, Point, Position},
     map_ui::View,
-    memory::wide,
+    platform::{game_bounds, parse_hotkey, settings_shortcut_allowed, wide},
     settings::{Language, Settings},
 };
+#[cfg(any(test, feature = "diagnostics"))]
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_SHIFT, VK_F1};
 
 const TRANSPARENT_PIXEL: u32 = rgb(1, 0, 1);
 const CONTOUR_CORE: u32 = rgb(147, 169, 184);
-
-pub(crate) fn radar_monitor(window: HWND) -> HMONITOR {
-    unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }
-}
-
-pub(crate) fn radar_frame_interval(monitor: HMONITOR) -> std::time::Duration {
-    let mut info: MONITORINFOEXW = unsafe { mem::zeroed() };
-    info.monitorInfo.cbSize = mem::size_of::<MONITORINFOEXW>() as u32;
-    let mut mode: DEVMODEW = unsafe { mem::zeroed() };
-    mode.dmSize = mem::size_of::<DEVMODEW>() as u16;
-    let refresh = if !monitor.is_null()
-        && unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) } != 0
-        && unsafe { EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) }
-            != 0
-        && (30..=500).contains(&mode.dmDisplayFrequency)
-    {
-        mode.dmDisplayFrequency
-    } else {
-        60
-    };
-    // Keep an integer number of display refreshes per Radar frame, capped at 90 Hz.
-    std::time::Duration::from_secs_f64(f64::from(refresh.div_ceil(90)) / f64::from(refresh))
-}
 
 mod atlas_surface;
 mod contour_layer;
@@ -85,47 +65,6 @@ const RUN_MARK: usize = 9;
 const TRAY_ENGLISH: isize = 1;
 const TRAY_RADAR_PAUSED: isize = 2;
 
-pub fn settings_shortcut_allowed(value: &str) -> bool {
-    parse_hotkey(value).is_some_and(|(mods, key)| {
-        !(cfg!(feature = "diagnostics")
-            && key == u32::from(VK_F1) + 8
-            && (mods == 0 || mods == MOD_CONTROL | MOD_SHIFT))
-    })
-}
-pub fn parse_hotkey(value: &str) -> Option<(u32, u32)> {
-    let mut parts = value.split('+').peekable();
-    let mut modifiers = 0;
-    while let Some(part) = parts.next() {
-        if parts.peek().is_none() {
-            let key = match part.as_bytes() {
-                [key] if modifiers != 0 && (key.is_ascii_uppercase() || key.is_ascii_digit()) => {
-                    u32::from(*key)
-                }
-                _ => {
-                    let number: u32 = part.strip_prefix('F')?.parse().ok()?;
-                    if !(1..=11).contains(&number) {
-                        return None;
-                    }
-                    u32::from(VK_F1) + number - 1
-                }
-            };
-            return ((modifiers, key) != (MOD_CONTROL | MOD_ALT, b'Q'.into()))
-                .then_some((modifiers, key));
-        }
-        let flag = match part {
-            "Ctrl" => MOD_CONTROL,
-            "Alt" => MOD_ALT,
-            "Shift" => MOD_SHIFT,
-            _ => return None,
-        };
-        if modifiers & flag != 0 {
-            return None;
-        }
-        modifiers |= flag;
-    }
-    None
-}
-
 #[derive(Default)]
 pub struct Actions {
     pub settings: bool,
@@ -138,20 +77,12 @@ pub struct Actions {
     pub run_mark: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Bounds {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
 #[derive(Default)]
 pub enum Presented {
     #[default]
     Hidden,
     Radar(Bounds, Position, View, Option<usize>),
-    Atlas(Bounds, crate::atlas_revealer::Frame),
+    Atlas(Bounds, crate::display::Frame),
     Prices,
 }
 
@@ -176,7 +107,7 @@ impl Presented {
         &mut self,
         bounds: Bounds,
         update: crate::atlas_revealer::FrameUpdate,
-    ) -> Option<&crate::atlas_revealer::Frame> {
+    ) -> Option<&crate::display::Frame> {
         let crate::atlas_revealer::FrameUpdate::Draw(next) = update else {
             return None;
         };
@@ -207,7 +138,7 @@ impl Presented {
     }
 
     #[cfg(feature = "diagnostics")]
-    pub fn atlas_frame(&self) -> Option<&crate::atlas_revealer::Frame> {
+    pub fn atlas_frame(&self) -> Option<&crate::display::Frame> {
         if let Self::Atlas(_, frame) = self {
             Some(frame)
         } else {
@@ -222,49 +153,6 @@ impl Presented {
             None
         }
     }
-}
-
-pub fn set_dpi_awareness() {
-    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-}
-
-pub fn game_bounds(game: HWND) -> Option<Bounds> {
-    let mut rect: RECT = unsafe { mem::zeroed() };
-    let mut origin = POINT { x: 0, y: 0 };
-    let ok =
-        unsafe { GetClientRect(game, &mut rect) != 0 && ClientToScreen(game, &mut origin) != 0 };
-    (ok && rect.right > 0 && rect.bottom > 0).then_some(Bounds {
-        x: origin.x,
-        y: origin.y,
-        width: rect.right,
-        height: rect.bottom,
-    })
-}
-
-pub fn active(game: HWND) -> bool {
-    unsafe { GetForegroundWindow() == game && IsIconic(game) == 0 }
-}
-
-#[cfg(feature = "diagnostics")]
-pub fn visible_game_bounds(game: HWND) -> Option<Bounds> {
-    (unsafe { IsWindowVisible(game) != 0 && IsIconic(game) == 0 })
-        .then(|| game_bounds(game))
-        .flatten()
-}
-
-pub fn exists(game: HWND) -> bool {
-    unsafe { IsWindow(game) != 0 }
-}
-
-pub fn settings_error(message: &str) {
-    unsafe {
-        MessageBoxW(
-            ptr::null_mut(),
-            wide(message).as_ptr(),
-            wide("TrueSight Of Exile").as_ptr(),
-            MB_OK | MB_ICONERROR,
-        )
-    };
 }
 
 impl Overlay {
@@ -546,7 +434,7 @@ impl Overlay {
         });
         ReportWindow {
             hwnd: game as usize,
-            pid: crate::memory::window_pid(game),
+            pid: crate::platform::window_pid(game),
             bounds,
             overlay,
         }
@@ -599,11 +487,7 @@ impl Overlay {
         })
     }
 
-    pub fn draw_atlas(
-        &mut self,
-        bounds: Bounds,
-        frame: &crate::atlas_revealer::Frame,
-    ) -> io::Result<()> {
+    pub fn draw_atlas(&mut self, bounds: Bounds, frame: &crate::display::Frame) -> io::Result<()> {
         self.hide_contour();
         self.present(bounds, true, false, |surface| surface.draw_atlas(frame))
     }
@@ -808,7 +692,7 @@ impl ReportWindow {
         let window = self.hwnd as HWND;
         let bounds = self.bounds;
         let is_same_client = || {
-            crate::memory::window_pid(window) == self.pid
+            crate::platform::window_pid(window) == self.pid
                 && visible_game_bounds(window).is_some_and(|current| {
                     (current.width, current.height) == (bounds.width, bounds.height)
                 })
@@ -1881,11 +1765,11 @@ mod tests {
     }
 }
 #[cfg(test)]
-pub(crate) fn check_reward_labels(bounds: Bounds, frame: &crate::atlas_revealer::Frame) {
+pub(crate) fn check_reward_labels(bounds: Bounds, frame: &crate::display::Frame) {
     let surface = Surface::new(bounds.width, bounds.height).unwrap();
     surface.draw_atlas(frame).unwrap();
     for mark in &frame.marks {
-        let crate::atlas_revealer::Mark::Label { at, .. } = mark else {
+        let crate::display::Mark::Label { at, .. } = mark else {
             panic!()
         };
         assert!(surface.pixel(at[0], at[1])[3] > 0);

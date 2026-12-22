@@ -214,8 +214,8 @@ impl View {
                         key.key.to_ascii_uppercase()
                     );
                     if cfg!(feature = "diagnostics")
-                        && crate::overlay::parse_hotkey(&binding).is_some()
-                        && !crate::overlay::settings_shortcut_allowed(&binding)
+                        && crate::platform::parse_hotkey(&binding).is_some()
+                        && !crate::platform::settings_shortcut_allowed(&binding)
                     {
                         view.error = Some(
                             view.language()
@@ -225,7 +225,7 @@ impl View {
                                 )
                                 .into(),
                         );
-                    } else if m.platform || !crate::overlay::settings_shortcut_allowed(&binding) {
+                    } else if m.platform || !crate::platform::settings_shortcut_allowed(&binding) {
                         view.error = Some(
                             view.language()
                                 .text(
@@ -1703,6 +1703,10 @@ impl Render for View {
         let (status, indicator) = match status {
             ConnectionStatus::Connected => (lang.text("Подключено", "Connected"), ACCENT),
             ConnectionStatus::Connecting => (lang.text("Подключение…", "Connecting…"), ACCENT),
+            ConnectionStatus::WindowOnly => (
+                lang.text("Нет данных игры", "Game data unavailable"),
+                SECONDARY_INK,
+            ),
             ConnectionStatus::Disconnected => {
                 (lang.text("Отключено", "Disconnected"), SECONDARY_INK)
             }

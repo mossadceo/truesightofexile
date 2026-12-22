@@ -1,7 +1,7 @@
 use crate::{
     atlas_revealer::ritual::Planner,
     connection::ConnectionStatus,
-    memory::wide,
+    platform::wide,
     settings::{Language, Settings},
 };
 use gpui_kit::{
@@ -221,7 +221,7 @@ struct State {
     ritual_paths: BTreeMap<Vec<[i32; 2]>, usize>,
     current: Option<Settings>,
     ritual_hwnd: usize,
-    ritual_anchor: Option<crate::overlay::Bounds>,
+    ritual_anchor: Option<crate::display::Bounds>,
 }
 
 pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io::Result<()> {
@@ -233,7 +233,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                 .text_system()
                 .add_fonts(vec![std::borrow::Cow::Borrowed(crate::GEOLOGICA)])
             {
-                crate::overlay::settings_error(&error.to_string());
+                crate::platform::settings_error(&error.to_string());
                 cx.quit();
                 return;
             }
@@ -373,7 +373,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                                 Ok(message) => {
                                     let _ = cx.update(|_, cx| {
                                         if !message.is_empty() {
-                                            crate::overlay::settings_error(&message);
+                                            crate::platform::settings_error(&message);
                                         }
                                         cx.quit();
                                     });
@@ -382,7 +382,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                                     let lang = editor.shared.lock().unwrap().language;
                                     let _ = cx.update(|_, cx| {
-                                        crate::overlay::settings_error(lang.text(
+                                        crate::platform::settings_error(lang.text(
                                             "Работа радара прервалась.",
                                             "The radar stopped unexpectedly.",
                                         ));
@@ -412,7 +412,7 @@ pub fn launch(settings: Settings, path: PathBuf, source: Option<Vec<u8>>) -> io:
                     .detach();
                 view
             }) {
-                crate::overlay::settings_error(&error.to_string());
+                crate::platform::settings_error(&error.to_string());
                 cx.quit();
             }
         });
@@ -534,7 +534,7 @@ impl Editor {
         }
     }
 
-    pub fn place_ritual(&self, bounds: crate::overlay::Bounds) {
+    pub fn place_ritual(&self, bounds: crate::display::Bounds) {
         self.shared.lock().unwrap().ritual_anchor = Some(bounds);
     }
 
@@ -824,7 +824,7 @@ impl Editor {
         }
     }
 
-    pub fn toggle_overlay(&self, game: HWND, bounds: crate::overlay::Bounds) {
+    pub fn toggle_overlay(&self, game: HWND, bounds: crate::display::Bounds) {
         if self.shared.lock().unwrap().overlay_game != 0 {
             self.hide();
             return;
@@ -929,7 +929,7 @@ impl Editor {
     fn hide(&self) {
         self.set_hotkey_capture(false);
         let game = self.leave_overlay();
-        if !game.is_null() && crate::overlay::exists(game) {
+        if !game.is_null() && crate::platform::exists(game) {
             unsafe {
                 SetForegroundWindow(game);
             }

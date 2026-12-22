@@ -1,5 +1,5 @@
 use super::catalog;
-use crate::{overlay::Bounds, settings::Language};
+use crate::{display::Bounds, settings::Language};
 use std::sync::LazyLock;
 use windows::{
     Globalization,

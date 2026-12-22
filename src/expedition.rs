@@ -2,20 +2,19 @@ mod market;
 mod ocr;
 
 use crate::{
-    atlas_revealer::{Frame, Mark},
-    overlay::{self, Bounds},
+    display::{Bounds, Frame, Mark},
+    overlay, platform,
+    platform::ClientWindow,
     settings::Language,
-    settings_window::Editor,
 };
 use market::Market;
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, LazyLock, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
-use windows_sys::Win32::Foundation::HWND;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -114,7 +113,7 @@ pub struct Checker {
 struct Scanner {
     // Dropping the sender also wakes a sleeping worker when focus is lost.
     _stop: mpsc::Sender<()>,
-    window: usize,
+    window: ClientWindow,
     language: Language,
     output: mpsc::Receiver<(Bounds, Frame, bool)>,
 }
@@ -143,7 +142,7 @@ impl PriceColumn {
 }
 
 impl Scanner {
-    fn start(window: usize, language: Language, prices: Arc<Market>) -> Self {
+    fn start(window: ClientWindow, language: Language, prices: Arc<Market>) -> Self {
         let (send, output) = mpsc::sync_channel(1);
         let (stop, closed) = mpsc::channel();
         thread::spawn(move || {
@@ -152,12 +151,12 @@ impl Scanner {
             let engine = runtime.as_ref().and_then(|_| ocr::engine(language).ok());
             let mut previous = None;
             let mut column = PriceColumn::default();
-            while overlay::active(window as HWND) {
-                let Some(bounds) = overlay::game_bounds(window as HWND) else {
+            while window.focused() && matches!(closed.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                let Some(bounds) = platform::game_bounds(window.handle()) else {
                     break;
                 };
                 let result = engine.as_ref().and_then(|engine| {
-                    let pixels = capture.read(window as HWND, bounds)?;
+                    let pixels = capture.read(window.handle(), bounds)?;
                     ocr::scan(engine, language, pixels, bounds)
                 });
                 let failed = result.is_none();
@@ -188,61 +187,90 @@ impl Scanner {
     }
 }
 
+pub struct Update<'a> {
+    pub status: Option<Status>,
+    pub prices: Option<Prices<'a>>,
+}
+
+pub struct Prices<'a> {
+    pub bounds: Bounds,
+    pub frame: &'a Frame,
+    pub changed: bool,
+}
+
 impl Checker {
     pub fn update(
         &mut self,
         settings: Settings,
         language: Language,
-        game: Option<HWND>,
-        editor: &Editor,
-    ) -> Option<(Bounds, &Frame, bool)> {
-        let mut changed = false;
+        focused_game: Option<ClientWindow>,
+        now: Instant,
+    ) -> Update<'_> {
         let wanted = settings.enabled.then_some(settings.league);
-        if self.quotes.update(wanted) {
-            self.scanner = None;
-            self.frame = None;
-            editor.set_expedition(self.quotes.status.clone());
+        let quotes_changed = self.quotes.update(wanted, now);
+        if quotes_changed {
+            self.stop_scanning();
         }
-        let Some(window) = game.filter(|_| settings.scan && self.quotes.scannable()) else {
-            self.scanner = None;
-            self.frame = None;
-            return None;
-        };
+        let previous_error = self.quotes.status.ocr_error;
+        let window = focused_game.filter(|_| settings.scan && self.quotes.scannable());
         let client = settings.client.unwrap_or(language);
+        let changed = self.scan(window, client);
+        let status = (quotes_changed || self.quotes.status.ocr_error != previous_error)
+            .then(|| self.quotes.status.clone());
+        let prices = self
+            .frame
+            .as_ref()
+            .filter(|(bounds, _)| {
+                window.is_some_and(|target| {
+                    target.focused() && platform::game_bounds(target.handle()) == Some(*bounds)
+                })
+            })
+            .map(|(bounds, frame)| Prices {
+                bounds: *bounds,
+                frame,
+                changed,
+            });
+        Update { status, prices }
+    }
+
+    fn stop_scanning(&mut self) {
+        self.scanner = None;
+        self.frame = None;
+    }
+
+    fn scan(&mut self, window: Option<ClientWindow>, client: Language) -> bool {
+        let Some(window) = window else {
+            self.stop_scanning();
+            return false;
+        };
         if self
             .scanner
             .as_ref()
-            .is_none_or(|s| s.window != window as usize || s.language != client)
+            .is_none_or(|s| s.window != window || s.language != client)
         {
-            self.frame = None;
+            self.stop_scanning();
             self.scanner = Some(Scanner::start(
-                window as usize,
+                window,
                 client,
                 self.quotes.status.market.clone(),
             ));
         }
-        loop {
-            match self.scanner.as_ref()?.output.try_recv() {
+        let mut changed = false;
+        while let Some(scanner) = &self.scanner {
+            match scanner.output.try_recv() {
                 Ok((bounds, frame, error)) => {
                     changed = true;
-                    if self.quotes.status.ocr_error != error {
-                        self.quotes.status.ocr_error = error;
-                        editor.set_expedition(self.quotes.status.clone());
-                    }
+                    self.quotes.status.ocr_error = error;
                     self.frame = (!frame.marks.is_empty()).then_some((bounds, frame));
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.scanner = None;
-                    self.frame = None;
+                    self.stop_scanning();
                     break;
                 }
             }
         }
-        self.frame
-            .as_ref()
-            .filter(|(bounds, _)| overlay::game_bounds(window) == Some(*bounds))
-            .map(|(bounds, frame)| (*bounds, frame, changed))
+        changed
     }
 }
 
@@ -314,10 +342,10 @@ fn hover_keeps_price_column_still_but_resize_and_panel_moves_reanchor_it() {
 #[test]
 #[ignore = "requires PoE2 with an English Runeshape list open and live prices"]
 fn live_reward_panel() {
-    overlay::set_dpi_awareness();
+    platform::set_dpi_awareness();
     let _runtime = Runtime::new().unwrap();
-    let window = crate::memory::game_window().unwrap();
-    let bounds = overlay::game_bounds(window).unwrap();
+    let window = crate::platform::game_window().unwrap();
+    let bounds = platform::game_bounds(window).unwrap();
     let mut capture = overlay::Capture::default();
     let engine = ocr::engine(Language::En).unwrap();
     let pixels = capture.read(window, bounds).unwrap();
