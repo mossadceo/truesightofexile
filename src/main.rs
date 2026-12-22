@@ -24,6 +24,7 @@ mod resources;
 mod route_presets;
 mod settings;
 mod settings_window;
+mod shell;
 
 pub(crate) static GEOLOGICA: &[u8] = include_bytes!("../data/Geologica.ttf");
 
@@ -91,7 +92,7 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
     let _instance = if _diagnostic {
         None
     } else {
-        let Some(instance) = settings_window::Instance::start(&config)? else {
+        let Some(instance) = shell::Instance::start(&config)? else {
             return Ok(());
         };
         Some(instance)

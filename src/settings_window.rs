@@ -1,9 +1,6 @@
 use crate::{
-    atlas_revealer::ritual::Selection,
-    connection::ConnectionStatus,
-    platform::wide,
-    profiles::Store,
-    settings::{Language, Settings},
+    atlas_revealer::ritual::Selection, connection::ConnectionStatus, profiles::Store,
+    settings::Language,
 };
 use gpui_kit::{
     component::{Theme, ThemeMode, TitleBar},
@@ -12,16 +9,12 @@ use gpui_kit::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     io, mem,
-    os::windows::ffi::OsStringExt,
-    path::{Path, PathBuf},
-    ptr,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, RECT},
+    Foundation::{HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
-    System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::*,
 };
 const CHROME: u32 = 0x121212;
@@ -60,86 +53,6 @@ impl AssetSource for SettingsAssets {
     }
 }
 
-pub struct Instance(HANDLE);
-
-impl Instance {
-    pub fn start(profile: &Path) -> io::Result<Option<Self>> {
-        let handle =
-            unsafe { CreateMutexW(ptr::null(), 0, wide("Local\\TruuesightRadar").as_ptr()) };
-        let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let instance = Self(handle);
-        if already_running {
-            let lang = Settings::profile_source(profile)
-                .ok()
-                .and_then(|source| Settings::from_source(profile, source.as_deref()).ok())
-                .map_or(Language::Ru, |settings| settings.language);
-            let name = wide(crate::branding::RADAR_WINDOW_CLASS);
-            for _ in 0..20 {
-                let radar = unsafe { FindWindowW(name.as_ptr(), ptr::null()) };
-                if !radar.is_null() {
-                    let mut title = vec![0; unsafe { GetWindowTextLengthW(radar) } as usize + 1];
-                    let length =
-                        unsafe { GetWindowTextW(radar, title.as_mut_ptr(), title.len() as i32) };
-                    if length > 0 {
-                        let active =
-                            PathBuf::from(std::ffi::OsString::from_wide(&title[..length as usize]));
-                        let same = active == profile
-                            || active.canonicalize().ok().is_some_and(|active| {
-                                profile
-                                    .canonicalize()
-                                    .is_ok_and(|requested| active == requested)
-                            });
-                        if !same {
-                            return Err(io::Error::new(
-                                io::ErrorKind::AlreadyExists,
-                                format!(
-                                    "{} {}. {} {}.",
-                                    lang.text("Уже открыт профиль", "Current profile:"),
-                                    active.display(),
-                                    lang.text(
-                                        "Закройте TrueSight Of Exile, чтобы открыть",
-                                        "Exit TrueSight Of Exile to open"
-                                    ),
-                                    profile.display(),
-                                ),
-                            ));
-                        }
-                        unsafe {
-                            let mut pid = 0;
-                            GetWindowThreadProcessId(radar, &mut pid);
-                            AllowSetForegroundWindow(pid);
-                            if PostMessageW(radar, WM_COMMAND, crate::overlay::SETTINGS, 0) == 0 {
-                                return Err(io::Error::last_os_error());
-                            }
-                        }
-                        return Ok(None);
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                lang.text(
-                    "TrueSight Of Exile уже запущен. Дождитесь открытия окна настроек.",
-                    "TrueSight Of Exile is already running. Wait for the settings window to open.",
-                ),
-            ));
-        }
-        Ok(Some(instance))
-    }
-}
-
-impl Drop for Instance {
-    fn drop(&mut self) {
-        unsafe {
-            CloseHandle(self.0);
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct Editor {
     hwnd: usize,
@@ -150,7 +63,7 @@ pub struct Editor {
 struct State {
     expedition: crate::expedition::Status,
     #[cfg(feature = "diagnostics")]
-    report: Option<(PathBuf, Language)>,
+    report: Option<(std::path::PathBuf, Language)>,
     #[cfg(feature = "diagnostics")]
     report_open: bool,
     #[cfg(feature = "diagnostics")]

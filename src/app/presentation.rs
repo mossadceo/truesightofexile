@@ -28,7 +28,7 @@ impl Target for Overlay {
         self.discard_surfaces();
     }
     fn marks(&mut self, bounds: Bounds, frame: &Frame) -> io::Result<()> {
-        self.draw_atlas(bounds, frame)
+        self.draw_marks(bounds, frame)
     }
     fn radar(&mut self, bounds: Bounds, update: radar::Update<'_>) -> io::Result<()> {
         self.draw(bounds, update.frame, update.contour)
@@ -87,6 +87,17 @@ impl Presenter {
         *self = Self::default();
     }
 
+    pub fn failed(&mut self, target: &mut impl Target, now: Instant) {
+        target.reset_graphics();
+        self.shown = Shown::Hidden(Hidden::Recovering);
+        let delay = self
+            .retry
+            .map_or(Duration::from_millis(100), |(_, previous)| {
+                (previous * 2).min(Duration::from_secs(2))
+            });
+        self.retry = Some((now + delay, delay));
+    }
+
     pub fn show(
         &mut self,
         target: &mut impl Target,
@@ -98,14 +109,7 @@ impl Presenter {
         }
         let result = self.draw(target, layer);
         if result.is_err() {
-            target.reset_graphics();
-            self.shown = Shown::Hidden(Hidden::Recovering);
-            let delay = self
-                .retry
-                .map_or(Duration::from_millis(100), |(_, previous)| {
-                    (previous * 2).min(Duration::from_secs(2))
-                });
-            self.retry = Some((now + delay, delay));
+            self.failed(target, now);
         } else if !matches!(self.shown, Shown::Hidden(_)) {
             self.retry = None;
         }

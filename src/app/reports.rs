@@ -47,7 +47,7 @@ impl Runtime {
         let target = self.connection.window().map(ClientWindow::handle);
         let window = target.or_else(platform::game_window);
         let hotkey = window.is_some_and(platform::active) && !editor.capturing_hotkey();
-        self.overlay
+        self.shell
             .set_report_hotkey(hotkey && !editor.report_open());
         let mark = actions.run_mark && hotkey;
         let report = actions.bug_report && self.reports.save.is_none() && !editor.report_open();

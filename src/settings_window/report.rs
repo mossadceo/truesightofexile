@@ -3,6 +3,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
 };
+use std::path::PathBuf;
 
 impl Editor {
     pub fn report_open(&self) -> bool {

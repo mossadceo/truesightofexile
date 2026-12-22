@@ -12,12 +12,13 @@ use crate::{
     display::Bounds,
     expedition,
     game::{Game, WorldSession},
-    overlay::{Actions, Overlay},
+    overlay::Overlay,
     platform::{self, ClientWindow},
     profiles::{Active, ProfileWatch, Store},
     radar::Radar,
     settings::{Language, Settings},
     settings_window::Editor,
+    shell::{Actions, Shell},
 };
 use cadence::Cadence;
 use presentation::{Mode, Presenter};
@@ -30,6 +31,7 @@ struct Runtime {
     editor: Editor,
     profiles: ProfileWatch,
     connection: Connection,
+    shell: Shell,
     overlay: Overlay,
     tray: (Language, bool),
     presenter: Presenter,
@@ -43,15 +45,16 @@ struct Runtime {
 
 pub fn run(profile: Store, editor: Editor) -> io::Result<()> {
     let Active { settings, icons } = profile.active();
-    let overlay = Overlay::new(profile.path())?;
+    let shell = Shell::new(profile.path())?;
     let tray = (settings.language, false);
-    overlay.set_tray_presentation(tray.0, tray.1);
+    shell.set_tray_presentation(tray.0, tray.1);
     let mut app = Runtime {
         radar: Radar::new(icons),
         settings,
         profile,
         editor,
-        overlay,
+        shell,
+        overlay: Overlay::new(),
         tray,
         profiles: ProfileWatch::default(),
         connection: Connection::default(),
@@ -62,7 +65,7 @@ pub fn run(profile: Store, editor: Editor) -> io::Result<()> {
         #[cfg(feature = "diagnostics")]
         reports: reports::Reports::start(),
     };
-    while let Some(actions) = app.overlay.pump() {
+    while let Some(actions) = app.shell.pump() {
         let start = Instant::now();
         app.tick(actions, start);
         let window = app.connection.window().map(ClientWindow::handle);
@@ -148,7 +151,7 @@ impl Runtime {
     fn update_tray(&mut self, paused: bool) {
         let next = (self.settings.language, paused);
         if self.tray != next {
-            self.overlay.set_tray_presentation(next.0, next.1);
+            self.shell.set_tray_presentation(next.0, next.1);
             self.tray = next;
         }
     }
@@ -177,10 +180,7 @@ impl Runtime {
         } else {
             &self.settings.settings_hotkey
         };
-        if let Some(available) = self
-            .overlay
-            .set_input_active(focus != Focus::Away, shortcut)
-        {
+        if let Some(available) = self.shell.set_input_active(focus != Focus::Away, shortcut) {
             editor.set_hotkey_available(&self.settings.settings_hotkey, available);
         }
         focus
@@ -199,6 +199,14 @@ impl Runtime {
         );
         if let Some(status) = update.status {
             editor.set_expedition(status);
+        }
+        if self.overlay.lost() {
+            self.presenter.failed(&mut self.overlay, now);
+            #[cfg(feature = "diagnostics")]
+            crate::bug_reports::event(
+                "display_error",
+                serde_json::json!("render window destroyed"),
+            );
         }
         if !self.presenter.ready(now) {
             editor.sync_ritual_visibility(false);
