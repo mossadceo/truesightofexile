@@ -510,16 +510,19 @@ pub fn default_weights() -> BTreeMap<String, i32> {
         .collect()
 }
 
-pub fn reward_names() -> Vec<&'static str> {
-    std::iter::once(TWO_MODS)
-        .chain(
-            REWARDS
-                .iter()
-                .filter(|row| row.weight > 0)
-                .map(|row| row.name)
-                .collect::<BTreeSet<_>>(),
-        )
-        .collect()
+pub fn reward_names() -> &'static [&'static str] {
+    static NAMES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        std::iter::once(TWO_MODS)
+            .chain(
+                REWARDS
+                    .iter()
+                    .filter(|row| row.weight > 0)
+                    .map(|row| row.name)
+                    .collect::<BTreeSet<_>>(),
+            )
+            .collect()
+    });
+    &NAMES
 }
 
 #[cfg(test)]

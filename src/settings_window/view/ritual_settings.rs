@@ -81,18 +81,16 @@ impl View {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let filter_options = div()
-            .id("atlas-reward-options")
-            .max_h(px(280.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(
-                ritual::reward_names()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, reward)| {
+        let filter_options =
+            div()
+                .id("atlas-reward-options")
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(ritual::reward_names().iter().copied().enumerate().map(
+                    |(index, reward)| {
                         Switch::new(("atlas-reward-checkbox", index))
                             .label(reward_label(lang, reward))
                             .checked(filters.iter().any(|name| name == reward))
@@ -105,8 +103,8 @@ impl View {
                                 }
                                 view.edit_ritual_filter(filters, cx);
                             }))
-                    }),
-            );
+                    },
+                ));
         let mut results = panel("Head of the King").child(
             div()
                 .flex()
