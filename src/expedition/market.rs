@@ -21,14 +21,38 @@ const TYPES: &[&str] = &[
 pub(super) struct Quotes {
     league: Option<League>,
     next: Option<Instant>,
-    download: Option<(League, thread::JoinHandle<Option<Market>>)>,
+    download: Option<Download>,
     pub status: super::Status,
+}
+
+// Only one request sequence may be in flight. Changing leagues permanently
+// retires its result, even if the user reselects that league before it ends.
+struct Download {
+    league: League,
+    active: Option<Arc<()>>,
+    job: thread::JoinHandle<Option<Market>>,
+}
+
+impl Download {
+    fn start(league: League) -> Self {
+        let active = Arc::new(());
+        let owner = Arc::downgrade(&active);
+        let job = thread::spawn(move || fetch_while(league, || owner.strong_count() != 0));
+        Self {
+            league,
+            active: Some(active),
+            job,
+        }
+    }
 }
 
 impl Quotes {
     fn select(&mut self, league: Option<League>) -> bool {
         if self.league == league {
             return false;
+        }
+        if let Some(download) = &mut self.download {
+            download.active = None;
         }
         self.league = league;
         self.next = None;
@@ -51,21 +75,22 @@ impl Quotes {
 
     pub fn update(&mut self, wanted: Option<League>, now: Instant) -> bool {
         let mut changed = self.select(wanted);
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|(_, job)| job.is_finished())
-        {
-            let (league, job) = self.download.take().unwrap();
-            changed |= self.accept(league, job.join().ok().flatten(), now);
+        if self.download.as_ref().is_some_and(|d| d.job.is_finished()) {
+            changed |= self.complete(now);
         }
         if let Some(league) = wanted
             && self.download.is_none()
             && self.next.is_none_or(|t| now >= t)
         {
-            self.download = Some((league, thread::spawn(move || fetch(league))));
+            self.download = Some(Download::start(league));
         }
         changed
+    }
+
+    fn complete(&mut self, now: Instant) -> bool {
+        let download = self.download.take().unwrap();
+        let result = download.job.join().ok().flatten();
+        download.active.is_some() && self.accept(download.league, result, now)
     }
 
     pub fn scannable(&self) -> bool {
@@ -183,7 +208,12 @@ fn get<T: serde::de::DeserializeOwned>(client: &HttpClient, path: &str) -> Optio
     serde_json::from_str(&body.to_string_lossy()).ok()
 }
 
+#[cfg(test)]
 pub(super) fn fetch(league: League) -> Option<Market> {
+    fetch_while(league, || true)
+}
+
+fn fetch_while(league: League, active: impl Fn() -> bool) -> Option<Market> {
     let _runtime = Runtime::new()?;
     let client = HttpClient::new().ok()?;
     client
@@ -203,6 +233,9 @@ pub(super) fn fetch(league: League) -> Option<Market> {
     struct Entry {
         id: String,
     }
+    if !active() {
+        return None;
+    }
     let leagues: Vec<Entry> = get(&client, "leagues")?;
     let id = match league {
         League::Current => &leagues.first()?.id,
@@ -216,6 +249,9 @@ pub(super) fn fetch(league: League) -> Option<Market> {
     };
     let encoded = Uri::EscapeComponent(&HSTRING::from(id)).ok()?;
     for kind in TYPES {
+        if !active() {
+            return None;
+        }
         let path = format!("exchange/current/overview?league={encoded}&type={kind}");
         let currency = *kind == "Currency";
         if get(&client, &path)
@@ -265,6 +301,35 @@ mod tests {
         assert_eq!(quotes.status.market.updated, Some((12, 0)));
         quotes.select(None);
         assert!(quotes.status.market.updated.is_none());
+    }
+
+    #[test]
+    fn leaving_and_reselecting_a_league_rejects_the_original_download() {
+        for next in [None, Some(League::Hc)] {
+            let mut quotes = Quotes::default();
+            quotes.select(Some(League::Current));
+            let token = Arc::new(());
+            let owner = Arc::downgrade(&token);
+            let (send, recv) = std::sync::mpsc::channel();
+            quotes.download = Some(Download {
+                league: League::Current,
+                active: Some(token),
+                job: thread::spawn(move || {
+                    recv.recv().unwrap();
+                    Some(Market {
+                        updated: Some((12, 0)),
+                        ..Default::default()
+                    })
+                }),
+            });
+            quotes.select(next);
+            quotes.select(Some(League::Current));
+            assert!(owner.upgrade().is_none());
+            send.send(()).unwrap();
+            assert!(!quotes.complete(Instant::now()));
+            assert!(!quotes.scannable());
+            assert!(quotes.next.is_none());
+        }
     }
 
     #[test]

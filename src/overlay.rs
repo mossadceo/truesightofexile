@@ -28,6 +28,8 @@ mod tests;
 pub(crate) use capture::Capture;
 #[cfg(feature = "diagnostics")]
 pub use capture::ReportWindow;
+#[cfg(test)]
+pub(crate) use tests::reward_rows;
 const TRANSPARENT_PIXEL: u32 = rgb(1, 0, 1);
 const CONTOUR_CORE: u32 = rgb(147, 169, 184);
 

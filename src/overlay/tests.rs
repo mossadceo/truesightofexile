@@ -268,3 +268,46 @@ pub(super) fn message_window() -> Overlay {
     overlay.ensure_window().unwrap();
     overlay
 }
+
+// Synthetic parchment rows drawn to a memory bitmap. No desktop capture.
+pub(crate) fn reward_rows(labels: &[String]) -> (Bounds, Vec<[u8; 4]>) {
+    let bounds = Bounds {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 720,
+    };
+    let (w, h) = (bounds.width as usize, bounds.height as usize);
+    let surface = Surface::new(bounds.width, bounds.height).unwrap();
+    unsafe {
+        let pixels = std::slice::from_raw_parts_mut(surface.pixels.cast::<[u8; 4]>(), w * h);
+        pixels.fill([10, 10, 10, 255]);
+        for i in 0..labels.len() {
+            let top = 180 + i * 48;
+            for y in top..top + 36 {
+                pixels[y * w + 320..y * w + 780].fill([162, 195, 220, 255]);
+            }
+        }
+        let old_font = SelectObject(surface.dc, surface.font);
+        SetTextAlign(surface.dc, TA_RIGHT);
+        SetBkMode(surface.dc, TRANSPARENT as i32);
+        SetTextColor(surface.dc, rgb(10, 10, 10));
+        for (i, label) in labels.iter().enumerate() {
+            let text = wide(label);
+            assert_ne!(
+                TextOutW(
+                    surface.dc,
+                    768,
+                    192 + i as i32 * 48,
+                    text.as_ptr(),
+                    text.len() as i32 - 1
+                ),
+                0
+            );
+        }
+        SelectObject(surface.dc, old_font);
+        assert_ne!(GdiFlush(), 0);
+        let pixels = std::slice::from_raw_parts(surface.pixels.cast::<[u8; 4]>(), w * h);
+        (bounds, pixels.to_vec())
+    }
+}

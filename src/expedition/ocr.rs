@@ -51,7 +51,11 @@ fn identify(line: &str, language: Language) -> Option<usize> {
                 .rsplit(|c: char| !c.is_ascii_digit())
                 .next()
                 .unwrap_or_default();
-            if prefix.ends_with(['l', 'i']) {
+            // Windows English OCR can read a 10x stack as IOX. Limit the
+            // substitution to the count, never the item name or its level.
+            if matches!(prefix, "io" | "lo" | "i0" | "l0") {
+                10
+            } else if prefix.ends_with(['l', 'i']) {
                 1
             } else if prefix.ends_with('з') {
                 3
@@ -222,7 +226,7 @@ mod tests {
     use super::*;
     #[test]
     fn matches_stack_and_level_in_both_languages() {
-        let get = |s, lang| identify(s, lang).map(|i| (catalog()[i].en, catalog()[i].count));
+        let get = |s: &str, lang| identify(s, lang).map(|i| (catalog()[i].en, catalog()[i].count));
         assert_eq!(
             get("3x Exalted Orb", Language::En),
             Some(("Exalted Orb", 3))
@@ -251,6 +255,14 @@ mod tests {
             get("1x Чародейский расплав (Уровень 19)", Language::Ru),
             Some(("Thaumaturgic Flux (Level 19)", 1))
         );
+        for count in ["IOX", "lOx", "I0x", "l0x"] {
+            assert_eq!(
+                get(&format!("{count} Divine Orb"), Language::En),
+                Some(("Divine Orb", 10))
+            );
+        }
+        assert_eq!(get("IOX Mirror of Kalandra", Language::En), None);
+        assert_eq!(get("IOX Unknown Orb", Language::En), None);
         assert_eq!(get("2x Perfect Exalted Orb", Language::En), None);
         assert_eq!(get("1x Unknown Orb", Language::En), None);
         assert_eq!(get("1x Thaumaturgic Flux (Level 21)", Language::En), None);

@@ -194,7 +194,8 @@ impl Runtime {
         let update = self.expedition.update(
             settings.expedition,
             settings.language,
-            target.filter(|_| focus == Focus::Game),
+            target,
+            focus == Focus::Game,
             now,
         );
         if let Some(status) = update.status {
