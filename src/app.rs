@@ -284,14 +284,14 @@ impl Runtime {
                 _ => atlas.clear(),
             }
         }
-        let delivery = self
-            .presenter
-            .show(&mut self.overlay, layer, now)
-            .unwrap_or_else(|_error| {
+        let delivery = match self.presenter.show(&mut self.overlay, layer, now) {
+            Ok(delivery) => delivery,
+            Err(_error) => {
                 #[cfg(feature = "diagnostics")]
                 crate::bug_reports::event("display_error", serde_json::json!(_error.to_string()));
                 Delivery::Recovering
-            });
+            }
+        };
         if settings.atlas_revealer.enabled {
             editor.set_ritual(atlas.selection(), self.presenter.atlas_bounds());
         }

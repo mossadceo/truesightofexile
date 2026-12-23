@@ -84,69 +84,6 @@ fn restore_icon_visibility(style: &mut Style, before: &Style, after: &Style) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        ICON_CATEGORIES, Settings, Style, icon_category, icon_visible, restore_icon_visibility,
-        set_icon_visibility,
-    };
-
-    #[test]
-    fn enabling_a_hidden_icon_with_zero_size_makes_it_visible() {
-        let mut style = Style {
-            show: false,
-            size: 0,
-            ..Default::default()
-        };
-        assert!(!icon_visible(&style));
-        assert!(set_icon_visibility(&mut style, true));
-        assert!(icon_visible(&style));
-        assert!(!set_icon_visibility(&mut style, false));
-        assert!(!icon_visible(&style));
-        assert_eq!(style.size, 16);
-    }
-
-    #[test]
-    fn undo_restores_zero_size_and_keeps_route_edits() {
-        let before = Style {
-            show: false,
-            size: 0,
-            path: false,
-            ..Default::default()
-        };
-        let mut after = before;
-        set_icon_visibility(&mut after, true);
-        let mut current = after;
-        current.path = true;
-        restore_icon_visibility(&mut current, &before, &after);
-        assert_eq!(
-            current,
-            Style {
-                path: true,
-                ..before
-            }
-        );
-        assert!(!icon_visible(&current));
-    }
-
-    #[test]
-    fn icon_groups_include_all_default_objects_and_their_mechanics() {
-        let mut populated = [false; ICON_CATEGORIES.len()];
-        for key in Settings::default().styles.keys() {
-            populated[icon_category(key)] = true;
-        }
-        assert!(populated.into_iter().all(|populated| populated));
-        for (key, name) in [
-            ("breach_chest", "Брич"),
-            ("expedition_cavern", "Экспедиция"),
-            ("quest", "Квесты и NPC"),
-            ("delirium_boss", "Делириум"),
-        ] {
-            assert_eq!(ICON_CATEGORIES[icon_category(key)].0, name);
-        }
-    }
-}
-
 impl View {
     fn change_icon_visibility(
         &mut self,
@@ -249,7 +186,7 @@ impl View {
         let mut previous_category = None;
         let selected_in_results = visible_keys.contains(&self.selected);
         for key in &visible_keys {
-            let category = icon_category(&key);
+            let category = icon_category(key);
             if previous_category != Some(category) {
                 let (ru, en) = ICON_CATEGORIES[category];
                 let title = lang.text(ru, en);
@@ -665,5 +602,68 @@ impl View {
         )
         .child(grid)
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ICON_CATEGORIES, Settings, Style, icon_category, icon_visible, restore_icon_visibility,
+        set_icon_visibility,
+    };
+
+    #[test]
+    fn enabling_a_hidden_icon_with_zero_size_makes_it_visible() {
+        let mut style = Style {
+            show: false,
+            size: 0,
+            ..Default::default()
+        };
+        assert!(!icon_visible(&style));
+        assert!(set_icon_visibility(&mut style, true));
+        assert!(icon_visible(&style));
+        assert!(!set_icon_visibility(&mut style, false));
+        assert!(!icon_visible(&style));
+        assert_eq!(style.size, 16);
+    }
+
+    #[test]
+    fn undo_restores_zero_size_and_keeps_route_edits() {
+        let before = Style {
+            show: false,
+            size: 0,
+            path: false,
+            ..Default::default()
+        };
+        let mut after = before;
+        set_icon_visibility(&mut after, true);
+        let mut current = after;
+        current.path = true;
+        restore_icon_visibility(&mut current, &before, &after);
+        assert_eq!(
+            current,
+            Style {
+                path: true,
+                ..before
+            }
+        );
+        assert!(!icon_visible(&current));
+    }
+
+    #[test]
+    fn icon_groups_include_all_default_objects_and_their_mechanics() {
+        let mut populated = [false; ICON_CATEGORIES.len()];
+        for key in Settings::default().styles.keys() {
+            populated[icon_category(key)] = true;
+        }
+        assert!(populated.into_iter().all(|populated| populated));
+        for (key, name) in [
+            ("breach_chest", "Брич"),
+            ("expedition_cavern", "Экспедиция"),
+            ("quest", "Квесты и NPC"),
+            ("delirium_boss", "Делириум"),
+        ] {
+            assert_eq!(ICON_CATEGORIES[icon_category(key)].0, name);
+        }
     }
 }

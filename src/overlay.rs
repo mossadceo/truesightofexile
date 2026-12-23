@@ -372,7 +372,7 @@ impl Surface {
                 crate::GEOLOGICA.as_ptr().cast_mut().cast(),
                 crate::GEOLOGICA.len() as u32,
                 ptr::null(),
-                &mut font_count,
+                &raw mut font_count,
             );
             let font = CreateFontW(
                 -13,

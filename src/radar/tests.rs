@@ -293,8 +293,10 @@ fn route_candidates_require_an_explicit_path_flag_even_for_tiles_and_bosses() {
 
 #[test]
 fn supplies_visibility_rejects_an_older_scan_and_requests_another() {
-    let mut settings = Settings::default();
-    settings.hide_sleeping = true;
+    let mut settings = Settings {
+        hide_sleeping: true,
+        ..Default::default()
+    };
     settings.styles.get_mut("supplies_chest").unwrap().show = false;
     let mut scene = fixture(&settings);
     let (send, receive) = mpsc::channel();

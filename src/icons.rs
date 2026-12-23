@@ -41,7 +41,7 @@ fn supplies_pixel(x: usize, y: usize) -> [u8; 4] {
         };
     }
     if (-29..=31).contains(&along) && across <= 6.min(along + 29) {
-        return if across > 3 || along < -25 || along > 28 {
+        return if across > 3 || !(-25..=28).contains(&along) {
             ink
         } else if along > 12 {
             gold

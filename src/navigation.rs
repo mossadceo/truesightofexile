@@ -389,8 +389,10 @@ mod tests {
             tile_heights: vec![],
             sub_heights: vec![],
         };
-        let mut search = RouteSearch::default();
-        search.deadline = Some(Instant::now());
+        let mut search = RouteSearch {
+            deadline: Some(Instant::now()),
+            ..Default::default()
+        };
         let path = grid.route(
             grid.at([0, 0]),
             grid.at([399, 0]),
@@ -431,7 +433,7 @@ mod tests {
         let grid = Grid {
             width: 5,
             height: 3,
-            walkable: vec![1, 1, 0, 1, 1].repeat(3),
+            walkable: [1, 1, 0, 1, 1].repeat(3),
             tile_heights: vec![],
             sub_heights: vec![],
         };

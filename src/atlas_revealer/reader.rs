@@ -140,8 +140,10 @@ fn edge_vector(game: &Game, address: usize) -> Option<(usize, usize)> {
         return None;
     }
     let nearby = bytes
-        .chunks_exact(20)
-        .filter(|edge| {
+        .as_chunks::<20>()
+        .0
+        .iter()
+        .filter(|&edge| {
             let a = grid(edge, 4);
             let b = grid(edge, 12);
             a != b && a[0].abs_diff(b[0]) <= 32 && a[1].abs_diff(b[1]) <= 32
@@ -323,7 +325,7 @@ fn read_edges(game: &Game, panel: Panel, has_origin: bool) -> Option<Vec<[Grid; 
         return None;
     }
     let mut edges = Vec::with_capacity(count);
-    for edge in bytes.chunks_exact(20) {
+    for edge in bytes.as_chunks::<20>().0 {
         let from = grid(edge, 4);
         let to = grid(edge, 12);
         if from != to && (to != [0, 0] || has_origin) {
@@ -461,7 +463,9 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
         if game.mem.read(begin, &mut raw[..len]) {
             tokens.extend(
                 raw[..len]
-                    .chunks_exact(8)
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
                     .map(|pair| [dword(pair, 0), dword(pair, 4)]),
             );
         }

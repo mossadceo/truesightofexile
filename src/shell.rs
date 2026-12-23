@@ -155,8 +155,8 @@ pub struct Actions {
 
 impl Shell {
     pub fn set_tray_presentation(&self, language: Language, radar_paused: bool) {
-        let flags = isize::from(language == Language::En) * TRAY_ENGLISH
-            | isize::from(radar_paused) * TRAY_RADAR_PAUSED;
+        let flags = (isize::from(language == Language::En) * TRAY_ENGLISH)
+            | (isize::from(radar_paused) * TRAY_RADAR_PAUSED);
         unsafe {
             SetWindowLongPtrW(self.window, GWLP_USERDATA, flags);
         }

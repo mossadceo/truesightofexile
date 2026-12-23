@@ -218,9 +218,11 @@ fn minimap_crops_the_window_and_large_map_restores_it() {
         y: 0.,
         z: 0.,
     };
-    let mut settings = Settings::default();
-    settings.contour = true;
-    settings.contour_in_clip = false;
+    let settings = Settings {
+        contour: true,
+        contour_in_clip: false,
+        ..Default::default()
+    };
     let contour = [[player, Position { x: 20., ..player }]];
     for large in [false, true, false] {
         overlay
