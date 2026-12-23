@@ -1,8 +1,6 @@
 //! Dynamic entity tables and component reads. Scan settings are fixed for
 //! an entire table, including the optional co-op player and sleeping entries.
-#[cfg(any(test, feature = "diagnostics"))]
-use super::Position;
-use super::{Game, Grid, Kind, Point, ScanOptions, Session, readable};
+use super::{Game, Grid, Kind, Point, Position, ScanOptions, Session, readable};
 use crate::{
     memory::{dword, pointer, word},
     offsets::*,
@@ -17,6 +15,34 @@ fn boss_signal(path: &str, icon: &str) -> bool {
             | "metadata/monsters/skeletonsoldier/rusted/rustedsoldieronehandswordboss"
             | "metadata/monsters/skeletonsoldier/rusted/rustedsoldieronehandswordshieldboss_"
     ) && (path.contains("boss") || path.contains("/pinnacle/") || icon.contains("boss"))
+}
+
+/// Only markers are drawable. Companion motion, cleared objects and doors
+/// are facts about the world, independent of the profile's icon names.
+#[derive(Default, Debug)]
+pub struct Observations {
+    pub markers: Vec<Point>,
+    pub companions: Vec<Point>,
+    pub open_doors: Vec<Position>,
+    pub used: Vec<usize>,
+}
+
+enum Observation {
+    Marker(Point),
+    Companion(Point),
+    OpenDoor(Position),
+    Used(usize),
+}
+
+impl Observations {
+    fn push(&mut self, observation: Observation) {
+        match observation {
+            Observation::Marker(point) => self.markers.push(point),
+            Observation::Companion(point) => self.companions.push(point),
+            Observation::OpenDoor(position) => self.open_doors.push(position),
+            Observation::Used(id) => self.used.push(id),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -47,8 +73,13 @@ impl Game {
         changed
     }
 
-    pub fn points(&self, session: Session, grid: &Grid, options: ScanOptions) -> Vec<Point> {
-        let mut points = Vec::new();
+    pub fn observations(
+        &self,
+        session: Session,
+        grid: &Grid,
+        options: ScanOptions,
+    ) -> Observations {
+        let mut observations = Observations::default();
         let mut entities = HashSet::new();
         #[cfg(feature = "diagnostics")]
         let mut scan = crate::bug_reports::EntityScan::default();
@@ -113,31 +144,31 @@ impl Game {
                 {
                     continue;
                 }
-                if let Some(point) = self.entity_point(
+                if let Some(observation) = self.observe_entity(
                     id,
                     entity,
                     &table,
                     #[cfg(feature = "diagnostics")]
                     &mut scan,
                 ) {
-                    points.push(point);
+                    observations.push(observation);
                 }
             }
         }
         #[cfg(feature = "diagnostics")]
         if self.is_current(session.world) {
-            scan.record(session.world.hash, entities.len(), &points);
+            scan.record(session.world.hash, entities.len(), &observations);
         }
-        points
+        observations
     }
 
-    fn entity_point(
+    fn observe_entity(
         &self,
         id: u32,
         entity: usize,
         table: &Table<'_>,
         #[cfg(feature = "diagnostics")] scan: &mut crate::bug_reports::EntityScan,
-    ) -> Option<Point> {
+    ) -> Option<Observation> {
         let Table {
             grid,
             encounters,
@@ -221,15 +252,15 @@ impl Game {
         };
         if player.is_some() || lower.starts_with("metadata/characters/") {
             if tracked_render.is_some_and(|local| local != render) && !sleeping {
-                return Some(Point {
+                return Some(Observation::Companion(Point {
                     id: id as usize,
                     position: self.position(render).filter(|&p| grid.contains_entity(p))?,
                     kind: Kind::Other,
                     name: String::new(),
-                    style: "coop".to_owned(),
+                    style: String::new(),
                     sockets: None,
                     motion: Some((entity, render)),
-                });
+                }));
             }
             return None;
         }
@@ -240,15 +271,7 @@ impl Game {
             let position = self
                 .position(render)
                 .filter(|&position| grid.contains_entity(position))?;
-            return Some(Point {
-                id: id as usize,
-                position,
-                kind: Kind::Other,
-                name: String::new(),
-                style: "open_door".to_owned(),
-                sockets: None,
-                motion: None,
-            });
+            return Some(Observation::OpenDoor(position));
         }
         let rarity = rarity_component
             .and_then(|addr| self.mem.u32(addr + 0x144))
@@ -278,16 +301,9 @@ impl Game {
             || chest.is_some_and(|addr| self.mem.array::<1>(addr + CHEST_OPENED) == Some([1]))
             || shrine.is_some_and(|addr| self.mem.array::<1>(addr + 0x24) == Some([1]))
         {
-            let position = self.position(render)?;
-            return Some(Point {
-                id: id as usize,
-                position,
-                kind: Kind::Other,
-                name: String::new(),
-                style: "used".to_owned(),
-                sockets: None,
-                motion: None,
-            });
+            // Preserve the existing requirement for a valid position before retirement.
+            self.position(render)?;
+            return Some(Observation::Used(id as usize));
         }
         let monster = lower.contains("/monsters/")
             && !lower.contains("/npc/")
@@ -384,7 +400,7 @@ impl Game {
         let sockets = (style == "runestone_encounter")
             .then(|| state.and_then(|addr| self.socket_count(addr, entity)))
             .flatten();
-        Some(Point {
+        Some(Observation::Marker(Point {
             id: id as usize,
             position,
             kind,
@@ -392,7 +408,7 @@ impl Game {
             style,
             sockets,
             motion: monster.then_some((entity, render)),
-        })
+        }))
     }
 
     fn dead(&self, life: usize) -> bool {

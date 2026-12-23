@@ -10,7 +10,7 @@ pub(super) struct InitialScan {
     tiles_ready: bool,
     contour: Contour,
     landmarks: Vec<Point>,
-    observations: Vec<Point>,
+    observations: Observations,
 }
 
 impl InitialScan {
@@ -64,7 +64,7 @@ impl InitialScan {
         };
 
         let scanned_at = Instant::now();
-        let observations = game.points(session, &grid, options);
+        let observations = game.observations(session, &grid, options);
         game.is_current(session.world).then_some(Self {
             session,
             options,
@@ -146,7 +146,7 @@ mod tests {
             tiles_ready: true,
             contour: Arc::from([]),
             landmarks: vec![],
-            observations: vec![],
+            observations: Observations::default(),
         }
     }
 
@@ -186,7 +186,7 @@ mod tests {
         first.tiles_ready = false;
         let mut chest = Point::fixture(8, first.grid.at([20, 0]), Kind::Other);
         chest.style = "supplies_chest".into();
-        first.observations.push(chest.clone());
+        first.observations.markers.push(chest.clone());
         let mut partial = first.into_scene(&mut memory, None);
         assert!(memory.static_points.contains_key(&8));
         partial.routes.selected = Some(8);
@@ -201,8 +201,7 @@ mod tests {
         let revisited = scan().into_scene(&mut memory, None);
         assert_eq!(revisited.points[0].id, 8);
         let mut emptied = scan();
-        chest.style = "used".into();
-        emptied.observations.push(chest);
+        emptied.observations.used.push(chest.id);
         let empty = emptied.into_scene(&mut memory, None);
         assert!(empty.points.is_empty() && memory.static_points.is_empty());
     }

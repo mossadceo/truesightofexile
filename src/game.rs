@@ -6,6 +6,7 @@ mod terrain;
 #[cfg(test)]
 mod tests;
 
+pub use entities::Observations;
 #[cfg(feature = "diagnostics")]
 use sha2::{Digest, Sha256};
 pub use terrain::Grid;

@@ -1,4 +1,8 @@
-use crate::{game::Point, overlay::ReportWindow, settings::Settings};
+use crate::{
+    game::{Observations, Point},
+    overlay::ReportWindow,
+    settings::Settings,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -255,12 +259,23 @@ impl EntityScan {
         }
     }
 
-    pub fn record(self, instance: u32, checked: usize, points: &[Point]) {
+    pub fn record(self, instance: u32, checked: usize, observations: &Observations) {
+        let mut counts = point_counts(&observations.markers);
+        // Keep the DEV report format compatible with older journals.
+        for (role, count) in [
+            ("coop", observations.companions.len()),
+            ("open_door", observations.open_doors.len()),
+            ("used", observations.used.len()),
+        ] {
+            if count > 0 {
+                *counts.entry(role).or_default() += count;
+            }
+        }
         event(
             "radar_scan",
             json!({
                 "instance": instance, "checked": checked, "table_sizes": self.tables,
-                "by_style": point_counts(points), "candidate_outcomes": self.counts, "candidates": self.candidates,
+                "by_style": counts, "candidate_outcomes": self.counts, "candidates": self.candidates,
             }),
         );
     }

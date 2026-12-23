@@ -86,6 +86,55 @@ fn fixture(settings: &Settings) -> Scene {
 }
 
 #[test]
+fn marker_styles_cannot_open_doors_select_a_companion_or_forget_an_object() {
+    let settings = Settings::default();
+    let mut scene = fixture(&settings);
+    let mut memory = Remembered::default();
+    let mut markers = scene.points.clone();
+    for (point, style) in markers.iter_mut().zip(["used", "open_door", "coop"]) {
+        point.style = style.to_owned();
+    }
+    let peer = Point::fixture(8, scene.grid.at([42, 0]), Kind::Other);
+    memory.static_points.insert(1, markers[0].clone());
+    scene.set_points(
+        Observations {
+            markers,
+            ..Default::default()
+        },
+        scan_options(&settings),
+        &mut memory,
+    );
+    assert_eq!(scene.points.len(), 3);
+    assert!(scene.doors.is_empty() && scene.coop.is_none());
+    assert!(memory.static_points.contains_key(&1));
+    scene.set_points(
+        Observations {
+            companions: vec![peer.clone()],
+            open_doors: vec![scene.grid.at([0, 0]), scene.grid.at([119, 0])],
+            used: vec![1],
+            ..Default::default()
+        },
+        scan_options(&settings),
+        &mut memory,
+    );
+    assert_eq!(
+        scene.doors,
+        HashSet::from([[0, 0], [1, 0], [118, 0], [119, 0]])
+    );
+    assert_eq!(scene.coop.as_ref().unwrap().id, 8);
+    assert!(scene.points.is_empty() && memory.static_points.is_empty());
+    scene.set_points(
+        Observations {
+            companions: vec![peer.clone(), peer],
+            ..Default::default()
+        },
+        scan_options(&settings),
+        &mut memory,
+    );
+    assert!(scene.coop.is_none() && scene.doors.is_empty());
+}
+
+#[test]
 fn temporary_player_loss_reuses_terrain_but_requires_fresh_observations() {
     let settings = Settings::default();
     let mut scene = fixture(&settings);
@@ -105,14 +154,18 @@ fn temporary_player_loss_reuses_terrain_but_requires_fresh_observations() {
     };
     assert!(world.observe_player(known, None));
     assert!(world.session.is_none() && world.area.is_none());
-    assert!(scan.send(vec![]).is_err() && terrain.send(None).is_err());
+    assert!(scan.send(Observations::default()).is_err() && terrain.send(None).is_err());
     assert!(world.observe_player(known, Some(player)));
     let scene = world.scene.as_mut().unwrap();
     assert!(Arc::ptr_eq(&grid, &scene.grid));
     assert!(scene.awaiting_points && scene.points.is_empty());
     let (scan, rx) = mpsc::channel();
     scene.point_scan = Some(rx);
-    scan.send(points).unwrap();
+    scan.send(Observations {
+        markers: points,
+        ..Default::default()
+    })
+    .unwrap();
     assert!(scene.collect_points(scan_options(&settings), &mut Remembered::default()));
     assert!(!scene.awaiting_points);
     assert_eq!(scene.routes.selected, Some(1));
@@ -345,7 +398,7 @@ fn supplies_visibility_rejects_an_older_scan_and_requests_another() {
     let mut scene = fixture(&settings);
     let (send, receive) = mpsc::channel();
     scene.point_scan = Some(receive);
-    send.send(Vec::new()).unwrap();
+    send.send(Observations::default()).unwrap();
     settings.styles.get_mut("supplies_chest").unwrap().show = true;
     let next = scan_options(&settings);
     assert!(!scene.collect_points(next, &mut Remembered::default()));
@@ -431,11 +484,25 @@ fn dropping_one_target_rejects_the_late_batch_but_motion_keeps_it() {
     scene.routes.last_job = Some(Instant::now());
     let mut points = scene.points.clone();
     points[1].position.x += 1.0;
-    scene.set_points(points.clone(), options, &mut memory);
+    scene.set_points(
+        Observations {
+            markers: points.clone(),
+            ..Default::default()
+        },
+        options,
+        &mut memory,
+    );
     assert!(scene.routes.job.is_some());
     assert_eq!(scene.routes.visible.len(), 2);
     points.retain(|point| point.id != 2);
-    scene.set_points(points, options, &mut memory);
+    scene.set_points(
+        Observations {
+            markers: points,
+            ..Default::default()
+        },
+        options,
+        &mut memory,
+    );
     assert!(scene.routes.last_job.is_none());
     assert_eq!(scene.routes.visible.len(), 1);
     assert_eq!(scene.routes.visible[0].id, 1);

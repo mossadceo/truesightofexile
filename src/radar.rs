@@ -2,7 +2,10 @@
 //! The application only decides when Radar may run and where to display the frame.
 use crate::{
     display::Bounds,
-    game::{self, Area, Game, Grid, Kind, Point, Position, ScanOptions, Session, WorldSession},
+    game::{
+        self, Area, Game, Grid, Kind, Observations, Point, Position, ScanOptions, Session,
+        WorldSession,
+    },
     icons::IconSheet,
     map_ui::View,
     offsets,
@@ -353,7 +356,7 @@ struct Scene {
     doors: HashSet<[usize; 2]>,
     routes: Routes,
     coop: Option<Point>,
-    point_scan: Option<mpsc::Receiver<Vec<Point>>>,
+    point_scan: Option<mpsc::Receiver<Observations>>,
     awaiting_points: bool,
     scan_options: ScanOptions,
     motion_cursor: usize,

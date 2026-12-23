@@ -16,10 +16,10 @@ impl Scene {
         let mut changed = false;
         if let Some(scan) = &self.point_scan {
             match scan.try_recv() {
-                Ok(points) => {
+                Ok(observations) => {
                     self.point_scan = None;
                     if self.scan_options == options {
-                        self.set_points(points, options, memory);
+                        self.set_points(observations, options, memory);
                         changed = true;
                     }
                 }
@@ -46,9 +46,9 @@ impl Scene {
             let grid = Arc::clone(&self.grid);
             let session = self.session;
             std::thread::spawn(move || {
-                let points = game.points(session, &grid, options);
+                let observations = game.observations(session, &grid, options);
                 if game.is_current(session.world) {
-                    let _ = send.send(points);
+                    let _ = send.send(observations);
                 }
             });
         }
@@ -68,10 +68,21 @@ impl Scene {
 
     pub(super) fn set_points(
         &mut self,
-        mut points: Vec<Point>,
+        observations: Observations,
         options: ScanOptions,
         memory: &mut Remembered,
     ) {
+        let Observations {
+            mut markers,
+            mut companions,
+            open_doors,
+            used,
+        } = observations;
+        let mut companion = if companions.len() == 1 {
+            companions.pop()
+        } else {
+            None
+        };
         self.awaiting_points = false;
         // A completed scan may contain older coordinates than the last rendered frame.
         let positions: HashMap<_, _> = self
@@ -80,28 +91,24 @@ impl Scene {
             .chain(self.coop.iter())
             .filter_map(|point| point.motion_key().map(|key| (key, point.position)))
             .collect();
-        for point in &mut points {
+        for point in markers.iter_mut().chain(companion.iter_mut()) {
             if let Some(position) = point.motion_key().and_then(|key| positions.get(&key)) {
                 point.position = *position;
             }
         }
-        let previous_points = std::mem::replace(&mut self.points, points);
-        let mut party = self.points.extract_if(.., |point| point.style == "coop");
-        let candidate = party.next();
-        self.coop = candidate.filter(|_| party.next().is_none());
-        party.for_each(drop);
-        for point in self.points.extract_if(.., |point| point.style == "used") {
-            memory.static_points.remove(&point.id);
+        let previous_points = std::mem::replace(&mut self.points, markers);
+        self.coop = companion;
+        for id in used {
+            memory.static_points.remove(&id);
         }
-        let doors = self
-            .points
-            .extract_if(.., |point| point.style == "open_door")
-            .flat_map(|point| {
-                let (x, y) = (point.position.x as usize, point.position.y as usize);
-                (y.saturating_sub(1)..=(y + 1).min(self.grid.height - 1))
-                    .flat_map(move |row| (x.saturating_sub(1)..=(x + 1)).map(move |col| [col, row]))
+        let doors = open_doors
+            .into_iter()
+            .flat_map(|position| {
+                let (x, y) = (position.x as usize, position.y as usize);
+                let rows = y.saturating_sub(1)..=y.saturating_add(1).min(self.grid.height - 1);
+                let cols = x.saturating_sub(1)..=x.saturating_add(1).min(self.grid.width - 1);
+                rows.flat_map(move |row| cols.clone().map(move |col| [col, row]))
             })
-            .filter(|&[x, _]| x < self.grid.width)
             .collect();
         if self.doors != doors {
             self.doors = doors;
