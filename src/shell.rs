@@ -13,16 +13,12 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT,
-        WPARAM,
+        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
     },
     System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
-        },
-        Shell::{
-            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
         },
         WindowsAndMessaging::*,
     },
@@ -118,8 +114,11 @@ impl Drop for Instance {
     }
 }
 
+mod tray;
+
 pub struct Shell {
     window: HWND,
+    tray: tray::Tray,
     input_active: bool,
     requested_hotkey: Option<(u32, u32)>,
     last_working_hotkey: Option<(u32, u32)>,
@@ -197,27 +196,9 @@ impl Shell {
             if window.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            let icon = NOTIFYICONDATAW {
-                cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: window,
-                uID: 1,
-                uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-                uCallbackMessage: TRAY_MESSAGE,
-                hIcon: crate::branding::app_icon(true),
-                szTip: {
-                    let mut tip = [0; 128];
-                    let label = wide("TrueSight Of Exile");
-                    tip[..label.len()].copy_from_slice(&label);
-                    tip
-                },
-                ..mem::zeroed()
-            };
-            if tray && Shell_NotifyIconW(NIM_ADD, &icon) == 0 {
-                #[cfg(feature = "diagnostics")]
-                eprintln!("Could not add notification-area icon.");
-            }
             Ok(Self {
                 window,
+                tray: tray::Tray::new(tray),
                 input_active: false,
                 requested_hotkey: None,
                 last_working_hotkey: None,
@@ -332,6 +313,7 @@ impl Shell {
                     (WM_HOTKEY, id @ (SETTINGS | SETTINGS_ALTERNATE)) => {
                         actions.toggle_settings |= self.accept_settings_press(id);
                     }
+                    (tray::RESTORE, _) if message.hwnd == self.window => self.tray.lost(),
                     (WM_COMMAND, SETTINGS) => actions.settings = true,
                     (WM_COMMAND, RELOAD) => actions.reload = true,
                     (WM_COMMAND, TOGGLE_RADAR) => actions.toggle_radar = !actions.toggle_radar,
@@ -346,6 +328,8 @@ impl Shell {
                 }
             }
         }
+        self.tray
+            .ensure(std::time::Instant::now(), || tray::install(self.window));
         // Keep the press latched across any re-registration during a focus transfer.
         if self
             .held_settings_key
@@ -363,13 +347,7 @@ impl Drop for Shell {
         #[cfg(feature = "diagnostics")]
         self.set_report_hotkey(false);
         unsafe {
-            let icon = NOTIFYICONDATAW {
-                cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: self.window,
-                uID: 1,
-                ..mem::zeroed()
-            };
-            Shell_NotifyIconW(NIM_DELETE, &icon);
+            self.tray.remove(self.window);
             DestroyWindow(self.window);
         }
     }
@@ -378,64 +356,12 @@ impl Drop for Shell {
 unsafe extern "system" fn window_proc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         TRAY_MESSAGE => {
-            match l as u32 {
-                WM_LBUTTONUP => unsafe {
-                    PostMessageW(window, WM_COMMAND, SETTINGS, 0);
-                },
-                WM_RBUTTONUP => unsafe {
-                    let flags = GetWindowLongPtrW(window, GWLP_USERDATA);
-                    let lang = if flags & TRAY_ENGLISH != 0 {
-                        Language::En
-                    } else {
-                        Language::Ru
-                    };
-                    let toggle_radar = if flags & TRAY_RADAR_PAUSED != 0 {
-                        lang.text("Возобновить показ радара", "Resume radar")
-                    } else {
-                        lang.text("Временно скрыть радар", "Temporarily hide radar")
-                    };
-                    let menu = CreatePopupMenu();
-                    if !menu.is_null() {
-                        for (command, label) in [
-                            (SETTINGS, lang.text("Настройки", "Settings")),
-                            (TOGGLE_RADAR, toggle_radar),
-                            (RELOAD, lang.text("Перечитать настройки", "Reload settings")),
-                            (2, lang.text("Выход", "Exit")),
-                        ] {
-                            AppendMenuW(menu, MF_STRING, command, wide(label).as_ptr());
-                        }
-                        #[cfg(feature = "diagnostics")]
-                        AppendMenuW(
-                            menu,
-                            MF_STRING,
-                            BUG_REPORT,
-                            wide(lang.text(
-                                "Сообщить о проблеме\tCtrl+Shift+F9",
-                                "Report a problem\tCtrl+Shift+F9",
-                            ))
-                            .as_ptr(),
-                        );
-                        let mut point = POINT { x: 0, y: 0 };
-                        GetCursorPos(&mut point);
-                        SetForegroundWindow(window);
-                        let command = TrackPopupMenu(
-                            menu,
-                            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                            point.x,
-                            point.y,
-                            0,
-                            window,
-                            ptr::null(),
-                        );
-                        DestroyMenu(menu);
-                        if command != 0 {
-                            PostMessageW(window, WM_COMMAND, command as usize, 0);
-                        }
-                        PostMessageW(window, WM_NULL, 0, 0);
-                    }
-                },
-                _ => {}
-            }
+            tray::click(window, l as u32);
+            0
+        }
+        _ if tray::taskbar_created(msg) => {
+            // Explorer may still be broadcasting. Defer shell calls to pump.
+            unsafe { PostMessageW(window, tray::RESTORE, 0, 0) };
             0
         }
         WM_NCHITTEST => HTTRANSPARENT as LRESULT,
@@ -471,6 +397,7 @@ mod tests {
         assert!(!window.is_null());
         Shell {
             window,
+            tray: tray::Tray::Disabled,
             input_active: true,
             requested_hotkey: None,
             last_working_hotkey: None,
