@@ -42,7 +42,41 @@ struct Runtime {
     reports: reports::Reports,
 }
 
-pub fn run(profile: Store, editor: Editor) -> io::Result<()> {
+pub fn start(profile: Store, editor: Editor) -> std::sync::mpsc::Receiver<String> {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let message = supervise(&profile, || run(profile.clone(), editor));
+        let _ = done.send(message);
+    });
+    finished
+}
+
+/// The last accepted edit belongs to the profile, even if the worker has to
+/// unwind before its next autosave tick. Wait for writes before GPUI quits.
+fn supervise(
+    profile: &Store,
+    run: impl FnOnce() -> io::Result<()> + std::panic::UnwindSafe,
+) -> String {
+    let language = profile.current().language;
+    let failure = match std::panic::catch_unwind(run) {
+        Ok(result) => result.err().map(|error| error.to_string()),
+        Err(_) => Some(
+            language
+                .text(
+                    "Работа радара прервалась.",
+                    "The radar stopped unexpectedly.",
+                )
+                .to_owned(),
+        ),
+    };
+    [failure, profile.flush()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn run(profile: Store, editor: Editor) -> io::Result<()> {
     let Active { settings, icons } = profile.active();
     let shell = Shell::new(profile.path())?;
     let tray = (settings.language, false);
@@ -310,4 +344,31 @@ impl World<'_> {
             self.game.passive_tree_visible(session) && self.game.is_current(session)
         })
     }
+}
+
+#[test]
+fn worker_unwind_flushes_the_edit_after_an_in_flight_save() {
+    use std::{fs, time::Duration};
+
+    let dir = std::path::Path::new("target/diagnostics");
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join(format!("runtime-exit-{}.json", std::process::id()));
+    fs::write(&path, br#"{"auto_connect":false,"language":"en"}"#).unwrap();
+    let profile = Store::open(path.clone()).unwrap();
+    let message = supervise(&profile, || {
+        let first = profile.current();
+        let mut next = (*first).clone();
+        next.uniform_icon_size = 22;
+        let editing = profile.publish(&first, next).unwrap().settings;
+        let mut watch = ProfileWatch::start(profile.clone());
+        watch.poll(Instant::now() + Duration::from_secs(2), false);
+        let mut latest = (*editing).clone();
+        latest.uniform_icon_size = 37;
+        profile.publish(&editing, latest).unwrap();
+        panic!("simulated worker failure");
+    });
+    assert_eq!(message, "The radar stopped unexpectedly.");
+    assert_eq!(Settings::read(&path).unwrap().uniform_icon_size, 37);
+    assert!(profile.flush().is_none());
+    fs::remove_file(path).unwrap();
 }

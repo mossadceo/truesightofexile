@@ -246,18 +246,25 @@ impl Store {
     }
 
     pub fn flush(&self) -> Option<String> {
+        // A panic while polling a save can poison this mutex. At shutdown the
+        // latest immutable revision is still available for recovery.
+        let lock = || {
+            self.shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
         let job = {
-            let mut state = self.shared.lock().unwrap();
+            let mut state = lock();
             state.closing = true;
             state.save_job.take()
         };
         if let Some(Write { settings, job }) = job {
             let result = join_save(job);
-            let mut state = self.shared.lock().unwrap();
+            let mut state = lock();
             let _ = state.apply_save(&settings, result);
         }
         let (settings, expected, lang) = {
-            let state = self.shared.lock().unwrap();
+            let state = lock();
             if matches!(state.save, Save::Clean) {
                 return None;
             }
@@ -267,7 +274,13 @@ impl Store {
                 state.current.language,
             )
         };
-        let error = save(self.path(), &settings, expected.as_deref()).err()?;
+        let error = match save(self.path(), &settings, expected.as_deref()) {
+            Ok(bytes) => {
+                let _ = lock().apply_save(&settings, Ok(bytes));
+                return None;
+            }
+            Err(error) => error,
+        };
         let failed = lang.text("Ошибка сохранения", "Save failed");
         Some(match recovery_copy(&settings) {
             Ok(path) => format!(

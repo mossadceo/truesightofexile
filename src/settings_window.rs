@@ -193,18 +193,8 @@ pub fn launch(profile: Store) -> io::Result<()> {
             let options = window_options(cx);
             if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
                 let editor = Editor::new(window, cx, profile.clone());
-                let worker = editor.clone();
                 let view = cx.new(|_| View::new(editor.clone()));
-                let (done, finished) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let result = crate::app::run(profile.clone(), worker);
-                    let message = [result.err().map(|error| error.to_string()), profile.flush()]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let _ = done.send(message);
-                });
+                let finished = crate::app::start(profile, editor.clone());
                 let view_poll = view.clone();
                 window
                     .spawn(cx, async move |cx| {
