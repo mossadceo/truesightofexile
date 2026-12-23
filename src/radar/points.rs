@@ -3,7 +3,7 @@ const EXIT_LANDMARK_RADIUS: f32 = 100.0;
 
 impl Scene {
     pub(super) fn suspend(&mut self) {
-        self.invalidate_routes();
+        self.routes.invalidate();
         self.point_scan = None;
         self.awaiting_points = true;
         self.points.clear();
@@ -105,7 +105,7 @@ impl Scene {
             .collect();
         if self.doors != doors {
             self.doors = doors;
-            self.invalidate_routes();
+            self.routes.invalidate();
         }
         if !options.hide_sleeping {
             let mut seen = HashSet::new();
@@ -165,7 +165,7 @@ impl Scene {
         self.points
             .sort_by_key(|point| (std::cmp::Reverse(point.kind), point.id));
         self.motion_cursor %= self.points.len().max(1);
-        self.reconcile_routes(&previous_points);
+        self.routes.reconcile(&previous_points, &self.points);
     }
 }
 pub(super) fn remembered_exit<'a>(landmark: &'a Point, previous: &'a [Point]) -> &'a Point {

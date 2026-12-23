@@ -5,7 +5,6 @@ use crate::{
     game::{self, Area, Game, Grid, Kind, Point, Position, ScanOptions, Session, WorldSession},
     icons::IconSheet,
     map_ui::View,
-    navigation::{self, RouteSearch},
     offsets,
     settings::Settings,
 };
@@ -26,7 +25,7 @@ mod terrain;
 #[cfg(test)]
 mod tests;
 
-use routes::RouteJob;
+use routes::Routes;
 use terrain::InitialScan;
 
 const REFRESH: Duration = Duration::from_millis(350);
@@ -108,7 +107,7 @@ impl Radar {
         let world = &mut self.world;
         if routes_changed(old, next) {
             if let Some(scene) = &mut world.scene {
-                scene.invalidate_routes();
+                scene.routes.invalidate();
             }
             self.dirty = true;
         }
@@ -274,11 +273,11 @@ impl Radar {
                 contour: &scene.contour,
                 points: &scene.points,
                 routes: if settings.show_routes {
-                    &scene.routes
+                    &scene.routes.visible
                 } else {
                     &[]
                 },
-                selected: scene.selected,
+                selected: scene.routes.selected,
                 atlas: self.icons.as_deref(),
                 settings,
                 reached_sockets: &memory.runestones,
@@ -352,18 +351,12 @@ struct Scene {
     landmarks: Vec<Point>,
     points: Vec<Point>,
     doors: HashSet<[usize; 2]>,
-    routes: Vec<Route>,
-    selected: Option<usize>,
+    routes: Routes,
     coop: Option<Point>,
     point_scan: Option<mpsc::Receiver<Vec<Point>>>,
     awaiting_points: bool,
     scan_options: ScanOptions,
     motion_cursor: usize,
-    job: Option<RouteJob>,
-    search: RouteSearch,
-    last_job: Option<Instant>,
-    last_full: Option<Instant>,
-    cached: HashMap<usize, (Position, Vec<[usize; 2]>)>,
 }
 
 #[derive(Default)]

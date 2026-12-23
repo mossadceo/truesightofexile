@@ -1,7 +1,6 @@
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap, HashSet},
-    time::Instant,
 };
 
 use crate::game::{Grid, Position};
@@ -10,7 +9,6 @@ use crate::game::{Grid, Position};
 pub struct RouteSearch {
     queue: BinaryHeap<(Reverse<u32>, u32, u32)>,
     best: HashMap<u32, (u32, u32)>,
-    pub deadline: Option<Instant>,
     pub limited: bool,
 }
 
@@ -115,6 +113,7 @@ impl Grid {
         doors: &HashSet<[usize; 2]>,
         smooth: bool,
         search: &mut RouteSearch,
+        should_stop: impl Fn() -> bool,
     ) -> Vec<[usize; 2]> {
         search.limited = false;
         let Some(start) = self.nearest_walkable(start, doors, true) else {
@@ -143,7 +142,6 @@ impl Grid {
         let RouteSearch {
             queue,
             best,
-            deadline,
             limited,
         } = search;
         queue.clear();
@@ -173,10 +171,8 @@ impl Grid {
             }
             progress = progress.min((estimate([x, y]), distance, index));
             expanded += 1;
-            // shortcut: bound each search, use a hierarchical grid if large areas regularly hit the limit.
-            if expanded > 600_000
-                || (expanded % 256 == 0 && deadline.is_some_and(|time| Instant::now() >= time))
-            {
+            // Poll the budget in batches so the fast path stays clock-free.
+            if expanded > 600_000 || (expanded % 256 == 0 && should_stop()) {
                 *limited = true;
                 break;
             }
@@ -374,7 +370,8 @@ mod tests {
                 grid.at([2, 0]),
                 &HashSet::new(),
                 true,
-                &mut RouteSearch::default()
+                &mut RouteSearch::default(),
+                || false,
             ),
             [[2, 0]]
         );
@@ -389,19 +386,27 @@ mod tests {
             tile_heights: vec![],
             sub_heights: vec![],
         };
-        let mut search = RouteSearch {
-            deadline: Some(Instant::now()),
-            ..Default::default()
-        };
+        let mut search = RouteSearch::default();
         let path = grid.route(
             grid.at([0, 0]),
             grid.at([399, 0]),
             &HashSet::new(),
             false,
             &mut search,
+            || true,
         );
         assert!(search.limited);
         assert_eq!(path, [[0, 0], [255, 0]]);
+        let next = grid.route(
+            grid.at([1, 0]),
+            grid.at([399, 0]),
+            &HashSet::new(),
+            false,
+            &mut search,
+            || false,
+        );
+        assert!(!search.limited);
+        assert_eq!(next, [[1, 0], [399, 0]]);
     }
 
     #[test]
@@ -420,6 +425,7 @@ mod tests {
             &HashSet::new(),
             true,
             &mut RouteSearch::default(),
+            || false,
         );
         assert_eq!(route.first(), Some(&[0, 0]));
         assert_eq!(route.last(), Some(&[4, 0]));
@@ -446,6 +452,7 @@ mod tests {
                 &HashSet::new(),
                 false,
                 &mut search,
+                || false,
             );
             assert_eq!(route.last(), Some(&endpoint));
         }

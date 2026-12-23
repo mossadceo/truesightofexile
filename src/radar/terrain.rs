@@ -100,18 +100,12 @@ impl InitialScan {
             landmarks,
             points: Vec::new(),
             doors: HashSet::new(),
-            routes: Vec::new(),
-            selected: None,
+            routes: Routes::default(),
             coop: None,
             point_scan: None,
             awaiting_points: false,
             scan_options: options,
             motion_cursor: 0,
-            job: None,
-            search: RouteSearch::default(),
-            last_job: None,
-            last_full: None,
-            cached: HashMap::new(),
         };
 
         if let Some(old) = previous.filter(|old| old.session == session) {
@@ -119,7 +113,7 @@ impl InitialScan {
             // or fresher positions already sampled by the live scene.
             scene.points = old.points;
             scene.coop = old.coop;
-            scene.selected = old.selected;
+            scene.routes = Routes::with_selection(old.routes.selected);
             scene.motion_cursor = old.motion_cursor;
         }
         scene.set_points(observations, options, memory);
@@ -195,12 +189,15 @@ mod tests {
         first.observations.push(chest.clone());
         let mut partial = first.into_scene(&mut memory, None);
         assert!(memory.static_points.contains_key(&8));
-        partial.selected = Some(8);
-        partial.cached.insert(8, (chest.position, vec![[20, 0]]));
+        partial.routes.selected = Some(8);
+        partial
+            .routes
+            .cached
+            .insert(8, (chest.position, vec![[20, 0]]));
         let full = scan().into_scene(&mut memory, Some(partial));
-        assert_eq!(full.selected, Some(8));
+        assert_eq!(full.routes.selected, Some(8));
         assert_eq!(full.points[0].id, 8);
-        assert!(full.cached.is_empty());
+        assert!(full.routes.cached.is_empty());
         let revisited = scan().into_scene(&mut memory, None);
         assert_eq!(revisited.points[0].id, 8);
         let mut emptied = scan();

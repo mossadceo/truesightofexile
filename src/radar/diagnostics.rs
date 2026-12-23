@@ -1,5 +1,6 @@
 use super::*;
 use crate::bug_reports;
+use crate::navigation::RouteSearch;
 use serde_json::json;
 
 impl World {
@@ -44,8 +45,8 @@ impl Radar {
             .filter(|scene| session == scene.session)?;
         Some(json!({
             "terrain": [scene.grid.width, scene.grid.height], "tiles_ready": scene.tiles_ready,
-            "points": bug_reports::points(&scene.points), "selected": scene.selected,
-            "routes": scene.routes.iter().take(12).map(|route| route.path.len()).collect::<Vec<_>>(),
+            "points": bug_reports::points(&scene.points), "selected": scene.routes.selected,
+            "routes": scene.routes.visible.iter().take(12).map(|route| route.path.len()).collect::<Vec<_>>(),
         }))
     }
 
@@ -117,6 +118,7 @@ pub fn probe(
                 &scene.doors,
                 settings.routes.smooth,
                 &mut search,
+                || false,
             );
             scene.grid.route_positions(&cells).len()
         } else {

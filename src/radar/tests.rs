@@ -1,4 +1,4 @@
-use super::routes::RouteBatch;
+use super::routes::{RouteBatch, RouteJob, RouteSet};
 use super::*;
 use super::{points::remembered_exit, routes::route_candidate};
 
@@ -76,18 +76,12 @@ fn fixture(settings: &Settings) -> Scene {
             Point::fixture(3, position(100.0), Kind::Exit),
         ],
         doors: HashSet::new(),
-        routes: vec![],
-        selected: Some(1),
+        routes: Routes::with_selection(Some(1)),
         coop: None,
         point_scan: None,
         awaiting_points: false,
         scan_options: scan_options(settings),
         motion_cursor: 0,
-        job: None,
-        search: RouteSearch::default(),
-        last_job: None,
-        last_full: None,
-        cached: HashMap::new(),
     }
 }
 
@@ -121,7 +115,7 @@ fn temporary_player_loss_reuses_terrain_but_requires_fresh_observations() {
     scan.send(points).unwrap();
     assert!(scene.collect_points(scan_options(&settings), &mut Remembered::default()));
     assert!(!scene.awaiting_points);
-    assert_eq!(scene.selected, Some(1));
+    assert_eq!(scene.routes.selected, Some(1));
     assert_eq!(scene.points.len(), 3);
 }
 
@@ -155,6 +149,14 @@ fn parked_terrain_is_dropped_on_another_player_or_world() {
     }
 }
 
+fn complete(job: RouteJob) -> RouteSet {
+    let RouteBatch::Complete(batch) = job.updates.recv_timeout(Duration::from_secs(2)).unwrap()
+    else {
+        panic!("expected the full set of routes");
+    };
+    batch
+}
+
 #[test]
 fn routes_follow_visibility_and_independent_display_options() {
     let mut settings = Settings::default();
@@ -168,14 +170,8 @@ fn routes_follow_visibility_and_independent_display_options() {
     let mut memory = Remembered::default();
     scene.update_routes(position(0.0), &mut memory, &settings, now);
     assert!(memory.reached.contains(&1));
-    assert_eq!(scene.selected, Some(2));
-    let batch = scene
-        .job
-        .take()
-        .unwrap()
-        .updates
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    assert_eq!(scene.routes.selected, Some(2));
+    let batch = complete(scene.routes.job.take().unwrap());
     assert_eq!(batch.routes[0].path.last().unwrap().x, 70.0);
 
     let player = position(0.0);
@@ -185,20 +181,14 @@ fn routes_follow_visibility_and_independent_display_options() {
         &settings,
         now + Duration::from_millis(79),
     );
-    assert!(scene.job.is_none());
+    assert!(scene.routes.job.is_none());
     scene.update_routes(
         player,
         &mut memory,
         &settings,
         now + Duration::from_millis(80),
     );
-    scene
-        .job
-        .take()
-        .unwrap()
-        .updates
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    complete(scene.routes.job.take().unwrap());
 
     settings.styles.get_mut("boss").unwrap().show = false;
     scene.update_routes(
@@ -207,18 +197,12 @@ fn routes_follow_visibility_and_independent_display_options() {
         &settings,
         now + Duration::from_secs(1),
     );
-    assert_eq!(scene.selected, Some(3));
-    let batch = scene
-        .job
-        .take()
-        .unwrap()
-        .updates
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    assert_eq!(scene.routes.selected, Some(3));
+    let batch = complete(scene.routes.job.take().unwrap());
     assert_eq!(batch.routes[0].path.last().unwrap().x, 100.0);
 
     settings.styles.get_mut("boss").unwrap().show = true;
-    scene.selected = None;
+    scene.routes.selected = None;
     for (seconds, selected, multiple, endpoints) in [
         (2, true, false, &[70.0][..]),
         (3, false, true, &[100.0, 70.0][..]),
@@ -232,15 +216,16 @@ fn routes_follow_visibility_and_independent_display_options() {
             &settings,
             now + Duration::from_secs(seconds),
         );
-        let job = scene.job.take().unwrap();
-        let mut batch = job.updates.recv_timeout(Duration::from_secs(1)).unwrap();
+        let job = scene.routes.job.take().unwrap();
         if selected && multiple {
-            assert!(batch.finished_search.is_none());
-            assert_eq!(batch.routes.len(), 1);
-            assert_eq!(batch.routes[0].id, 2);
-            batch = job.updates.recv_timeout(Duration::from_secs(1)).unwrap();
+            let RouteBatch::Selected(route) =
+                job.updates.recv_timeout(Duration::from_secs(1)).unwrap()
+            else {
+                panic!("expected the selected path first");
+            };
+            assert_eq!(route.id, 2);
         }
-        scene.search = batch.finished_search.unwrap();
+        let batch = complete(job);
         let actual: Vec<_> = batch
             .routes
             .iter()
@@ -254,9 +239,9 @@ fn routes_follow_visibility_and_independent_display_options() {
             settings.style("boss").color
         };
         assert_eq!(boss.color, color);
-        scene.routes = batch.routes;
+        scene.routes.visible = batch.routes;
     }
-    assert!(!scene.routes.is_empty());
+    assert!(!scene.routes.visible.is_empty());
     settings.routes.selected = false;
     settings.routes.multiple = false;
     scene.update_routes(
@@ -265,8 +250,8 @@ fn routes_follow_visibility_and_independent_display_options() {
         &settings,
         now + Duration::from_secs(5),
     );
-    assert!(scene.job.is_none());
-    assert!(scene.routes.is_empty());
+    assert!(scene.routes.job.is_none());
+    assert!(scene.routes.visible.is_empty());
 
     settings.show_routes = false;
     settings.routes.multiple = true;
@@ -282,17 +267,17 @@ fn routes_follow_visibility_and_independent_display_options() {
         now + Duration::from_secs(6),
     );
     assert!(memory.reached.contains(&id));
-    assert!(scene.job.is_none());
+    assert!(scene.routes.job.is_none());
 
     settings.show_routes = true;
     settings.routes.selected = true;
     settings.routes.multiple = false;
     settings.routes.hide_reached = false;
     scene.points = vec![Point::fixture(2, position(73.0), Kind::Boss)];
-    scene.selected = Some(2);
-    scene.last_job = None;
-    scene.last_full = Some(now + Duration::from_secs(7));
-    scene.cached = HashMap::from([(
+    scene.routes.selected = Some(2);
+    scene.routes.last_job = None;
+    scene.routes.last_full = Some(now + Duration::from_secs(7));
+    scene.routes.cached = HashMap::from([(
         2,
         (
             position(70.0),
@@ -307,16 +292,10 @@ fn routes_follow_visibility_and_independent_display_options() {
             &settings,
             now + Duration::from_millis(elapsed_ms),
         );
-        let batch = scene
-            .job
-            .take()
-            .unwrap()
-            .updates
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap();
+        let batch = complete(scene.routes.job.take().unwrap());
         assert_eq!(batch.routes[0].path.last().unwrap().x, endpoint);
         assert_eq!(batch.cached[&2].0.x, endpoint);
-        scene.cached = batch.cached;
+        scene.routes.cached = batch.cached;
     }
 }
 
@@ -380,7 +359,7 @@ fn switching_league_preserves_radar_but_a_path_change_cancels_the_batch() {
     let settings = Settings::default();
     let mut scene = fixture(&settings);
     let (send, receive) = mpsc::channel();
-    scene.job = Some(RouteJob {
+    scene.routes.job = Some(RouteJob {
         targets: Arc::from([1]),
         updates: receive,
     });
@@ -397,18 +376,13 @@ fn switching_league_preserves_radar_but_a_path_change_cancels_the_batch() {
     next.expedition.league = crate::expedition::League::Hc;
     radar.configure(&settings, &next, None);
     assert!(!radar.dirty);
-    assert!(radar.world.scene.as_ref().unwrap().job.is_some());
+    assert!(radar.world.scene.as_ref().unwrap().routes.job.is_some());
     next.routes.smooth = !settings.routes.smooth;
     radar.configure(&settings, &next, None);
     assert!(radar.dirty);
     assert!(
-        send.send(RouteBatch {
-            finished_search: None,
-            selected: Some(1),
-            routes: vec![],
-            cached: HashMap::new()
-        })
-        .is_err()
+        send.send(RouteBatch::Complete(RouteSet::default()))
+            .is_err()
     );
 }
 
@@ -438,11 +412,11 @@ fn dropping_one_target_rejects_the_late_batch_but_motion_keeps_it() {
     let options = scan_options(&settings);
     let mut memory = Remembered::default();
     let (send, updates) = mpsc::channel();
-    scene.job = Some(RouteJob {
+    scene.routes.job = Some(RouteJob {
         targets: Arc::from([1, 2]),
         updates,
     });
-    scene.routes = vec![
+    scene.routes.visible = vec![
         Route {
             id: 1,
             path: vec![],
@@ -454,25 +428,20 @@ fn dropping_one_target_rejects_the_late_batch_but_motion_keeps_it() {
             color: [4, 5, 6],
         },
     ];
-    scene.last_job = Some(Instant::now());
+    scene.routes.last_job = Some(Instant::now());
     let mut points = scene.points.clone();
     points[1].position.x += 1.0;
     scene.set_points(points.clone(), options, &mut memory);
-    assert!(scene.job.is_some());
-    assert_eq!(scene.routes.len(), 2);
+    assert!(scene.routes.job.is_some());
+    assert_eq!(scene.routes.visible.len(), 2);
     points.retain(|point| point.id != 2);
     scene.set_points(points, options, &mut memory);
-    assert!(scene.last_job.is_none());
-    assert_eq!(scene.routes.len(), 1);
-    assert_eq!(scene.routes[0].id, 1);
+    assert!(scene.routes.last_job.is_none());
+    assert_eq!(scene.routes.visible.len(), 1);
+    assert_eq!(scene.routes.visible[0].id, 1);
     assert!(
-        send.send(RouteBatch {
-            finished_search: Some(RouteSearch::default()),
-            selected: Some(1),
-            routes: vec![],
-            cached: HashMap::new()
-        })
-        .is_err()
+        send.send(RouteBatch::Complete(RouteSet::default()))
+            .is_err()
     );
 }
 
@@ -519,7 +488,7 @@ fn route_batch_latency() {
                 let now = start + Duration::from_millis(80 * tick as u64);
                 let before = Instant::now();
                 scene.update_routes(player, &mut memory, &settings, now);
-                while scene.job.is_some() {
+                while scene.routes.job.is_some() {
                     assert!(before.elapsed() < Duration::from_secs(2));
                     std::thread::yield_now();
                     scene.update_routes(player, &mut memory, &settings, now);
@@ -527,8 +496,8 @@ fn route_batch_latency() {
                 if tick >= 16 {
                     samples.push(before.elapsed());
                 }
-                assert_eq!(scene.routes.len(), count);
-                for route in &scene.routes {
+                assert_eq!(scene.routes.visible.len(), count);
+                for route in &scene.routes.visible {
                     route.id.hash(&mut geometry);
                     route.color.hash(&mut geometry);
                     for p in &route.path {
