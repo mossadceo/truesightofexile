@@ -1854,7 +1854,7 @@ mod tests {
 
     #[test]
     fn atlas_panel_follows_the_controller_world_path() {
-        use crate::atlas_revealer::Panel;
+        use crate::atlas_revealer::{Panel, PanelState};
 
         type Element = [usize; UI_FLAGS / 8 + 1];
         fn link(element: &mut Element, index: usize, child: usize, children: &mut [usize]) {
@@ -1952,6 +1952,18 @@ mod tests {
             assert_eq!(panel.world_ui, world.as_ptr() as usize);
             controller_children.swap(16, 17);
         }
+        atlas[UI_CHILDREN / 8 + 1] = atlas[UI_CHILDREN / 8];
+        std::hint::black_box(&atlas);
+        assert_eq!(Panel::observe(&game, session.world), PanelState::Loading);
+        atlas[UI_FLAGS / 8] = 0;
+        std::hint::black_box(&atlas);
+        assert_eq!(Panel::observe(&game, session.world), PanelState::Closed);
+        controller_children.fill(0);
+        std::hint::black_box(&controller_children);
+        assert_eq!(
+            Panel::observe(&game, session.world),
+            PanelState::Unavailable
+        );
     }
 
     #[test]

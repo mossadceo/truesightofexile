@@ -74,6 +74,7 @@ pub struct Frame {
 }
 
 pub enum FrameUpdate {
+    Waiting,
     Draw(Frame),
     Unchanged,
 }

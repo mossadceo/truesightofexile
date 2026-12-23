@@ -40,6 +40,14 @@ pub struct Panel {
     pub count: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PanelState {
+    Unavailable,
+    Closed,
+    Loading,
+    Ready(Panel),
+}
+
 impl Panel {
     #[cfg(any(test, feature = "diagnostics"))]
     pub(super) fn fixture() -> Self {
@@ -53,6 +61,14 @@ impl Panel {
     }
 
     pub fn find(game: &Game, session: WorldSession) -> Option<Self> {
+        match Self::observe(game, session) {
+            PanelState::Ready(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    pub fn observe(game: &Game, session: WorldSession) -> PanelState {
+        let mut state = PanelState::Unavailable;
         let desktop = crate::offsets::IN_GAME_UI;
         let desktop_paths = STEAM_DESKTOP_WORLD_PATHS;
         for (offset, world_path) in desktop_paths.iter().map(|&path| (desktop, path)).chain([
@@ -69,17 +85,26 @@ impl Panel {
                 continue;
             };
             let address = game.child(world_ui, 0).and_then(|map| game.child(map, 6));
-            let Some(address) = address.filter(|&panel| game.ui_visibility(panel) == Some(true))
-            else {
-                continue;
-            };
+            let Some(address) = address else { continue };
+            match game.ui_visibility(address) {
+                Some(true) => state = PanelState::Loading,
+                Some(false) => {
+                    if state == PanelState::Unavailable {
+                        state = PanelState::Closed;
+                    }
+                    continue;
+                }
+                None => continue,
+            }
+            // A visible panel owns the screen before its child vector is ready.
+            // Continue checking alternative layouts for a complete one.
             let Some((children, count)) = game.mem.vector(address + UI_CHILDREN, 8, MAX_CHILDREN)
             else {
                 continue;
             };
             if count > 0 {
                 let shift = panel_shift(game, address);
-                return Some(Self {
+                return PanelState::Ready(Self {
                     address,
                     world_ui,
                     shift,
@@ -88,7 +113,7 @@ impl Panel {
                 });
             }
         }
-        None
+        state
     }
 
     pub fn ritual(self, game: &Game) -> bool {

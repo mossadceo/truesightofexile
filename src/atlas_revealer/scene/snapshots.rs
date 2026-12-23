@@ -103,14 +103,10 @@ impl Scene {
         game: &Arc<Game>,
         session: WorldSession,
         now: Instant,
-    ) -> Option<Panel> {
-        let Some(panel) = Panel::find(game, session) else {
-            #[cfg(feature = "diagnostics")]
-            if self.cache.is_some() {
-                crate::bug_reports::event("atlas", serde_json::json!({"state":"panel_closed"}));
-            }
-            self.clear();
-            return None;
+    ) -> PanelState {
+        let observed = Panel::observe(game, session);
+        let PanelState::Ready(panel) = observed else {
+            return self.without_panel(observed, session, now);
         };
         if self
             .cache
@@ -141,7 +137,36 @@ impl Scene {
             ));
         }
         self.expire_unconfirmed(now);
-        Some(panel)
+        PanelState::Ready(panel)
+    }
+
+    pub(super) fn without_panel(
+        &mut self,
+        observed: PanelState,
+        session: WorldSession,
+        now: Instant,
+    ) -> PanelState {
+        // A failed observation is not a close. Retain the selection only while
+        // the last confirmed snapshot is fresh, and never project it blindly.
+        if observed == PanelState::Unavailable
+            && self.cache.as_ref().is_some_and(|cache| {
+                cache.session == session
+                    && now.saturating_duration_since(cache.confirmed_at) < MAX_AGE
+            })
+        {
+            self.invalidate_picture();
+            self.snapshots.invalidate();
+            return PanelState::Loading;
+        }
+        #[cfg(feature = "diagnostics")]
+        if self.cache.is_some() {
+            crate::bug_reports::event(
+                "atlas",
+                serde_json::json!({"state":format!("{observed:?}")}),
+            );
+        }
+        self.clear();
+        observed
     }
 
     fn track_starts(&mut self, session: WorldSession, snapshot: &Snapshot) {

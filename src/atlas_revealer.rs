@@ -13,7 +13,7 @@ mod reader;
 pub mod recruits;
 
 #[cfg(test)]
-pub(crate) use reader::Panel;
+pub(crate) use reader::{Panel, PanelState};
 pub mod ritual;
 mod routes;
 mod scene;

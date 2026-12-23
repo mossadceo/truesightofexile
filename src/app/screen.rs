@@ -28,6 +28,7 @@ pub(super) enum Hidden {
     NoGame,
     Focus,
     PassiveTree,
+    AtlasPending,
     Paused,
     Hub,
     NoView,
@@ -125,7 +126,7 @@ mod tests {
                 |_| tree,
                 |_| {
                     assert!(!tree);
-                    panel.then(|| (BOUNDS, FrameUpdate::Draw(Frame::default())))
+                    panel.then_some((BOUNDS, FrameUpdate::Waiting))
                 },
                 |_| {
                     calls.set(calls.get() + 1);

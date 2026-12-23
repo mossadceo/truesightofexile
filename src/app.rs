@@ -114,9 +114,9 @@ impl Runtime {
             {
                 self.atlas.invalidate_settings();
             }
-            if !next.atlas_revealer.enabled {
+            if self.settings.atlas_revealer.enabled && !next.atlas_revealer.enabled {
                 self.atlas.clear();
-                self.editor.set_ritual(self.atlas.selection());
+                self.editor.set_ritual(self.atlas.selection(), None);
             }
             self.settings = next;
         }
@@ -142,7 +142,7 @@ impl Runtime {
             self.cadence = Cadence::default();
             self.editor.set_display_error(false);
             self.editor.set_radar_in_hub(false);
-            self.editor.set_ritual(self.atlas.selection());
+            self.editor.set_ritual(self.atlas.selection(), None);
             #[cfg(feature = "diagnostics")]
             crate::bug_reports::event("area", serde_json::Value::Null);
         }
@@ -209,7 +209,7 @@ impl Runtime {
             );
         }
         if !self.presenter.ready(now) {
-            editor.sync_ritual_visibility(false);
+            editor.set_ritual(self.atlas.selection(), None);
             return;
         }
 
@@ -236,6 +236,9 @@ impl Runtime {
             },
             |world| world.passive_tree(),
             |world| {
+                if !settings.atlas_revealer.enabled {
+                    return None;
+                }
                 atlas.observe(world.game, world.session, now);
                 let session = world.session?;
                 if self.presenter.mode() != Mode::Atlas {
@@ -270,19 +273,22 @@ impl Runtime {
                     .ok_or(Hidden::NoView)
             },
         );
-        match &layer {
-            Layer::Atlas(bounds, _) => editor.place_ritual(*bounds),
-            Layer::Hidden(Hidden::PassiveTree) => atlas.reset_ritual(),
-            Layer::Prices(_) | Layer::Hidden(Hidden::Focus | Hidden::NoGame) => (),
-            _ => atlas.clear(),
+        if settings.atlas_revealer.enabled {
+            match &layer {
+                Layer::Hidden(Hidden::PassiveTree) => atlas.reset_ritual(),
+                // No world was observed when another layer had priority.
+                Layer::Prices(_)
+                | Layer::Hidden(Hidden::Focus | Hidden::NoGame)
+                | Layer::Atlas(..) => (),
+                _ => atlas.clear(),
+            }
         }
-        editor.set_ritual(atlas.selection());
         if let Err(_error) = self.presenter.show(&mut self.overlay, layer, now) {
             #[cfg(feature = "diagnostics")]
             crate::bug_reports::event("display_error", serde_json::json!(_error.to_string()));
         }
         if settings.atlas_revealer.enabled {
-            editor.sync_ritual_visibility(self.presenter.mode() == Mode::Atlas);
+            editor.set_ritual(atlas.selection(), self.presenter.atlas_bounds());
         }
     }
 }

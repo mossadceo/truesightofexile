@@ -27,7 +27,7 @@ use super::{
     Frame, Mark, Screen,
     content::{Tag, display_tags, tags},
     metadata::{is_arbiter, stock_name},
-    reader::{Grid, NodeGeometry, Panel, Projection, Rect, Snapshot, State},
+    reader::{Grid, NodeGeometry, Panel, PanelState, Projection, Rect, Snapshot, State},
     ritual::{self, Live, Planner},
     routes::{Routes, group_targets, matches_group, matches_search, normalize, path_color, query},
     settings::{AtlasSettings, Group, GroupKind, Rgba},
@@ -171,13 +171,17 @@ impl Scene {
             self.clear();
             return None;
         }
-        let panel = self.refresh_snapshot(game, session, now)?;
+        let panel = match self.refresh_snapshot(game, session, now) {
+            PanelState::Closed | PanelState::Unavailable => return None,
+            PanelState::Loading => return Some(FrameUpdate::Waiting),
+            PanelState::Ready(panel) => panel,
+        };
         let Some(cache) = self
             .cache
             .as_mut()
             .filter(|cache| cache.session == session && cache.panel.address == panel.address)
         else {
-            return Some(FrameUpdate::Draw(Frame::default()));
+            return Some(FrameUpdate::Waiting);
         };
 
         let ritual_active =
@@ -265,7 +269,11 @@ impl Scene {
         } else {
             self.reset_ritual();
         }
-        game.is_current(session).then_some(FrameUpdate::Draw(frame))
+        if !game.is_current(session) {
+            self.clear();
+            return Some(FrameUpdate::Waiting);
+        }
+        Some(FrameUpdate::Draw(frame))
     }
 
     pub fn selection(&self) -> &ritual::Selection {

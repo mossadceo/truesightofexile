@@ -96,7 +96,11 @@ fn desktop_and_overlay_pages() {
                         assert!(view.read(cx).error.is_none());
                         if page == 1 {
                             let before = profile.current().large.offset;
-                            let x = if language == Language::En { 3.5 } else { -10.25 };
+                            let x = if language == Language::En {
+                                3.5
+                            } else {
+                                -10.25
+                            };
                             let field = TextField::LargeX;
                             let input = view.read(cx).inputs[&field].clone();
                             for text in ["-".to_owned(), x.to_string()] {
@@ -153,19 +157,24 @@ fn desktop_and_overlay_pages() {
             assert_eq!(editor.leave_overlay(), hwnd);
             assert!(!topmost());
             let mut popup = None;
-            editor.place_ritual(crate::display::Bounds {
+            let bounds = crate::display::Bounds {
                 x: -12000,
                 y: -12000,
                 width: 960,
                 height: 700,
-            });
-            editor.set_ritual(&Selection {
+            };
+            let selection = Selection {
                 planner: Some(Arc::new(Planner {
                     ready: true,
                     ..Planner::default()
                 })),
                 ..Selection::default()
-            });
+            };
+            editor.set_ritual(&selection, Some(bounds));
+            editor.set_ritual(&selection, None);
+            editor.update_ritual_window(&mut popup, cx);
+            assert!(popup.is_none());
+            editor.set_ritual(&selection, Some(bounds));
             editor.update_ritual_window(&mut popup, cx);
             popup
                 .as_ref()
@@ -178,11 +187,14 @@ fn desktop_and_overlay_pages() {
             let ritual =
                 editor.shared.lock().unwrap().ritual_hwnd as windows_sys::Win32::Foundation::HWND;
             assert!(!ritual.is_null());
-            editor.sync_ritual_visibility(false);
-            assert_eq!(unsafe { IsWindowVisible(ritual) }, 0);
-            editor.sync_ritual_visibility(true);
             assert_ne!(unsafe { IsWindowVisible(ritual) }, 0);
-            editor.set_ritual(&Selection::default());
+            editor.set_ritual(&selection, None);
+            editor.update_ritual_window(&mut popup, cx);
+            assert!(popup.is_some());
+            assert_eq!(unsafe { IsWindowVisible(ritual) }, 0);
+            editor.set_ritual(&selection, Some(bounds));
+            assert_ne!(unsafe { IsWindowVisible(ritual) }, 0);
+            editor.set_ritual(&Selection::default(), None);
             editor.update_ritual_window(&mut popup, cx);
             assert!(popup.is_none());
             assert!(profile.flush().is_none());

@@ -277,7 +277,9 @@ impl Editor {
         let (show, anchor) = {
             let state = self.shared.lock().unwrap();
             (
-                state.ritual.planner.is_some() && settings.atlas_revealer.ritual_planner,
+                state.ritual.planner.is_some()
+                    && settings.atlas_revealer.enabled
+                    && settings.atlas_revealer.ritual_planner,
                 state.ritual_anchor,
             )
         };
@@ -288,6 +290,7 @@ impl Editor {
             }
             return;
         }
+        let Some(anchor) = anchor else { return };
         if let Some(window) = opened {
             let _ = window.update(cx, |_, window, _| window.refresh());
             return;
@@ -314,17 +317,14 @@ impl Editor {
                 let hwnd = native.hwnd.get() as HWND;
                 editor.shared.lock().unwrap().ritual_hwnd = hwnd as usize;
                 unsafe {
-                    let placement = anchor.map_or((0, 0, SWP_NOMOVE), |anchor| {
-                        (anchor.x + 36, anchor.y + 108, 0)
-                    });
                     SetWindowPos(
                         hwnd,
                         HWND_TOPMOST,
-                        placement.0,
-                        placement.1,
+                        anchor.x + 36,
+                        anchor.y + 108,
                         0,
                         0,
-                        SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW | placement.2,
+                        SWP_NOACTIVATE | SWP_NOSIZE,
                     );
                 }
             }
@@ -338,6 +338,7 @@ impl Editor {
             cx.new(|_| View::ritual_popup(editor.clone()))
         }) {
             *opened = Some(window);
+            self.sync_ritual_visibility();
         }
     }
 
@@ -346,8 +347,11 @@ impl Editor {
         !hwnd.is_null() && unsafe { GetForegroundWindow() == hwnd }
     }
 
-    pub fn sync_ritual_visibility(&self, active: bool) {
-        let hwnd = self.shared.lock().unwrap().ritual_hwnd as HWND;
+    fn sync_ritual_visibility(&self) {
+        let state = self.shared.lock().unwrap();
+        let active = state.ritual_anchor.is_some();
+        let hwnd = state.ritual_hwnd as HWND;
+        drop(state);
         if !hwnd.is_null() && (unsafe { IsWindowVisible(hwnd) } != 0) != active {
             unsafe {
                 ShowWindow(hwnd, if active { SW_SHOWNOACTIVATE } else { SW_HIDE });
@@ -355,18 +359,23 @@ impl Editor {
         }
     }
 
-    pub fn place_ritual(&self, bounds: crate::display::Bounds) {
-        self.shared.lock().unwrap().ritual_anchor = Some(bounds);
-    }
-
-    pub fn set_ritual(&self, selection: &Selection) {
+    /// Selection survives temporary occlusion. Only confirmed Atlas output may
+    /// open or reveal the popup, including when GPUI processes the request late.
+    pub fn set_ritual(&self, selection: &Selection, confirmed: Option<crate::display::Bounds>) {
         let mut state = self.shared.lock().unwrap();
-        if !state.ritual.same_as(selection) {
+        let anchor = confirmed.filter(|_| selection.planner.is_some());
+        let visibility_changed = state.ritual_anchor.is_some() != anchor.is_some();
+        state.ritual_anchor = anchor;
+        if !state.ritual.same_as(selection) || visibility_changed {
             state.ritual = selection.clone();
             if selection.planner.is_none() {
                 state.ritual_toggles.clear();
             }
             state.revision += 1;
+        }
+        if state.ritual_hwnd != 0 {
+            drop(state);
+            self.sync_ritual_visibility();
         }
     }
 
@@ -375,11 +384,10 @@ impl Editor {
     }
 
     fn toggle_ritual_path(&self, path: &[[i32; 2]]) {
-        self.shared
-            .lock()
-            .unwrap()
-            .ritual_toggles
-            .push(path.to_vec());
+        let mut state = self.shared.lock().unwrap();
+        if state.ritual_anchor.is_some() {
+            state.ritual_toggles.push(path.to_vec());
+        }
     }
 
     pub fn take_ritual_toggles(&self) -> Vec<Vec<[i32; 2]>> {

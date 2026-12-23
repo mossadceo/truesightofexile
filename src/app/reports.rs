@@ -110,6 +110,7 @@ impl Runtime {
                     "overlay_hidden",
                     json!(match reason {
                         Hidden::PassiveTree => "passive_tree",
+                        Hidden::AtlasPending => "atlas_pending",
                         Hidden::Focus => "focus",
                         Hidden::Paused => "paused",
                         Hidden::NoGame => "no_game",

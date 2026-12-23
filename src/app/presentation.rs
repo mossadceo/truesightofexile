@@ -74,6 +74,13 @@ impl Presenter {
         }
     }
 
+    pub fn atlas_bounds(&self) -> Option<Bounds> {
+        match self.shown {
+            Shown::Atlas(bounds, _) => Some(bounds),
+            _ => None,
+        }
+    }
+
     pub fn ready(&self, now: Instant) -> bool {
         self.retry.is_none_or(|(due, _)| now >= due)
     }
@@ -116,14 +123,17 @@ impl Presenter {
         result
     }
 
+    fn hidden(&self, target: &mut impl Target, reason: Hidden) -> Shown {
+        if !matches!(self.shown, Shown::Hidden(_)) {
+            target.hide();
+        }
+        Shown::Hidden(reason)
+    }
+
     fn draw(&mut self, target: &mut impl Target, layer: Layer<'_>) -> io::Result<()> {
         self.shown = match layer {
-            Layer::Hidden(reason) => {
-                if !matches!(self.shown, Shown::Hidden(_)) {
-                    target.hide();
-                }
-                Shown::Hidden(reason)
-            }
+            Layer::Hidden(reason) => self.hidden(target, reason),
+            Layer::Atlas(_, FrameUpdate::Waiting) => self.hidden(target, Hidden::AtlasPending),
             Layer::Prices(prices) => {
                 if prices.changed || !matches!(self.shown,Shown::Prices(b) if b == prices.bounds) {
                     target.marks(prices.bounds, prices.frame)?;
@@ -135,8 +145,7 @@ impl Presenter {
                 if matches!(self.shown,Shown::Atlas(previous,_) if previous == bounds) {
                     return Ok(());
                 }
-                target.hide();
-                Shown::Hidden(Hidden::NoView)
+                self.hidden(target, Hidden::NoView)
             }
             Layer::Atlas(bounds, FrameUpdate::Draw(next)) => {
                 if matches!(&self.shown,Shown::Atlas(b,frame) if *b == bounds && *frame == next) {

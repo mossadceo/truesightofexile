@@ -541,3 +541,48 @@ fn unconfirmed_snapshot_expires_without_forgetting_search_history() {
     assert!(scene.cache.is_none());
     assert!(!scene.history.maps.is_empty());
 }
+
+#[test]
+fn unavailable_panel_holds_a_fresh_visit_without_projecting_old_widgets() {
+    let cache = canal_cache();
+    let (session, now) = (cache.session, cache.confirmed_at);
+    let mut scene = Scene::default();
+    scene.history.observe(&cache);
+    scene.cache = Some(cache);
+    scene.selection.replace(Some(Arc::new(Planner::default())));
+    assert_eq!(
+        scene.without_panel(PanelState::Unavailable, session, now),
+        PanelState::Loading
+    );
+    assert!(scene.selection.planner.is_some());
+    assert_eq!(
+        scene.without_panel(
+            PanelState::Unavailable,
+            session,
+            now + Duration::from_secs(2)
+        ),
+        PanelState::Unavailable
+    );
+    assert!(scene.selection.planner.is_none());
+    assert!(scene.cache.is_none());
+    assert!(scene.history.maps.contains_key(&[-92, 48]));
+    scene.cache = Some(canal_cache());
+    assert_eq!(
+        scene.without_panel(PanelState::Closed, session, now),
+        PanelState::Closed
+    );
+    assert!(scene.cache.is_none());
+    scene.cache = Some(canal_cache());
+    assert_eq!(
+        scene.without_panel(
+            PanelState::Unavailable,
+            WorldSession {
+                hash: 99,
+                ..session
+            },
+            now
+        ),
+        PanelState::Unavailable
+    );
+    assert!(scene.cache.is_none());
+}
