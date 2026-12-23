@@ -84,8 +84,7 @@ impl View {
                 bounds,
                 settings,
                 Some(&rewards),
-                None,
-                &BTreeMap::new(),
+                &ritual::Selection::default(),
                 &mut frame.marks,
             );
         }

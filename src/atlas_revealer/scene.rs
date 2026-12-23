@@ -28,7 +28,7 @@ use super::{
     content::{Tag, display_tags, tags},
     metadata::{is_arbiter, stock_name},
     reader::{Grid, NodeGeometry, Panel, PanelState, Projection, Rect, Snapshot, State},
-    ritual::{self, Live, Planner},
+    ritual::{self, Live},
     routes::{Routes, group_targets, matches_group, matches_search, normalize, path_color, query},
     settings::{AtlasSettings, Group, GroupKind, Rgba},
 };
@@ -50,10 +50,7 @@ pub struct Scene {
     world: World,
     cache: Option<Cache>,
     history: SearchHistory,
-    ritual: Option<Live>,
-    selection: ritual::Selection,
-    last_ritual: Option<Instant>,
-    preview: Option<(Grid, BTreeMap<Grid, [Option<usize>; 2]>)>,
+    ritual: ritual::Session,
     picture: Option<Picture>,
     map_starts: (Option<WorldSession>, BTreeSet<Grid>),
     snapshots: snapshots::Snapshots,
@@ -98,7 +95,7 @@ impl Scene {
             "age_ms":cache.confirmed_at.elapsed().as_millis(),
 
             "projected": self.picture.as_ref().map(|picture| picture.anchors.iter().flatten().count()),
-            "ritual_paths": self.selection.planner.as_ref().map(|planner| planner.paths.len()),
+            "ritual_paths": self.ritual.selection.planner.as_ref().map(|planner| planner.paths.len()),
             "sample": cache.snapshot.nodes.iter().filter(|node| !node.id.is_empty()).take(128).map(|node| json!({
                 "grid": node.grid, "id": node.id, "name": node.name, "state": format!("{:?}", node.state),
                 "badges": node.badges, "labels": node.content_labels,
@@ -191,7 +188,7 @@ impl Scene {
         let picture = Picture::sample(game, panel, bounds, &cache.snapshot, cache.changed_at);
         #[cfg(feature = "diagnostics")]
         drop(probe);
-        if !ritual_active && self.last_ritual.is_none() && self.picture.as_ref() == Some(&picture) {
+        if !ritual_active && !self.ritual.active() && self.picture.as_ref() == Some(&picture) {
             return Some(FrameUpdate::Unchanged);
         }
 
@@ -220,52 +217,28 @@ impl Scene {
         );
         self.picture = Some(picture);
         if ritual_active {
-            let mut replan = self.selection.planner.is_none();
-            if self
-                .last_ritual
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(150))
-            {
-                self.last_ritual = Some(now);
-                let updated = Live::read(game, panel, &cache.snapshot.nodes);
-                if updated != self.ritual {
-                    self.ritual = updated;
-                    self.preview = None;
-                    replan = true;
-                }
-            }
-            if settings.ritual_planner && replan {
-                self.selection.replace(Some(Arc::new(
-                    self.ritual
-                        .as_ref()
-                        .map_or_else(Planner::default, |live| live.plan(&cache.snapshot.nodes)),
-                )));
-            } else if !settings.ritual_planner {
-                self.selection.replace(None);
-            }
-
-            if let Some(live) = &self.ritual {
-                let hover = settings
-                    .predict_ritual
-                    .then(|| crate::platform::cursor(bounds))
-                    .flatten()
-                    .and_then(|cursor| cache.snapshot.hovered_start(&rects, cursor));
-                if let Some(start) = hover {
-                    if self.preview.as_ref().is_none_or(|(grid, _)| *grid != start) {
-                        self.preview = Some((start, live.preview(start)));
-                    }
-                } else {
-                    self.preview = None;
-                }
-                cache.paint_ritual(
-                    &rects,
-                    bounds,
-                    settings,
-                    self.preview.as_ref().map(|(_, preview)| preview),
-                    self.selection.planner.as_deref(),
-                    &self.selection.paths,
-                    &mut frame.marks,
-                );
-            }
+            let nodes = &cache.snapshot.nodes;
+            self.ritual.update(
+                now,
+                nodes,
+                settings.ritual_planner,
+                || Live::read(game, panel, nodes),
+                || {
+                    settings
+                        .predict_ritual
+                        .then(|| crate::platform::cursor(bounds))
+                        .flatten()
+                        .and_then(|cursor| cache.snapshot.hovered_start(&rects, cursor))
+                },
+            );
+            cache.paint_ritual(
+                &rects,
+                bounds,
+                settings,
+                self.ritual.preview(),
+                &self.ritual.selection,
+                &mut frame.marks,
+            );
         } else {
             self.reset_ritual();
         }
@@ -277,18 +250,15 @@ impl Scene {
     }
 
     pub fn selection(&self) -> &ritual::Selection {
-        &self.selection
+        &self.ritual.selection
     }
 
     pub fn toggle_path(&mut self, path: &[Grid]) {
-        self.selection.toggle(path);
+        self.ritual.selection.toggle(path);
     }
 
     pub fn reset_ritual(&mut self) {
-        self.ritual = None;
-        self.selection.replace(None);
-        self.last_ritual = None;
-        self.preview = None;
+        self.ritual.reset();
     }
 }
 

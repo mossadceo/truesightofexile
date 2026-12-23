@@ -2,17 +2,16 @@ use super::*;
 
 use super::projection::{center, estimate_atlas_projection};
 impl Cache {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_ritual(
         &self,
         rects: &BTreeMap<Grid, Rect>,
         bounds: Bounds,
         settings: &AtlasSettings,
         preview: Option<&BTreeMap<Grid, [Option<usize>; 2]>>,
-        plan: Option<&Planner>,
-        selected: &BTreeMap<Vec<Grid>, usize>,
+        selection: &ritual::Selection,
         marks: &mut Vec<Mark>,
     ) {
+        let selected = &selection.paths;
         if preview.is_none_or(BTreeMap::is_empty) && selected.is_empty() {
             return;
         }
@@ -48,7 +47,7 @@ impl Cache {
                 }
             }
         }
-        if let Some(plan) = plan {
+        if let Some(plan) = &selection.planner {
             for chain in plan
                 .paths
                 .iter()

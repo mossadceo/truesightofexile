@@ -549,12 +549,15 @@ fn unavailable_panel_holds_a_fresh_visit_without_projecting_old_widgets() {
     let mut scene = Scene::default();
     scene.history.observe(&cache);
     scene.cache = Some(cache);
-    scene.selection.replace(Some(Arc::new(Planner::default())));
+    scene
+        .ritual
+        .selection
+        .replace(Some(Arc::new(ritual::Planner::default())));
     assert_eq!(
         scene.without_panel(PanelState::Unavailable, session, now),
         PanelState::Loading
     );
-    assert!(scene.selection.planner.is_some());
+    assert!(scene.ritual.selection.planner.is_some());
     assert_eq!(
         scene.without_panel(
             PanelState::Unavailable,
@@ -563,7 +566,7 @@ fn unavailable_panel_holds_a_fresh_visit_without_projecting_old_widgets() {
         ),
         PanelState::Unavailable
     );
-    assert!(scene.selection.planner.is_none());
+    assert!(scene.ritual.selection.planner.is_none());
     assert!(scene.cache.is_none());
     assert!(scene.history.maps.contains_key(&[-92, 48]));
     scene.cache = Some(canal_cache());

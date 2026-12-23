@@ -1,5 +1,7 @@
 mod selection;
+mod session;
 pub use selection::Selection;
+pub(super) use session::Session;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::{
@@ -55,7 +57,9 @@ impl Live {
         let stats = atlas_stats(game, panel)?;
         let data = span(game, field(CANDIDATES), 68, 65_536)?;
         let candidates: BTreeMap<_, _> = data
-            .chunks_exact(68)
+            .as_chunks::<68>()
+            .0
+            .iter()
             .map(|row| {
                 let mut choices: Vec<_> = (0..5)
                     .map(|i| grid(row, 8 + i * 12))
@@ -394,7 +398,9 @@ fn span(game: &Game, address: usize, stride: usize, limit: usize) -> Option<Vec<
 fn read_grids(game: &Game, address: usize, limit: usize) -> Option<Vec<Grid>> {
     Some(
         span(game, address, 8, limit)?
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|record| grid(record, 0))
             .collect(),
     )
@@ -406,7 +412,9 @@ pub(super) fn atlas_stats(game: &Game, panel: Panel) -> Option<BTreeMap<u32, i32
     let stats = game.mem.pointer(object + 0x3ca8)?;
     let bytes = span(game, stats + 0x418, 40, 8192)?;
     let values: BTreeMap<_, _> = bytes
-        .chunks_exact(40)
+        .as_chunks::<40>()
+        .0
+        .iter()
         .filter_map(|record| {
             let key = dword(record, 0);
             let value = dword(record, 8) as i32;
