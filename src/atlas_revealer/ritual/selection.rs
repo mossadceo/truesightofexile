@@ -22,7 +22,9 @@ impl Selection {
         if self.planner.is_none() && planner.is_none() {
             return;
         }
-        if !self.paths.is_empty() {
+        // A transient read failure has no chains to paint. Reconcile the
+        // user's choices only against a real plan or a confirmed reset.
+        if !self.paths.is_empty() && planner.as_ref().is_none_or(|plan| plan.ready) {
             let mut retained = BTreeMap::new();
             if let Some(new) = &planner {
                 for chain in &new.paths {

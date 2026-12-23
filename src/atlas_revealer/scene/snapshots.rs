@@ -120,6 +120,10 @@ impl Scene {
                 mark_running_map(&mut snapshot, &area.code, &self.map_starts.1);
             }
             self.track_starts(session, &snapshot);
+            if let Some(cache) = &self.cache {
+                self.ritual
+                    .observe_nodes(&cache.snapshot.nodes, &snapshot.nodes);
+            }
             #[cfg(feature = "diagnostics")]
             crate::bug_reports::event(
                 "atlas",

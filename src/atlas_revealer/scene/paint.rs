@@ -12,7 +12,9 @@ impl Cache {
         marks: &mut Vec<Mark>,
     ) {
         let selected = &selection.paths;
-        if preview.is_none_or(BTreeMap::is_empty) && selected.is_empty() {
+        if preview.is_none_or(BTreeMap::is_empty)
+            && (selected.is_empty() || selection.planner.as_ref().is_none_or(|plan| !plan.ready))
+        {
             return;
         }
         let scale = (settings.scale

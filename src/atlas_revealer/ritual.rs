@@ -225,10 +225,12 @@ impl Live {
     }
 
     pub fn plan(&self, nodes: &[Node]) -> Planner {
-        let names: BTreeMap<_, _> = nodes
-            .iter()
-            .map(|node| (node.grid, node.name.as_str()))
-            .collect();
+        let mut planner = self.enumerate();
+        planner.label(self.committed.last().copied(), nodes);
+        planner
+    }
+
+    fn enumerate(&self) -> Planner {
         let roots: BTreeSet<_> = match self.committed.last() {
             Some(&last) => BTreeSet::from([last]),
             None => self
@@ -238,10 +240,8 @@ impl Live {
                 .filter(|grid| !self.blocked.contains(grid))
                 .collect(),
         };
-        let active = self.committed.last().copied();
         let mut planner = Planner {
             starts: roots.len(),
-            active: active.map(|grid| grid_name(&names, grid)),
             ready: true,
             ..Planner::default()
         };
@@ -262,7 +262,6 @@ impl Live {
                 live: self,
                 prefix,
                 depth,
-                names: &names,
                 rolls: &mut rolls,
                 max: (planner.paths.len() + share).min(MAX_PATHS),
                 budget: &mut budget,
@@ -282,7 +281,6 @@ struct Enumeration<'a> {
     live: &'a Live,
     prefix: usize,
     depth: usize,
-    names: &'a BTreeMap<Grid, &'a str>,
     rolls: &'a mut BTreeMap<(usize, usize), [Option<usize>; 2]>,
     max: usize,
     budget: &'a mut usize,
@@ -298,14 +296,9 @@ impl Enumeration<'_> {
         *self.budget -= 1;
         if rewards.len() == self.depth {
             let grid = path[self.prefix - 1..].to_vec();
-            let label = grid
-                .iter()
-                .map(|&grid| grid_name(self.names, grid))
-                .collect::<Vec<_>>()
-                .join(" → ");
             self.planner.paths.push(Chain {
                 grid,
-                label,
+                label: String::new(),
                 rewards: rewards.clone(),
             });
             return;
@@ -334,7 +327,7 @@ impl Enumeration<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Planner {
     pub paths: Vec<Chain>,
     pub starts: usize,
@@ -343,6 +336,25 @@ pub struct Planner {
     pub ready: bool,
 }
 
+impl Planner {
+    fn label(&mut self, active: Option<Grid>, nodes: &[Node]) {
+        let names: BTreeMap<_, _> = nodes
+            .iter()
+            .map(|node| (node.grid, node.name.as_str()))
+            .collect();
+        self.active = active.map(|grid| grid_name(&names, grid));
+        for chain in &mut self.paths {
+            chain.label = chain
+                .grid
+                .iter()
+                .map(|&grid| grid_name(&names, grid))
+                .collect::<Vec<_>>()
+                .join(" → ");
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Chain {
     pub grid: Vec<Grid>,
     pub label: String,
