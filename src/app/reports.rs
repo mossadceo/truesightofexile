@@ -1,3 +1,4 @@
+mod timing;
 use super::*;
 use crate::{bug_reports, map_ui::View};
 use serde_json::json;
@@ -8,15 +9,22 @@ pub(super) struct Reports {
     save: Option<mpsc::Receiver<io::Result<PathBuf>>>,
     last_frame: Option<Instant>,
     mode: Option<Mode>,
+    timing: Option<timing::Timings>,
 }
 
 impl Reports {
     pub fn start() -> Self {
         bug_reports::start_run();
-        Self::default()
+        Self {
+            timing: std::env::var_os("TSOE_FRAME_PERF").map(|_| timing::Timings::default()),
+            ..Self::default()
+        }
     }
 
     pub fn finish(self) -> io::Result<()> {
+        if let Some(timing) = self.timing {
+            timing.flush();
+        }
         if let Some(job) = self.save {
             job.recv().map_err(io::Error::other)??;
         }
@@ -43,9 +51,8 @@ impl Runtime {
     pub(super) fn handle_reports(&mut self, actions: &Actions, paused: bool) {
         let editor = &self.editor;
         self.reports.poll(editor, self.settings.language);
-        // Keep the explicit DEV mark usable for diagnosing an attach failure.
-        let target = self.connection.window().map(ClientWindow::handle);
-        let window = target.or_else(platform::game_window);
+        // A report may capture only the verified client, including window-only mode.
+        let window = self.connection.window().map(ClientWindow::handle);
         let hotkey = window.is_some_and(platform::active) && !editor.capturing_hotkey();
         self.shell
             .set_report_hotkey(hotkey && !editor.report_open());
@@ -61,7 +68,7 @@ impl Runtime {
             let game = game?;
             let area = game.area(world)?;
             let player = session.and_then(|s| game.position(s.render));
-            let bounds = platform::game_bounds(target?)?;
+            let bounds = platform::game_bounds(window?)?;
             let view = session
                 .and_then(|s| game.map_view(s, bounds.width, bounds.height, &self.settings, None));
             Some(json!({
@@ -100,8 +107,11 @@ impl Runtime {
         }
     }
 
-    pub(super) fn record_frame(&mut self, now: Instant) {
+    pub(super) fn record_frame(&mut self, now: Instant, delivery: Delivery) {
         let mode = self.presenter.mode();
+        if let Some(timing) = &mut self.reports.timing {
+            timing.record(mode, delivery, now.elapsed());
+        }
         if self.reports.mode != Some(mode) {
             self.reports.mode = Some(mode);
             bug_reports::event("display", json!(format!("{mode:?}")));

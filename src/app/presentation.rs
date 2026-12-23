@@ -43,6 +43,14 @@ pub(super) enum Mode {
     Radar,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Delivery {
+    Drawn,
+    Reused,
+    Hidden,
+    Recovering,
+}
+
 enum Shown {
     Hidden(Hidden),
     Radar(Bounds, Position, View, Option<usize>),
@@ -110,9 +118,9 @@ impl Presenter {
         target: &mut impl Target,
         layer: Layer<'_>,
         now: Instant,
-    ) -> io::Result<()> {
+    ) -> io::Result<Delivery> {
         if !self.ready(now) {
-            return Ok(());
+            return Ok(Delivery::Recovering);
         }
         let result = self.draw(target, layer);
         if result.is_err() {
@@ -130,42 +138,48 @@ impl Presenter {
         Shown::Hidden(reason)
     }
 
-    fn draw(&mut self, target: &mut impl Target, layer: Layer<'_>) -> io::Result<()> {
+    fn draw(&mut self, target: &mut impl Target, layer: Layer<'_>) -> io::Result<Delivery> {
         self.shown = match layer {
             Layer::Hidden(reason) => self.hidden(target, reason),
             Layer::Atlas(_, FrameUpdate::Waiting) => self.hidden(target, Hidden::AtlasPending),
             Layer::Prices(prices) => {
-                if prices.changed || !matches!(self.shown,Shown::Prices(b) if b == prices.bounds) {
-                    target.marks(prices.bounds, prices.frame)?;
+                if !prices.changed && matches!(self.shown, Shown::Prices(b) if b == prices.bounds) {
+                    return Ok(Delivery::Reused);
                 }
+                target.marks(prices.bounds, prices.frame)?;
                 Shown::Prices(prices.bounds)
             }
             Layer::Atlas(bounds, FrameUpdate::Unchanged) => {
                 // Reuse is only valid for a confirmed Atlas picture at these bounds.
-                if matches!(self.shown,Shown::Atlas(previous,_) if previous == bounds) {
-                    return Ok(());
+                if matches!(self.shown, Shown::Atlas(previous, _) if previous == bounds) {
+                    return Ok(Delivery::Reused);
                 }
                 self.hidden(target, Hidden::NoView)
             }
             Layer::Atlas(bounds, FrameUpdate::Draw(next)) => {
-                if matches!(&self.shown,Shown::Atlas(b,frame) if *b == bounds && *frame == next) {
-                    return Ok(());
+                if matches!(&self.shown, Shown::Atlas(b, frame) if *b == bounds && *frame == next) {
+                    return Ok(Delivery::Reused);
                 }
                 target.marks(bounds, &next)?;
                 Shown::Atlas(bounds, next)
             }
             Layer::Radar(bounds, update) => {
                 let frame = update.frame;
-                if update.changed
-                    || !matches!(self.shown,Shown::Radar(b,p,v,s)
-                    if (b,p,v,s) == (bounds,frame.player,frame.view,frame.selected))
+                if !update.changed
+                    && matches!(self.shown, Shown::Radar(b, p, v, s)
+                    if (b, p, v, s) == (bounds, frame.player, frame.view, frame.selected))
                 {
-                    target.radar(bounds, update)?;
+                    return Ok(Delivery::Reused);
                 }
+                target.radar(bounds, update)?;
                 Shown::Radar(bounds, frame.player, frame.view, frame.selected)
             }
         };
-        Ok(())
+        Ok(if matches!(self.shown, Shown::Hidden(_)) {
+            Delivery::Hidden
+        } else {
+            Delivery::Drawn
+        })
     }
 
     #[cfg(feature = "diagnostics")]
@@ -186,103 +200,4 @@ impl Presenter {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::expedition::Prices;
-
-    const BOUNDS: Bounds = Bounds {
-        x: 0,
-        y: 0,
-        width: 800,
-        height: 600,
-    };
-
-    #[derive(Default)]
-    struct Surface {
-        draws: usize,
-        resets: usize,
-        hidden: bool,
-        fail: bool,
-    }
-
-    impl Target for Surface {
-        fn hide(&mut self) {
-            self.hidden = true;
-        }
-        fn reset_graphics(&mut self) {
-            self.hide();
-            self.resets += 1;
-        }
-        fn marks(&mut self, _: Bounds, _: &Frame) -> io::Result<()> {
-            self.draws += 1;
-            if self.fail {
-                return Err(io::Error::other("lost surface"));
-            }
-            self.hidden = false;
-            Ok(())
-        }
-        fn radar(&mut self, _: Bounds, _: radar::Update<'_>) -> io::Result<()> {
-            unreachable!()
-        }
-    }
-
-    fn atlas() -> Layer<'static> {
-        Layer::Atlas(BOUNDS, FrameUpdate::Draw(Frame::default()))
-    }
-
-    #[test]
-    fn identical_atlas_redraws_once_after_prices_or_focus_loss() {
-        let now = Instant::now();
-        let mut presenter = Presenter::default();
-        let mut target = Surface::default();
-        let frame = Frame::default();
-        let prices = |changed| {
-            Layer::Prices(Prices {
-                bounds: BOUNDS,
-                frame: &frame,
-                changed,
-            })
-        };
-        for layer in [
-            atlas(),
-            atlas(),
-            prices(false),
-            prices(false),
-            prices(true),
-            atlas(),
-            atlas(),
-            Layer::Hidden(Hidden::Focus),
-            atlas(),
-            atlas(),
-        ] {
-            presenter.show(&mut target, layer, now).unwrap();
-        }
-        assert_eq!(target.draws, 5);
-        assert!(!target.hidden);
-        assert_eq!(presenter.mode(), Mode::Atlas);
-    }
-
-    #[test]
-    fn a_failed_frame_is_never_confirmed_and_the_same_picture_is_retried() {
-        let mut now = Instant::now();
-        let mut presenter = Presenter::default();
-        let mut target = Surface {
-            fail: true,
-            ..Surface::default()
-        };
-        for delay in [100, 200, 400, 800, 1600, 2000, 2000] {
-            assert!(presenter.show(&mut target, atlas(), now).is_err());
-            assert!(target.hidden);
-            assert_eq!(presenter.mode(), Mode::Hidden(Hidden::Recovering));
-            now += Duration::from_millis(delay);
-            assert!(!presenter.ready(now - Duration::from_millis(1)));
-            assert!(presenter.ready(now));
-        }
-        target.fail = false;
-        presenter.show(&mut target, atlas(), now).unwrap();
-        presenter.show(&mut target, atlas(), now).unwrap();
-        assert_eq!((target.resets, target.draws), (7, 8));
-        assert_eq!(presenter.mode(), Mode::Atlas);
-        assert!(!presenter.recovering());
-    }
-}
+mod tests;

@@ -21,7 +21,7 @@ use crate::{
     shell::{Actions, Shell},
 };
 use cadence::Cadence;
-use presentation::{Mode, Presenter};
+use presentation::{Delivery, Mode, Presenter};
 use screen::{Focus, Hidden, Layer};
 use std::{io, sync::Arc, time::Instant};
 
@@ -89,12 +89,12 @@ impl Runtime {
         self.handle_reports(&actions, paused);
         let focus = self.update_windows(&actions);
         let recovering = self.presenter.recovering();
-        self.update_display(focus, paused, now);
+        let _delivery = self.update_display(focus, paused, now);
         if recovering != self.presenter.recovering() {
             self.editor.set_display_error(self.presenter.recovering());
         }
         #[cfg(feature = "diagnostics")]
-        self.record_frame(now);
+        self.record_frame(now, _delivery);
     }
 
     fn apply_settings(&mut self, reload: bool, now: Instant) {
@@ -186,7 +186,7 @@ impl Runtime {
         focus
     }
 
-    fn update_display(&mut self, focus: Focus, paused: bool, now: Instant) {
+    fn update_display(&mut self, focus: Focus, paused: bool, now: Instant) -> Delivery {
         let settings = &self.settings;
         let editor = &self.editor;
         let target = self.connection.window();
@@ -210,7 +210,7 @@ impl Runtime {
         }
         if !self.presenter.ready(now) {
             editor.set_ritual(self.atlas.selection(), None);
-            return;
+            return Delivery::Recovering;
         }
 
         let radar_world = self.radar.world_session();
@@ -283,13 +283,18 @@ impl Runtime {
                 _ => atlas.clear(),
             }
         }
-        if let Err(_error) = self.presenter.show(&mut self.overlay, layer, now) {
-            #[cfg(feature = "diagnostics")]
-            crate::bug_reports::event("display_error", serde_json::json!(_error.to_string()));
-        }
+        let delivery = self
+            .presenter
+            .show(&mut self.overlay, layer, now)
+            .unwrap_or_else(|_error| {
+                #[cfg(feature = "diagnostics")]
+                crate::bug_reports::event("display_error", serde_json::json!(_error.to_string()));
+                Delivery::Recovering
+            });
         if settings.atlas_revealer.enabled {
             editor.set_ritual(atlas.selection(), self.presenter.atlas_bounds());
         }
+        delivery
     }
 }
 
