@@ -15,6 +15,7 @@ struct Surface {
     resets: usize,
     hidden: bool,
     fail: bool,
+    clipped: bool,
 }
 
 impl Target for Surface {
@@ -33,10 +34,14 @@ impl Target for Surface {
         self.hidden = false;
         Ok(())
     }
-    fn radar(&mut self, _: Bounds, _: radar::Update<'_>) -> io::Result<()> {
+    fn radar(&mut self, _: Bounds, _: radar::Update<'_>) -> io::Result<RadarOutput> {
         self.radar_draws += 1;
+        if self.clipped {
+            self.hidden = true;
+            return Ok(RadarOutput::Clipped);
+        }
         self.hidden = false;
-        Ok(())
+        Ok(RadarOutput::Visible)
     }
 }
 
@@ -211,4 +216,32 @@ fn layer_choice_and_presentation_stay_in_sync_across_recovery() {
     }
     assert_eq!(radar_calls, 4);
     assert_eq!((target.radar_draws, target.draws, target.resets), (2, 5, 1));
+
+    // Clipping is a successful hide. Never record a visible Radar frame for it.
+    let radar = |changed| {
+        Layer::Radar(
+            BOUNDS,
+            radar::Update {
+                frame,
+                contour: &contour,
+                changed,
+            },
+        )
+    };
+    target.clipped = true;
+    assert_eq!(
+        presenter.show(&mut target, radar(true), start).unwrap(),
+        Off
+    );
+    assert_eq!(presenter.mode(), Mode::Hidden(Hidden::NoView));
+    assert!(!presenter.recovering());
+    target.clipped = false;
+    assert_eq!(
+        presenter.show(&mut target, radar(false), start).unwrap(),
+        Drawn
+    );
+    assert_eq!(
+        presenter.show(&mut target, radar(false), start).unwrap(),
+        Reused
+    );
 }

@@ -203,7 +203,7 @@ impl Runtime {
         }
         editor.sync_visibility();
         let focus = Focus::from_windows(
-            target.is_some_and(ClientWindow::focused),
+            target.map(ClientWindow::focused),
             editor.focused_overlay() || ritual,
         );
         let shortcut = if editor.capturing_hotkey() || editor.preset_dialog_active() {
@@ -211,7 +211,7 @@ impl Runtime {
         } else {
             &self.settings.settings_hotkey
         };
-        if let Some(available) = self.shell.set_input_active(focus != Focus::Away, shortcut) {
+        if let Some(available) = self.shell.set_input_active(focus.accepts_input(), shortcut) {
             editor.set_hotkey_available(&self.settings.settings_hotkey, available);
         }
         focus

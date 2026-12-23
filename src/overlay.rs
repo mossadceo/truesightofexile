@@ -40,6 +40,32 @@ const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
     red as u32 | (green as u32) << 8 | (blue as u32) << 16
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RadarOutput {
+    Visible,
+    Clipped,
+}
+
+// UpdateLayeredWindow copies the entire bitmap, including transparent pixels.
+// Use the same intersection to decide visibility for both rendering paths.
+fn radar_destination(bounds: Bounds, frame: &Frame<'_>) -> Option<Bounds> {
+    let settings = frame.settings;
+    if frame.view.large
+        && (!settings.poi_in_clip || (settings.contour && !settings.contour_in_clip))
+    {
+        return Some(bounds);
+    }
+    let [l, t, r, b] = frame.view.clip;
+    let (left, top) = (l.max(0), t.max(0));
+    let (right, bottom) = (r.min(bounds.width), b.min(bounds.height));
+    (left < right && top < bottom).then(|| Bounds {
+        x: bounds.x + left,
+        y: bounds.y + top,
+        width: right - left,
+        height: bottom - top,
+    })
+}
+
 pub struct Overlay {
     window: HWND,
     surface: Option<Surface>,
@@ -113,11 +139,15 @@ impl Overlay {
         bounds: Bounds,
         frame: Frame<'_>,
         contour: &std::sync::Arc<[[Position; 2]]>,
-    ) -> io::Result<()> {
+    ) -> io::Result<RadarOutput> {
+        let Some(destination) = radar_destination(bounds, &frame) else {
+            self.hide();
+            return Ok(RadarOutput::Clipped);
+        };
         self.ensure_window()?;
         if self.split_enabled && frame.view.large && frame.settings.contour && !contour.is_empty() {
             match self.draw_split(bounds, &frame, contour) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(RadarOutput::Visible),
                 Err(_) => {
                     self.contour_layer = None;
                     self.split_enabled = false;
@@ -125,35 +155,12 @@ impl Overlay {
             }
         }
         self.hide_contour();
-        self.draw_combined(bounds, frame)
-    }
-
-    fn draw_combined(&mut self, mut bounds: Bounds, frame: Frame<'_>) -> io::Result<()> {
-        let mut origin = [0, 0];
-        // UpdateLayeredWindow copies the entire bitmap, including transparent pixels.
-        let settings = frame.settings;
-        if !frame.view.large
-            || (settings.poi_in_clip && (!settings.contour || settings.contour_in_clip))
-        {
-            let [l, t, r, b] = frame.view.clip;
-            let (x, y) = (l.max(0), t.max(0));
-            let (w, h) = (r.min(bounds.width) - x, b.min(bounds.height) - y);
-            if w <= 0 || h <= 0 {
-                self.hide();
-                return Ok(());
-            }
-            bounds = Bounds {
-                x: bounds.x + x,
-                y: bounds.y + y,
-                width: w,
-                height: h,
-            };
-            origin = [x, y];
-        }
-        self.present(bounds, false, frame.view.large, |surface| {
+        let origin = [destination.x - bounds.x, destination.y - bounds.y];
+        self.present(destination, false, frame.view.large, |surface| {
             surface.draw(frame, origin, false);
             Ok(())
-        })
+        })?;
+        Ok(RadarOutput::Visible)
     }
 
     pub fn draw_marks(&mut self, bounds: Bounds, frame: &crate::display::Frame) -> io::Result<()> {

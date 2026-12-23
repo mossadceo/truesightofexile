@@ -8,18 +8,24 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Focus {
+    NoClient,
     Game,
     Companion,
     Away,
 }
 
 impl Focus {
-    pub fn from_windows(game: bool, companion: bool) -> Self {
+    pub fn from_windows(game: Option<bool>, companion: bool) -> Self {
         match (game, companion) {
-            (true, _) => Self::Game,
-            (_, true) => Self::Companion,
-            _ => Self::Away,
+            (None, _) => Self::NoClient,
+            (Some(true), _) => Self::Game,
+            (Some(false), true) => Self::Companion,
+            (Some(false), false) => Self::Away,
         }
+    }
+
+    pub fn accepts_input(self) -> bool {
+        matches!(self, Self::Game | Self::Companion)
     }
 }
 
@@ -50,8 +56,10 @@ pub(super) fn select<'a, T: Copy>(
     atlas: impl FnOnce(T) -> Option<(Bounds, FrameUpdate)>,
     radar: impl FnOnce(T) -> Result<(Bounds, radar::Update<'a>), Hidden>,
 ) -> Layer<'a> {
-    if focus == Focus::Away {
-        return Layer::Hidden(Hidden::Focus);
+    match focus {
+        Focus::NoClient => return Layer::Hidden(Hidden::NoGame),
+        Focus::Away => return Layer::Hidden(Hidden::Focus),
+        Focus::Game | Focus::Companion => {}
     }
     if focus == Focus::Game
         && let Some(prices) = prices
@@ -89,7 +97,7 @@ mod tests {
     #[test]
     fn focus_controls_capture_more_strictly_than_the_map() {
         let frame = Frame::default();
-        for focus in [Focus::Game, Focus::Companion, Focus::Away] {
+        for focus in [Focus::Game, Focus::Companion, Focus::Away, Focus::NoClient] {
             let prices = Prices {
                 bounds: BOUNDS,
                 frame: &frame,
@@ -111,8 +119,21 @@ mod tests {
                 (Focus::Game, Layer::Prices(_))
                     | (Focus::Companion, Layer::Atlas(..))
                     | (Focus::Away, Layer::Hidden(Hidden::Focus))
+                    | (Focus::NoClient, Layer::Hidden(Hidden::NoGame))
             ));
         }
+    }
+
+    #[test]
+    fn a_missing_client_overrides_stale_companion_focus_and_disables_hotkeys() {
+        for companion in [true, false] {
+            let focus = Focus::from_windows(None, companion);
+            assert_eq!(focus, Focus::NoClient);
+            assert!(!focus.accepts_input());
+        }
+        assert!(Focus::from_windows(Some(true), false).accepts_input());
+        assert!(Focus::from_windows(Some(false), true).accepts_input());
+        assert!(!Focus::from_windows(Some(false), false).accepts_input());
     }
 
     #[test]

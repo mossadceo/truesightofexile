@@ -5,7 +5,7 @@ use crate::{
     display::{Bounds, Frame, FrameUpdate},
     game::Position,
     map_ui::View,
-    overlay::Overlay,
+    overlay::{Overlay, RadarOutput},
     radar,
 };
 use std::{
@@ -17,7 +17,7 @@ pub(super) trait Target {
     fn hide(&mut self);
     fn reset_graphics(&mut self);
     fn marks(&mut self, bounds: Bounds, frame: &Frame) -> io::Result<()>;
-    fn radar(&mut self, bounds: Bounds, update: radar::Update<'_>) -> io::Result<()>;
+    fn radar(&mut self, bounds: Bounds, update: radar::Update<'_>) -> io::Result<RadarOutput>;
 }
 
 impl Target for Overlay {
@@ -30,7 +30,7 @@ impl Target for Overlay {
     fn marks(&mut self, bounds: Bounds, frame: &Frame) -> io::Result<()> {
         self.draw_marks(bounds, frame)
     }
-    fn radar(&mut self, bounds: Bounds, update: radar::Update<'_>) -> io::Result<()> {
+    fn radar(&mut self, bounds: Bounds, update: radar::Update<'_>) -> io::Result<RadarOutput> {
         self.draw(bounds, update.frame, update.contour)
     }
 }
@@ -171,8 +171,12 @@ impl Presenter {
                 {
                     return Ok(Delivery::Reused);
                 }
-                target.radar(bounds, update)?;
-                Shown::Radar(bounds, frame.player, frame.view, frame.selected)
+                match target.radar(bounds, update)? {
+                    RadarOutput::Visible => {
+                        Shown::Radar(bounds, frame.player, frame.view, frame.selected)
+                    }
+                    RadarOutput::Clipped => Shown::Hidden(Hidden::NoView),
+                }
             }
         };
         Ok(if matches!(self.shown, Shown::Hidden(_)) {

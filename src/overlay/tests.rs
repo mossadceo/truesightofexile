@@ -223,10 +223,11 @@ fn minimap_crops_the_window_and_large_map_restores_it() {
         contour_in_clip: false,
         ..Default::default()
     };
-    let contour = [[player, Position { x: 20., ..player }]];
+    let contour: crate::radar::Contour =
+        std::sync::Arc::from([[player, Position { x: 20., ..player }]]);
     for large in [false, true, false] {
         overlay
-            .draw_combined(
+            .draw(
                 bounds,
                 Frame {
                     player,
@@ -246,6 +247,7 @@ fn minimap_crops_the_window_and_large_map_restores_it() {
                     reached_sockets: &Default::default(),
                     reached: &Default::default(),
                 },
+                &contour,
             )
             .unwrap();
         let surface = overlay.surface.as_ref().unwrap();
@@ -299,6 +301,50 @@ fn radar_frame<'a>(
         settings,
         reached_sockets: reached,
         reached,
+    }
+}
+
+#[test]
+fn clipping_every_layer_hides_both_rendering_paths_until_the_map_returns() {
+    let bounds = Bounds {
+        x: -12000,
+        y: -12000,
+        width: 320,
+        height: 180,
+    };
+    let settings = Settings {
+        contour: true,
+        contour_in_clip: true,
+        poi_in_clip: true,
+        ..Default::default()
+    };
+    let contour = test_contour();
+    let reached = Default::default();
+    let mut frame = radar_frame(&settings, &contour, &reached);
+    for split in [true, false] {
+        let mut overlay = message_window();
+        overlay.split_enabled = split;
+        for clip in [
+            [0, 0, 320, 180],
+            [320, 10, 340, 50],
+            [0, -50, 180, 0],
+            [i32::MAX, 10, i32::MIN, 12],
+            [0, 0, 320, 180],
+        ] {
+            frame.view.clip = clip;
+            let visible = clip == [0, 0, 320, 180];
+            let outcome = overlay.draw(bounds, frame, &contour).unwrap();
+            assert_eq!(
+                outcome,
+                if visible {
+                    RadarOutput::Visible
+                } else {
+                    RadarOutput::Clipped
+                }
+            );
+            assert_eq!(unsafe { IsWindowVisible(overlay.window) != 0 }, visible);
+            assert_eq!(overlay.split_enabled, split);
+        }
     }
 }
 
