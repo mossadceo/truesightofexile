@@ -2,6 +2,8 @@
 //! The runtime and editor consume the same immutable revision. The writer
 //! owns that revision until completion, even if a newer one is published.
 mod files;
+mod watch;
+pub use watch::ProfileWatch;
 #[cfg(test)]
 mod tests;
 
@@ -26,43 +28,6 @@ pub struct Store {
 pub enum Refresh {
     Full,
     Ritual,
-}
-
-#[derive(Default)]
-pub struct ProfileWatch {
-    last: Option<Instant>,
-    job: Option<std::thread::JoinHandle<()>>,
-}
-
-impl ProfileWatch {
-    pub fn check(
-        &mut self,
-        store: &Store,
-        now: Instant,
-        force: bool,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        if force {
-            self.last = Some(now);
-            store.reload(true)?;
-        } else if self
-            .last
-            .is_none_or(|last| now - last >= Duration::from_millis(500))
-            && self.job.as_ref().is_none_or(|job| job.is_finished())
-        {
-            self.last = Some(now);
-            let store = store.clone();
-            self.job = Some(std::thread::spawn(move || {
-                if let Err(_error) = store.reload(false) {
-                    #[cfg(feature = "diagnostics")]
-                    crate::bug_reports::event(
-                        "settings_error",
-                        serde_json::json!(_error.to_string()),
-                    );
-                }
-            }));
-        }
-        Ok(())
-    }
 }
 
 /// A single publication keeps the icon sheet paired with the right settings.
@@ -255,7 +220,7 @@ impl Store {
         state.stage(Arc::new(settings));
     }
 
-    pub fn poll_settings(&self, now: Instant) -> Option<Active> {
+    fn poll_settings(&self, now: Instant) -> Option<Active> {
         let mut state = self.shared.lock().unwrap();
         if state
             .save_job
@@ -320,78 +285,6 @@ impl Store {
                 )
             }
         })
-    }
-
-    fn reload(&self, force: bool) -> Result<bool, Box<dyn std::error::Error>> {
-        let state = self.shared.lock().unwrap();
-        if state.save_job.is_some() {
-            if force {
-                return Err(state
-                    .current
-                    .language
-                    .text(
-                        "Дождитесь завершения сохранения и повторите загрузку.",
-                        "Wait for the current save to finish, then reload again.",
-                    )
-                    .into());
-            }
-            return Ok(false);
-        }
-        if !matches!(state.save, Save::Clean) && !force {
-            return Ok(false);
-        }
-        let revision = state.revision;
-        let current = state.active();
-        let expected = state.source.clone();
-        drop(state);
-        let source: Option<Arc<[u8]>> = Settings::profile_source(self.path())?.map(Into::into);
-        if source == expected && !force {
-            return Ok(false);
-        }
-        let settings = Settings::from_source(self.path(), source.as_deref())?;
-        let icons = if force || current.settings.atlas != settings.atlas {
-            IconSheet::load(self.path(), &settings.atlas)
-        } else {
-            current.icons
-        };
-        let mut state = self.shared.lock().unwrap();
-        if state.revision != revision
-            || state.source != expected
-            || state.closing
-            || state.save_job.is_some()
-        {
-            if force {
-                return Err(state
-                    .current
-                    .language
-                    .text(
-                        "Настройки изменились. Повторите загрузку.",
-                        "Settings changed. Retry reload.",
-                    )
-                    .into());
-            }
-            return Ok(false);
-        }
-        let lang = settings.language;
-        state.profile_status = if !matches!(state.save, Save::Clean) {
-            let path = recovery_copy(&state.current)?;
-            format!(
-                "{}: {}",
-                lang.text("Копия несохранённых изменений", "Copy of unsaved changes"),
-                path.display()
-            )
-        } else {
-            lang.text("Настройки прочитаны", "Settings reloaded").into()
-        };
-        state.source = source;
-        state.pending = true;
-
-        state.save = Save::Clean;
-        state.reloaded = Some(Refresh::Full);
-        state.icons = icons;
-        state.current = Arc::new(settings);
-        state.revision += 1;
-        Ok(true)
     }
 }
 

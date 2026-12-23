@@ -27,9 +27,8 @@ use std::{io, sync::Arc, time::Instant};
 
 struct Runtime {
     settings: Arc<Settings>,
-    profile: Store,
+    profile: ProfileWatch,
     editor: Editor,
-    profiles: ProfileWatch,
     connection: Connection,
     shell: Shell,
     overlay: Overlay,
@@ -51,12 +50,11 @@ pub fn run(profile: Store, editor: Editor) -> io::Result<()> {
     let mut app = Runtime {
         radar: Radar::new(icons),
         settings,
-        profile,
+        profile: ProfileWatch::start(profile),
         editor,
         shell,
         overlay: Overlay::new(),
         tray,
-        profiles: ProfileWatch::default(),
         connection: Connection::default(),
         presenter: Presenter::default(),
         cadence: Cadence::default(),
@@ -98,15 +96,14 @@ impl Runtime {
     }
 
     fn apply_settings(&mut self, reload: bool, now: Instant) {
-        if let Err(error) = self.profiles.check(&self.profile, now, reload) {
-            platform::settings_error(&error.to_string());
-            #[cfg(feature = "diagnostics")]
-            crate::bug_reports::event("settings_error", serde_json::json!(error.to_string()));
+        let update = self.profile.poll(now, reload);
+        if let Some(error) = update.error {
+            platform::settings_error(&error);
         }
         if let Some(Active {
             settings: next,
             icons,
-        }) = self.profile.poll_settings(now)
+        }) = update.active
         {
             self.radar.configure(&self.settings, &next, icons);
             if self.settings.atlas_revealer != next.atlas_revealer

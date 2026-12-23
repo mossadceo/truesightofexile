@@ -1,4 +1,4 @@
-use super::{ProfileWatch, Refresh, Store, save};
+use super::{ProfileWatch, Refresh, Store, save, watch::Reload};
 use crate::settings::{Language, Settings};
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,7 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
     let path = std::env::temp_dir().join(format!("tsoe-refresh-{}.json", std::process::id()));
     let store = store(path.clone(), None);
     std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
-    store.reload(false).unwrap();
+    store.reload(Reload::Automatic).unwrap();
     std::fs::remove_file(path).unwrap();
     assert!(
         !store
@@ -136,7 +136,7 @@ fn delayed_input_cannot_replace_a_profile_reloaded_from_disk() {
     let profile = store(path.clone(), None);
     let base = profile.current();
     std::fs::write(&path, br#"{"auto_connect":false,"uniform_icon_size":77}"#).unwrap();
-    assert!(profile.reload(false).unwrap());
+    assert!(profile.reload(Reload::Automatic).unwrap());
     let active = profile.take_reload().unwrap().0;
     assert!(matches!(
         profile.publish(&base, (*base).clone()),
@@ -147,6 +147,19 @@ fn delayed_input_cannot_replace_a_profile_reloaded_from_disk() {
     assert!(profile.flush().is_none());
     assert_eq!(Settings::read(&path).unwrap().uniform_icon_size, 77);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn reload_requested_before_a_new_edit_cannot_replace_it() {
+    let profile = store(Default::default(), None);
+    let request = Reload::Requested(profile.revision());
+    let before = profile.current();
+    let mut next = (*before).clone();
+    next.auto_connect = !before.auto_connect;
+    profile.publish(&before, next).unwrap();
+    assert!(profile.reload(request).is_err());
+    assert_ne!(profile.current().auto_connect, before.auto_connect);
+    assert!(profile.take_reload().is_none());
 }
 
 #[test]
@@ -261,13 +274,22 @@ fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
     wait_for_autosave(&store);
     assert!(Settings::read(&path).unwrap().contour);
     assert!(!Settings::read(&path).unwrap().hide_hubs);
-    assert!(!store.reload(false).unwrap());
+    assert!(!store.reload(Reload::Automatic).unwrap());
     store.poll_settings(Instant::now() + Duration::from_secs(10));
     assert!(store.shared.lock().unwrap().save_job.is_none());
-    ProfileWatch::default()
-        .check(&store, Instant::now(), true)
-        .unwrap();
-    let reloaded = store.poll_settings(Instant::now()).unwrap();
+    let mut watch = ProfileWatch::start(store.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut update = watch.poll(Instant::now(), true);
+    let reloaded = loop {
+        assert!(update.error.is_none());
+        if let Some(active) = update.active {
+            break active;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+        update = watch.poll(Instant::now(), false);
+    };
+    drop(watch);
     assert!(store.poll_settings(Instant::now()).is_none());
     assert!(!reloaded.settings.hide_hubs);
 
@@ -374,8 +396,8 @@ fn editor_and_radar_share_custom_icons_and_tray_reload_replaces_both_together() 
     let first = store.active().icons.unwrap();
     assert_eq!(first.sample([0, 0], 0, 0), old);
     write_png(new);
-    assert!(!store.reload(false).unwrap());
-    assert!(store.reload(true).unwrap());
+    assert!(!store.reload(Reload::Automatic).unwrap());
+    assert!(store.reload(Reload::Requested(store.revision())).unwrap());
     let gui = store.take_reload().unwrap().0.icons.unwrap();
     let radar = store.poll_settings(Instant::now()).unwrap().icons.unwrap();
     assert!(std::sync::Arc::ptr_eq(&gui, &radar));
@@ -386,10 +408,10 @@ fn editor_and_radar_share_custom_icons_and_tray_reload_replaces_both_together() 
         br#"{"atlas":"user.png","language":"en","auto_connect":false}"#,
     )
     .unwrap();
-    assert!(store.reload(false).unwrap());
+    assert!(store.reload(Reload::Automatic).unwrap());
     assert!(std::sync::Arc::ptr_eq(&store.active().icons.unwrap(), &gui));
     std::fs::remove_file(file).unwrap();
-    store.reload(true).unwrap();
+    store.reload(Reload::Requested(store.revision())).unwrap();
     assert!(store.active().icons.is_none());
     std::fs::remove_file(config).unwrap();
     std::fs::remove_dir(dir).unwrap();
@@ -406,7 +428,7 @@ fn malformed_or_newer_files_never_replace_the_last_usable_revision() {
         "{",
     ] {
         std::fs::write(&path, invalid).unwrap();
-        assert!(store.reload(false).is_err());
+        assert!(store.reload(Reload::Automatic).is_err());
         assert!(std::sync::Arc::ptr_eq(&initial, &store.current()));
         assert!(store.poll_settings(Instant::now()).is_none());
         assert!(store.take_reload().is_none());
