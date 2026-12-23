@@ -499,7 +499,7 @@ mod tests {
             display::{Bounds, Frame},
             overlay::Overlay,
         };
-        let profile = std::env::temp_dir().join(format!("tsoe-shell-{}.json", std::process::id()));
+        let profile = crate::test_dir().join(format!("tsoe-shell-{}.json", std::process::id()));
         let class = format!("TrueSight Shell Test {}", std::process::id());
         let mutex = format!("Local\\{class}");
         let start = |profile: &Path| Instance::start_named(profile, &mutex, &class);

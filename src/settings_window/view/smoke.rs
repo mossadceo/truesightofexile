@@ -17,8 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 #[ignore = "requires a Windows desktop and a native GPUI renderer"]
 fn desktop_and_overlay_pages() {
     crate::platform::set_dpi_awareness();
-    let dir = std::path::Path::new("target/diagnostics");
-    std::fs::create_dir_all(dir).unwrap();
+    let dir = crate::test_dir();
     let path = dir.join(format!("gpui-smoke-{}.json", std::process::id()));
     std::fs::write(
         &path,

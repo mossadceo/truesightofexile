@@ -156,7 +156,7 @@ fn compact_bounds_ignore_gdi_clear_pixels_and_keep_black_at_the_right_edge() {
 #[test]
 fn stale_clip_cannot_draw_outside_a_shrunk_surface() {
     let mut surface = Surface::new(32, 32).unwrap();
-    let path = std::env::temp_dir().join(format!(
+    let path = crate::test_dir().join(format!(
         "truesightofexile-sprite-{}.png",
         std::process::id()
     ));

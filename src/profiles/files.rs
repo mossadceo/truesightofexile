@@ -183,7 +183,11 @@ pub(super) fn recovery_copy(profile: &Settings) -> io::Result<PathBuf> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let path = std::env::temp_dir().join(format!(
+    #[cfg(test)]
+    let directory = crate::test_dir();
+    #[cfg(not(test))]
+    let directory = std::env::temp_dir();
+    let path = directory.join(format!(
         "truesightofexile-unsaved-{}-{time}.json",
         std::process::id(),
     ));

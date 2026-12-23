@@ -28,6 +28,13 @@ mod shell;
 
 pub(crate) static GEOLOGICA: &[u8] = include_bytes!("../data/Geologica.ttf");
 
+#[cfg(test)]
+fn test_dir() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/diagnostics");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 #[cfg(feature = "diagnostics")]
 use game::Game;
 #[cfg(feature = "diagnostics")]

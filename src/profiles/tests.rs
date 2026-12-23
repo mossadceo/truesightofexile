@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn preset_export_cannot_replace_the_radar_profile() {
-    let directory = std::env::temp_dir();
+    let directory = crate::test_dir();
     let profile = directory.join(format!(
         "TrueSightOfExile-Profile-{}.json",
         std::process::id()
@@ -32,7 +32,7 @@ fn store(path: std::path::PathBuf, source: Option<Vec<u8>>) -> Store {
 
 #[test]
 fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
-    let path = std::env::temp_dir().join(format!("tsoe-refresh-{}.json", std::process::id()));
+    let path = crate::test_dir().join(format!("tsoe-refresh-{}.json", std::process::id()));
     let store = store(path.clone(), None);
     std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
     store.reload(Reload::Automatic).unwrap();
@@ -65,7 +65,7 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
 }
 #[test]
 fn settings_save_replaces_profile_and_preserves_other_fields() {
-    let path = std::env::temp_dir().join(format!(
+    let path = crate::test_dir().join(format!(
         "truesightofexile-settings-test-{}.json",
         std::process::id()
     ));
@@ -132,7 +132,7 @@ fn invalid_or_superseded_edits_never_reach_the_renderer_or_writer() {
 
 #[test]
 fn delayed_input_cannot_replace_a_profile_reloaded_from_disk() {
-    let path = std::env::temp_dir().join(format!("tsoe-late-editor-{}.json", std::process::id()));
+    let path = crate::test_dir().join(format!("tsoe-late-editor-{}.json", std::process::id()));
     let profile = store(path.clone(), None);
     let base = profile.current();
     std::fs::write(&path, br#"{"auto_connect":false,"uniform_icon_size":77}"#).unwrap();
@@ -197,8 +197,7 @@ fn completed_autosave_keeps_edits_made_while_writing() {
 
 #[test]
 fn replacement_preserves_a_late_external_edit() {
-    let dir = std::path::Path::new("target/diagnostics");
-    std::fs::create_dir_all(dir).unwrap();
+    let dir = crate::test_dir();
     let profile = dir.join(format!("late-profile-{}.json", std::process::id()));
     let staged = profile.with_extension("tmp");
     let backup = staged.with_extension("backup.json");
@@ -220,8 +219,7 @@ fn replacement_preserves_a_late_external_edit() {
 
 #[test]
 fn failed_autosave_recovers_at_shutdown() {
-    let folder =
-        std::env::temp_dir().join(format!("truesightofexile-retry-{}", std::process::id()));
+    let folder = crate::test_dir().join(format!("truesightofexile-retry-{}", std::process::id()));
     let path = folder.join("radar.json");
     let store = store(path.clone(), None);
     store
@@ -248,7 +246,7 @@ fn failed_autosave_recovers_at_shutdown() {
 
 #[test]
 fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
-    let path = std::env::temp_dir().join(format!(
+    let path = crate::test_dir().join(format!(
         "truesightofexile-conflict-{}.json",
         std::process::id()
     ));
@@ -306,7 +304,7 @@ fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
 
 #[test]
 fn settings_reach_radar_before_autosave() {
-    let path = std::env::temp_dir().join(format!(
+    let path = crate::test_dir().join(format!(
         "truesightofexile-live-gpui-{}.json",
         std::process::id()
     ));
@@ -328,7 +326,7 @@ fn settings_reach_radar_before_autosave() {
 
 #[test]
 fn editor_and_runtime_share_the_same_revision_and_shutdown_seals_it() {
-    let path = std::env::temp_dir().join(format!("tsoe-final-profile-{}.json", std::process::id()));
+    let path = crate::test_dir().join(format!("tsoe-final-profile-{}.json", std::process::id()));
     let store = Store::open(path.clone()).unwrap();
     let first = store.current();
     let mut next = (*first).clone();
@@ -348,7 +346,7 @@ fn editor_and_runtime_share_the_same_revision_and_shutdown_seals_it() {
 
 #[test]
 fn repeated_edits_during_a_conflict_recover_the_latest_version_on_exit() {
-    let path = std::env::temp_dir().join(format!("tsoe-exit-conflict-{}.json", std::process::id()));
+    let path = crate::test_dir().join(format!("tsoe-exit-conflict-{}.json", std::process::id()));
     let store = Store::open(path.clone()).unwrap();
     let mut local = Settings {
         language: Language::En,
@@ -375,7 +373,7 @@ fn repeated_edits_during_a_conflict_recover_the_latest_version_on_exit() {
 
 #[test]
 fn editor_and_radar_share_custom_icons_and_tray_reload_replaces_both_together() {
-    let dir = std::env::temp_dir().join(format!("tsoe-sheet-{}", std::process::id()));
+    let dir = crate::test_dir().join(format!("tsoe-sheet-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let config = dir.join("radar.json");
     let file = dir.join("user.png");
@@ -419,7 +417,7 @@ fn editor_and_radar_share_custom_icons_and_tray_reload_replaces_both_together() 
 
 #[test]
 fn malformed_or_newer_files_never_replace_the_last_usable_revision() {
-    let path = std::env::temp_dir().join(format!("tsoe-schema-{}.json", std::process::id()));
+    let path = crate::test_dir().join(format!("tsoe-schema-{}.json", std::process::id()));
     let store = store(path.clone(), None);
     let initial = store.current();
     for invalid in [

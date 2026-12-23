@@ -350,8 +350,7 @@ impl World<'_> {
 fn worker_unwind_flushes_the_edit_after_an_in_flight_save() {
     use std::{fs, time::Duration};
 
-    let dir = std::path::Path::new("target/diagnostics");
-    fs::create_dir_all(dir).unwrap();
+    let dir = crate::test_dir();
     let path = dir.join(format!("runtime-exit-{}.json", std::process::id()));
     fs::write(&path, br#"{"auto_connect":false,"language":"en"}"#).unwrap();
     let profile = Store::open(path.clone()).unwrap();
