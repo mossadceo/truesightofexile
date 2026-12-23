@@ -330,9 +330,7 @@ impl Editor {
             }
             let close = editor.clone();
             window.on_window_should_close(cx, move |_, _| {
-                close
-                    .profile
-                    .change_ritual_settings(|settings| settings.ritual_planner = false);
+                close.profile.set_ritual_planner(false);
                 false
             });
             cx.new(|_| View::ritual_popup(editor.clone()))

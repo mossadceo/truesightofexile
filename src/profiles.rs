@@ -71,6 +71,12 @@ pub struct Active {
     pub icons: Option<Arc<IconSheet>>,
 }
 
+#[derive(Debug)]
+pub enum EditError {
+    Invalid(String),
+    Superseded,
+}
+
 struct State {
     icons: Option<Arc<IconSheet>>,
     current: Arc<Settings>,
@@ -208,36 +214,43 @@ impl Store {
         Some((state.active(), refresh))
     }
 
-    pub fn publish(&self, settings: impl Into<Arc<Settings>>) -> bool {
+    /// Validate the complete edit and publish only against the revision that
+    /// the editor actually displayed, including after any icon file I/O.
+    pub fn publish(&self, base: &Arc<Settings>, settings: Settings) -> Result<Active, EditError> {
+        settings
+            .validate()
+            .map_err(|error| EditError::Invalid(error.to_string()))?;
+        let icons =
+            (settings.atlas != base.atlas).then(|| IconSheet::load(&self.path, &settings.atlas));
         let mut state = self.shared.lock().unwrap();
-        if state.closing || state.reloaded.is_some() {
-            return false;
+        if state.closing || !Arc::ptr_eq(base, &state.current) {
+            return Err(EditError::Superseded);
         }
-        let settings = settings.into();
-        if settings.atlas != state.current.atlas {
-            let previous = state.current.clone();
-            drop(state);
-            let icons = IconSheet::load(&self.path, &settings.atlas);
-            state = self.shared.lock().unwrap();
-            if state.closing || !Arc::ptr_eq(&previous, &state.current) {
-                return false;
-            }
+        if let Some(icons) = icons {
             state.icons = icons;
         }
-        state.stage(settings);
-        true
+        state.stage(Arc::new(settings));
+        Ok(state.active())
     }
 
-    pub fn change_ritual_settings(
-        &self,
-        change: impl FnOnce(&mut crate::atlas_revealer::settings::AtlasSettings),
-    ) {
+    pub fn set_ritual_planner(&self, enabled: bool) {
+        self.change_ritual(|settings| settings.atlas_revealer.ritual_planner = enabled);
+    }
+
+    pub fn set_ritual_filter(&self, filters: Vec<String>) {
+        self.change_ritual(|settings| {
+            settings.atlas_revealer.ritual_reward_filter = filters;
+            settings.normalize_ritual_filter();
+        });
+    }
+
+    fn change_ritual(&self, change: impl FnOnce(&mut Settings)) {
         let mut state = self.shared.lock().unwrap();
         if state.closing {
             return;
         }
         let mut settings = (*state.current).clone();
-        change(&mut settings.atlas_revealer);
+        change(&mut settings);
         state.reloaded.get_or_insert(Refresh::Ritual);
         state.stage(Arc::new(settings));
     }

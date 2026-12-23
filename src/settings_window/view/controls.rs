@@ -45,26 +45,35 @@ impl View {
         input
     }
 
+    pub(super) fn invalid_input(&mut self, field: &TextField, message: String) {
+        if field.calibration_hint(self.language()).is_some() {
+            self.invalid_fields.insert(field.clone());
+        } else {
+            self.error = None;
+            self.input_error = Some((field.clone(), message));
+        }
+    }
+
     fn edit_text(&mut self, field: &TextField, input: &str, cx: &mut Context<Self>) {
         if field.value(&self.settings).as_deref() == Some(input) {
             self.invalid_fields.remove(field);
+            if self
+                .input_error
+                .as_ref()
+                .is_some_and(|(key, _)| key == field)
+            {
+                self.input_error = None;
+            }
             return;
         }
         let mut next = self.current_settings();
-        let parsed = field.set(&mut next, input).is_some();
-        if field.calibration_hint(self.language()).is_some()
-            && (!parsed || next.validate().is_err())
-        {
-            self.invalid_fields.insert(field.clone());
-        } else if parsed {
-            self.invalid_fields.remove(field);
-            self.commit_settings(next, cx);
+        if field.set(&mut next, input).is_some() {
+            self.publish(next, Some(field), cx);
         } else {
-            self.error = Some(
-                self.language()
-                    .text("Проверьте формат значения", "Check the value format")
-                    .into(),
-            );
+            let message = self
+                .language()
+                .text("Проверьте формат значения", "Check the value format");
+            self.invalid_input(field, message.into());
         }
     }
 

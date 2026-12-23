@@ -24,7 +24,7 @@ use crate::{
     branding::HEADER_LOGO,
     connection::ConnectionStatus,
     icons::IconSheet,
-    profiles::Active,
+    profiles::{Active, EditError},
     settings::{Language, Settings, Style},
 };
 
@@ -53,6 +53,7 @@ pub struct View {
     atlas: Option<Arc<IconSheet>>,
     sprites: BTreeMap<[u8; 2], Arc<Image>>,
     error: Option<String>,
+    input_error: Option<(TextField, String)>,
     hotkey_focus: Option<FocusHandle>,
     size_slider: Option<Entity<SliderState>>,
     confirm_preset_delete: bool,
@@ -135,6 +136,7 @@ impl View {
             atlas,
             sprites: BTreeMap::new(),
             error: None,
+            input_error: None,
             hotkey_focus: None,
             size_slider: None,
             confirm_preset_delete: false,
@@ -281,6 +283,7 @@ impl View {
             self.preset_name_error = false;
             self.visibility_undo.clear();
             self.invalid_fields.clear();
+            self.input_error = None;
             self.atlas_colors.clear();
             self.atlas_sliders.clear();
             self.settings = settings.clone();
@@ -317,29 +320,58 @@ impl View {
     }
 
     fn commit_settings(&mut self, settings: Settings, cx: &mut Context<Self>) -> bool {
-        if let Err(error) = settings.validate() {
-            self.error = Some(error.to_string());
-            cx.notify();
-            return false;
-        }
-        self.confirm_preset_delete = false;
-        let settings = Arc::new(settings);
-        let published = self.editor.profile.publish(settings.clone());
-        if published {
-            self.settings = settings;
-            self.error = None;
-        } else {
-            self.error = Some(
-                self.language()
-                    .text(
-                        "Профиль обновился. Повторите изменение.",
-                        "The profile was reloaded. Try the change again.",
-                    )
-                    .into(),
-            );
+        self.publish(settings, None, cx)
+    }
+
+    fn publish(
+        &mut self,
+        settings: Settings,
+        field: Option<&TextField>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let result = self.editor.profile.publish(&self.settings, settings);
+        let published = result.is_ok();
+        match result {
+            Ok(Active { settings, icons }) => {
+                if self.settings.atlas != settings.atlas {
+                    self.atlas = icons;
+                    self.sprites.clear();
+                    self.picker = None;
+                }
+                self.confirm_preset_delete = false;
+                self.settings = settings;
+                self.error = None;
+                self.input_error = None;
+                if let Some(field) = field {
+                    self.invalid_fields.remove(field);
+                }
+            }
+            Err(EditError::Invalid(message)) => {
+                if let Some(field) = field {
+                    self.invalid_input(field, message);
+                } else {
+                    self.error = Some(message);
+                }
+            }
+            Err(EditError::Superseded) => {
+                self.error = Some(
+                    self.language()
+                        .text(
+                            "Профиль обновился. Повторите изменение.",
+                            "The profile was reloaded. Try the change again.",
+                        )
+                        .into(),
+                );
+            }
         }
         cx.notify();
         published
+    }
+
+    fn feedback(&self) -> Option<&str> {
+        self.error
+            .as_deref()
+            .or_else(|| self.input_error.as_ref().map(|(_, text)| text.as_str()))
     }
 
     fn current_settings(&self) -> Settings {
@@ -713,13 +745,13 @@ impl Render for View {
                                     .border_color(rgb(HAIRLINE))
                                     .bg(rgb(PANEL))
                                     .text_sm()
-                                    .when(self.error.is_none(), |footer| footer.text_xs())
-                                    .text_color(rgb(if self.error.is_some() {
+                                    .when(self.feedback().is_none(), |footer| footer.text_xs())
+                                    .text_color(rgb(if self.feedback().is_some() {
                                         ERROR_INK
                                     } else {
                                         SECONDARY_INK
                                     }))
-                                    .child(self.error.as_deref().unwrap_or(&profile).to_owned()),
+                                    .child(self.feedback().unwrap_or(&profile).to_owned()),
                             ),
                     ),
             )

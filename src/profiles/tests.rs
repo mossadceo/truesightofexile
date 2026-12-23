@@ -44,7 +44,7 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
             .settings
             .auto_connect
     );
-    store.change_ritual_settings(|s| s.ritual_planner = true);
+    store.set_ritual_planner(true);
     let (active, refresh) = store.take_reload().unwrap();
     let profile = active.settings;
     assert_eq!(refresh, Refresh::Full);
@@ -57,7 +57,7 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
             .atlas_revealer
             .ritual_planner
     );
-    store.change_ritual_settings(|s| s.ritual_planner = false);
+    store.set_ritual_planner(false);
     let (active, refresh) = store.take_reload().unwrap();
     let settings = active.settings;
     assert_eq!(refresh, Refresh::Ritual);
@@ -96,20 +96,84 @@ fn wait_for_autosave(store: &Store) {
 }
 
 #[test]
+fn invalid_or_superseded_edits_never_reach_the_renderer_or_writer() {
+    let profile = store(Default::default(), None);
+    let base = profile.current();
+    let mut invalid = (*base).clone();
+    invalid.uniform_icon_size = 0;
+    assert!(matches!(
+        profile.publish(&base, invalid),
+        Err(super::EditError::Invalid(_))
+    ));
+    assert_eq!(profile.revision(), 0);
+    assert!(
+        profile
+            .poll_settings(Instant::now() + Duration::from_secs(3))
+            .is_none()
+    );
+    assert!(profile.shared.lock().unwrap().save_job.is_none());
+
+    profile.set_ritual_planner(!base.atlas_revealer.ritual_planner);
+    let current = profile.take_reload().unwrap().0;
+    let mut late = (*base).clone();
+    late.hide_hubs = !base.hide_hubs;
+    assert!(matches!(
+        profile.publish(&base, late),
+        Err(super::EditError::Superseded)
+    ));
+    let applied = profile.poll_settings(Instant::now()).unwrap().settings;
+    assert!(std::sync::Arc::ptr_eq(&applied, &current.settings));
+    assert_eq!(applied.hide_hubs, base.hide_hubs);
+    assert_ne!(
+        applied.atlas_revealer.ritual_planner,
+        base.atlas_revealer.ritual_planner
+    );
+}
+
+#[test]
+fn delayed_input_cannot_replace_a_profile_reloaded_from_disk() {
+    let path = std::env::temp_dir().join(format!("tsoe-late-editor-{}.json", std::process::id()));
+    let profile = store(path.clone(), None);
+    let base = profile.current();
+    std::fs::write(&path, br#"{"auto_connect":false,"uniform_icon_size":77}"#).unwrap();
+    assert!(profile.reload(false).unwrap());
+    let active = profile.take_reload().unwrap().0;
+    assert!(matches!(
+        profile.publish(&base, (*base).clone()),
+        Err(super::EditError::Superseded)
+    ));
+    assert_eq!(profile.current().uniform_icon_size, 77);
+    assert!(std::sync::Arc::ptr_eq(&active.settings, &profile.current()));
+    assert!(profile.flush().is_none());
+    assert_eq!(Settings::read(&path).unwrap().uniform_icon_size, 77);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn completed_autosave_keeps_edits_made_while_writing() {
     let store = store(Default::default(), None);
-    store.publish(Settings {
-        contour: false,
-        ..Settings::default()
-    });
+    store
+        .publish(
+            &store.current(),
+            Settings {
+                contour: false,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
     let saved = {
         let state = store.shared.lock().unwrap();
         state.current.clone()
     };
-    store.publish(Settings {
-        contour: true,
-        ..Settings::default()
-    });
+    store
+        .publish(
+            &store.current(),
+            Settings {
+                contour: true,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
     let mut state = store.shared.lock().unwrap();
     state
         .apply_save(&saved, Ok(b"first save".to_vec()))
@@ -147,10 +211,15 @@ fn failed_autosave_recovers_at_shutdown() {
         std::env::temp_dir().join(format!("truesightofexile-retry-{}", std::process::id()));
     let path = folder.join("radar.json");
     let store = store(path.clone(), None);
-    store.publish(Settings {
-        contour: false,
-        ..Settings::default()
-    });
+    store
+        .publish(
+            &store.current(),
+            Settings {
+                contour: false,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
     store.poll_settings(Instant::now() + Duration::from_secs(1));
     wait_for_autosave(&store);
     assert!(store.status().contains("Ошибка сохранения"));
@@ -172,10 +241,15 @@ fn external_edit_is_preserved_and_reload_recovers_pending_settings() {
     ));
     let source = save(&path, &Settings::default(), None).unwrap();
     let store = store(path.clone(), Some(source.clone()));
-    assert!(store.publish(Settings {
-        contour: false,
-        ..Settings::default()
-    }));
+    store
+        .publish(
+            &store.current(),
+            Settings {
+                contour: false,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
     let external = Settings {
         hide_hubs: false,
         ..Settings::default()
@@ -219,7 +293,7 @@ fn settings_reach_radar_before_autosave() {
         contour: false,
         ..Settings::default()
     };
-    store.publish(settings);
+    store.publish(&store.current(), settings).unwrap();
     let now = Instant::now();
     let published = store.poll_settings(now);
     assert!(!published.unwrap().settings.contour);
@@ -237,12 +311,12 @@ fn editor_and_runtime_share_the_same_revision_and_shutdown_seals_it() {
     let first = store.current();
     let mut next = (*first).clone();
     next.auto_connect = !first.auto_connect;
-    assert!(store.publish(next));
+    store.publish(&first, next).unwrap();
     let applied = store.poll_settings(Instant::now()).unwrap().settings;
     assert!(std::sync::Arc::ptr_eq(&applied, &store.current()));
     assert_ne!(applied.auto_connect, first.auto_connect);
     assert!(store.flush().is_none());
-    assert!(!store.publish(first));
+    assert!(store.publish(&applied, (*first).clone()).is_err());
     assert_eq!(
         Settings::read(&path).unwrap().auto_connect,
         applied.auto_connect
@@ -258,14 +332,14 @@ fn repeated_edits_during_a_conflict_recover_the_latest_version_on_exit() {
         language: Language::En,
         ..Settings::default()
     };
-    store.publish(local.clone());
+    store.publish(&store.current(), local.clone()).unwrap();
     std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
     store.poll_settings(Instant::now() + Duration::from_secs(2));
     wait_for_autosave(&store);
     let status = store.status();
     assert!(status.contains("Save failed"));
     local.uniform_icon_size = 101;
-    store.publish(local);
+    store.publish(&store.current(), local).unwrap();
     store.poll_settings(Instant::now() + Duration::from_secs(5));
     assert!(store.shared.lock().unwrap().save_job.is_none());
     assert_eq!(status, store.status());

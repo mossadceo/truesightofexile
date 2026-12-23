@@ -93,7 +93,7 @@ fn desktop_and_overlay_pages() {
                             })
                             .unwrap();
                         assert_eq!(view.read(cx).language(), language);
-                        assert!(view.read(cx).error.is_none());
+                        assert!(view.read(cx).feedback().is_none());
                         if page == 1 {
                             let before = profile.current().large.offset;
                             let x = if language == Language::En {
@@ -121,6 +121,22 @@ fn desktop_and_overlay_pages() {
                             }
                         }
                         if page == 2 {
+                            let before = profile.current();
+                            let original = before.uniform_icon_size.to_string();
+                            let field = TextField::UniformSize;
+                            let input = view.read(cx).inputs[&field].clone();
+                            for text in ["-", "0", original.as_str()] {
+                                handle
+                                    .update(cx, |_, window, cx| {
+                                        input.update(cx, |input, cx| {
+                                            input.select_all(window, cx);
+                                            input.replace_text_in_range(None, text, window, cx)
+                                        });
+                                    })
+                                    .unwrap();
+                                assert_eq!(view.read(cx).feedback().is_some(), text != original);
+                                assert!(Arc::ptr_eq(&before, &profile.current()));
+                            }
                             for picker in [true, false] {
                                 handle
                                     .update(cx, |_, window, cx| {
