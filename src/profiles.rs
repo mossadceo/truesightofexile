@@ -74,6 +74,10 @@ impl State {
         }
     }
 
+    fn take_pending(&mut self) -> Option<Active> {
+        std::mem::take(&mut self.pending).then(|| self.active())
+    }
+
     fn stage(&mut self, settings: Arc<Settings>) {
         // Keep the conflict and its recovery instructions through further edits.
         if !matches!(self.save, Save::Conflict) {
@@ -242,7 +246,7 @@ impl Store {
             let job = std::thread::spawn(move || save(&path, &snapshot, expected.as_deref()));
             state.save_job = Some(Write { settings, job });
         }
-        std::mem::take(&mut state.pending).then(|| state.active())
+        state.take_pending()
     }
 
     pub fn flush(&self) -> Option<String> {

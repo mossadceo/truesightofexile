@@ -162,6 +162,73 @@ fn reload_requested_before_a_new_edit_cannot_replace_it() {
     assert!(profile.take_reload().is_none());
 }
 
+fn check_reload_and_recovery(name: &str, action: impl FnOnce(ProfileWatch, &Store)) {
+    let path = crate::test_dir().join(format!("tsoe-{name}-{}.json", std::process::id()));
+    let source = br#"{"language":"en","auto_connect":false,"uniform_icon_size":16}"#;
+    std::fs::write(&path, source).unwrap();
+    let profile = Store::open(path.clone()).unwrap();
+    let original = profile.current();
+    let mut next = (*original).clone();
+    next.uniform_icon_size = 27;
+    profile.publish(&original, next).unwrap();
+    action(ProfileWatch::start(profile.clone()), &profile);
+    assert!(profile.flush().is_none());
+    assert_eq!(profile.current().uniform_icon_size, 16);
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+    let status = profile.status();
+    let recovery = std::path::Path::new(status.strip_prefix("Copy of unsaved changes: ").unwrap());
+    assert_eq!(Settings::read(recovery).unwrap().uniform_icon_size, 27);
+    std::fs::remove_file(recovery).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn tray_reload_before_an_overdue_save_keeps_both_versions() {
+    check_reload_and_recovery("due-reload", |mut watch, profile| {
+        // Time passed while the tray menu was held open. The next tick receives
+        // the reload command and a due write at the same time.
+        let now = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut update = watch.poll(now, true);
+        loop {
+            assert!(update.error.is_none(), "{:?}", update.error);
+            assert!(profile.shared.lock().unwrap().save_job.is_none());
+            if update
+                .active
+                .is_some_and(|active| active.settings.uniform_icon_size == 16)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+            update = watch.poll(now, false);
+        }
+    });
+}
+
+#[test]
+fn quitting_after_tray_reload_does_not_replace_the_requested_disk_copy() {
+    check_reload_and_recovery("exit-reload", |mut watch, _| {
+        watch.poll(Instant::now(), true);
+    });
+}
+
+#[test]
+fn automatic_reload_ignores_a_gap_while_an_editor_replaces_the_file() {
+    let path = crate::test_dir().join(format!("tsoe-gap-{}.json", std::process::id()));
+    std::fs::write(&path, br#"{"auto_connect":false}"#).unwrap();
+    let profile = Store::open(path.clone()).unwrap();
+    let original = profile.current();
+    std::fs::remove_file(&path).unwrap();
+    assert!(!profile.reload(Reload::Automatic).unwrap());
+    assert!(std::sync::Arc::ptr_eq(&original, &profile.current()));
+    assert!(!profile.current().auto_connect);
+    std::fs::write(&path, br#"{"auto_connect":false,"uniform_icon_size":19}"#).unwrap();
+    assert!(profile.reload(Reload::Automatic).unwrap());
+    assert_eq!(profile.current().uniform_icon_size, 19);
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn completed_autosave_keeps_edits_made_while_writing() {
     let store = store(Default::default(), None);

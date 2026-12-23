@@ -18,14 +18,15 @@ pub struct Update {
 pub struct ProfileWatch {
     store: Store,
     requests: mpsc::SyncSender<u64>,
-    errors: mpsc::Receiver<String>,
+    completed: mpsc::Receiver<Result<(), String>>,
+    reloading: bool,
 }
 
 impl ProfileWatch {
     pub fn start(store: Store) -> Self {
         let reader = store.clone();
         let (requests, incoming) = mpsc::sync_channel(1);
-        let (report, errors) = mpsc::channel();
+        let (report, completed) = mpsc::channel();
         std::thread::spawn(move || {
             loop {
                 let request = match incoming.recv_timeout(Duration::from_millis(500)) {
@@ -33,43 +34,62 @@ impl ProfileWatch {
                     Err(mpsc::RecvTimeoutError::Timeout) => Reload::Automatic,
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 };
-                if let Err(error) = reader.reload(request) {
-                    #[cfg(feature = "diagnostics")]
+                let result = reader.reload(request);
+                #[cfg(feature = "diagnostics")]
+                if let Err(error) = &result {
                     crate::bug_reports::event(
                         "settings_error",
                         serde_json::json!(error.to_string()),
                     );
-                    if matches!(request, Reload::Requested(_))
-                        && report.send(error.to_string()).is_err()
-                    {
-                        return;
-                    }
+                }
+                if matches!(request, Reload::Requested(_))
+                    && report
+                        .send(result.map(|_| ()).map_err(|e| e.to_string()))
+                        .is_err()
+                {
+                    return;
                 }
             }
         });
         Self {
             store,
             requests,
-            errors,
+            completed,
+            reloading: false,
         }
     }
 
     pub fn poll(&mut self, now: Instant, reload: bool) -> Update {
-        let error = match self.errors.try_recv() {
-            Ok(error) => Some(error),
+        let error = match self.completed.try_recv() {
+            Ok(result) => {
+                self.reloading = false;
+                result.err()
+            }
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
                 *self = Self::start(self.store.clone());
                 None
             }
         };
-        if reload {
-            // Coalesce repeated tray clicks while a disk read is in progress.
-            let _ = self.requests.try_send(self.store.revision());
+        if reload && !self.reloading {
+            self.reloading = self.requests.try_send(self.store.revision()).is_ok();
         }
-        Update {
-            active: self.store.poll_settings(now),
-            error,
+        // A tray command takes precedence over an autosave due on this tick.
+        // Keep publishing edits while the reader checks its revision off-thread.
+        let active = if self.reloading {
+            self.store.shared.lock().unwrap().take_pending()
+        } else {
+            self.store.poll_settings(now)
+        };
+        Update { active, error }
+    }
+}
+
+impl Drop for ProfileWatch {
+    fn drop(&mut self) {
+        // Finish a requested reload before shutdown flushes the active profile.
+        if self.reloading {
+            let _ = self.completed.recv();
         }
     }
 }
@@ -112,7 +132,9 @@ impl Store {
         let expected = state.source.clone();
         drop(state);
         let source: Option<Arc<[u8]>> = Settings::profile_source(self.path())?.map(Into::into);
-        if source == expected && !force {
+        // An editor can remove the file briefly during replacement. Applying
+        // factory defaults here would silently enable connection again.
+        if !force && (source.is_none() || source == expected) {
             return Ok(false);
         }
         let settings = Settings::from_source(self.path(), source.as_deref())?;
@@ -133,6 +155,13 @@ impl Store {
             || state.save_job.is_some()
         {
             if force {
+                if let Some(path) = recovery {
+                    let label = state
+                        .current
+                        .language
+                        .text("Копия несохранённых изменений", "Copy of unsaved changes");
+                    return Err(format!("{superseded}\n{label}: {}", path.display()).into());
+                }
                 return Err(superseded.into());
             }
             return Ok(false);

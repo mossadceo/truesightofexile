@@ -255,6 +255,14 @@ fn profiles_keep_their_schema_and_unknown_versions_fail_closed() {
     for value in [json!(0), json!(3), json!("2"), serde_json::Value::Null] {
         assert!(Settings::from_profile(json!({"schema_version":value})).is_err());
     }
+    for (language, message) in [
+        ("en", "Unsupported profile version"),
+        ("ru", "Неподдерживаемая версия профиля"),
+    ] {
+        let error =
+            Settings::from_profile(json!({"language":language,"schema_version":3})).unwrap_err();
+        assert_eq!(error.to_string(), format!("{message} (schema_version = 3)"));
+    }
 }
 
 #[test]

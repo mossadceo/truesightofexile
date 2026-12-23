@@ -1,6 +1,6 @@
 //! Only unversioned profiles need the historical defaults and key migrations.
 //! Keep those profiles unversioned on write so older releases can reopen them.
-use super::{Preset, Settings};
+use super::{Language, Preset, Settings};
 use serde_json::Value;
 
 impl Settings {
@@ -9,7 +9,15 @@ impl Settings {
             None => true,
             Some(version) if version.as_u64() == Some(2) => false,
             Some(version) => {
-                return Err(format!("Unsupported profile schema_version {version}").into());
+                let language = match input.get("language").and_then(Value::as_str) {
+                    Some("en") => Language::En,
+                    _ => Language::Ru,
+                };
+                let message = language.text(
+                    "Неподдерживаемая версия профиля",
+                    "Unsupported profile version",
+                );
+                return Err(format!("{message} (schema_version = {version})").into());
             }
         };
         if legacy {
