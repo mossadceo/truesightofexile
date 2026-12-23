@@ -60,6 +60,7 @@ pub struct Editor {
     shared: Arc<Mutex<State>>,
 }
 
+#[derive(Default)]
 struct State {
     expedition: crate::expedition::Status,
     #[cfg(feature = "diagnostics")]
@@ -84,120 +85,114 @@ struct State {
     ritual_anchor: Option<crate::display::Bounds>,
 }
 
+fn init(cx: &mut App, lang: Language) -> Result<(), String> {
+    gpui_kit::init(cx);
+    cx.text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(crate::GEOLOGICA)])
+        .map_err(|error| error.to_string())?;
+    gpui_kit::component::set_locale(lang.text("ru", "en"));
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |theme| {
+        theme.font_family = "Geologica".into();
+        theme.mono_font_family = "Consolas".into();
+        theme.radius = px(8.);
+        theme.radius_lg = px(10.);
+        let colors = &mut theme.colors;
+        colors.primary = rgb(ACCENT).into();
+        colors.primary_hover = rgb(HEADING_INK).into();
+        colors.primary_active = rgb(0xc0c0c0).into();
+        colors.primary_foreground = rgb(CHROME).into();
+        colors.accent = rgb(RAISED).into();
+        colors.accent_foreground = rgb(INK).into();
+        colors.secondary = rgb(PANEL).into();
+        colors.secondary_hover = rgb(RAISED).into();
+        colors.secondary_active = rgb(RAISED).into();
+        colors.secondary_foreground = rgb(INK).into();
+        colors.sidebar = rgb(CHROME).into();
+        colors.sidebar_accent = rgb(RAISED).into();
+        colors.sidebar_accent_foreground = rgb(INK).into();
+        colors.sidebar_border = rgb(HAIRLINE).into();
+        colors.background = rgb(CANVAS).into();
+        colors.foreground = rgb(INK).into();
+        colors.muted = rgb(PANEL).into();
+        colors.muted_foreground = rgb(SECONDARY_INK).into();
+        colors.popover = rgb(PANEL).into();
+        colors.popover_foreground = rgb(INK).into();
+        colors.input = rgb(CONTROL_EDGE).into();
+        colors.border = rgb(HAIRLINE).into();
+        colors.ring = rgb(ACCENT).into();
+        colors.selection = rgb(0x464646).into();
+        colors.switch = rgb(CONTROL_EDGE).into();
+        colors.link = rgb(ACCENT).into();
+        colors.link_hover = colors.primary_hover;
+        colors.link_active = colors.primary_active;
+    });
+    Ok(())
+}
+
+fn window_options(cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(960.), px(700.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(760.), px(485.))),
+        ..TitleBar::window_options()
+    }
+}
+
+impl Editor {
+    fn new(window: &mut Window, cx: &mut App, profile: Store) -> Self {
+        let lang = profile.current().language;
+        window.set_window_title(lang.text(
+            "TrueSight Of Exile — Настройки",
+            "TrueSight Of Exile — Settings",
+        ));
+        let RawWindowHandle::Win32(native) =
+            HasWindowHandle::window_handle(window).unwrap().as_raw()
+        else {
+            unreachable!()
+        };
+        let hwnd = native.hwnd.get() as HWND;
+        unsafe {
+            for (slot, small) in [(ICON_SMALL, true), (ICON_BIG, false)] {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    slot as usize,
+                    crate::branding::app_icon(small) as isize,
+                );
+            }
+        }
+        let editor = Editor {
+            hwnd: native.hwnd.get() as usize,
+            profile,
+            shared: Arc::default(),
+        };
+        let close = editor.clone();
+        window.on_window_should_close(cx, move |_, _| {
+            close.hide();
+            false
+        });
+
+        editor
+    }
+}
+
 pub fn launch(profile: Store) -> io::Result<()> {
     let settings = profile.current();
     gpui_kit::application()
         .with_assets(SettingsAssets)
         .run(move |cx| {
-            gpui_kit::init(cx);
-            if let Err(error) = cx
-                .text_system()
-                .add_fonts(vec![std::borrow::Cow::Borrowed(crate::GEOLOGICA)])
-            {
-                crate::platform::settings_error(&error.to_string());
+            if let Err(error) = init(cx, settings.language) {
+                crate::platform::settings_error(&error);
                 cx.quit();
                 return;
             }
-            gpui_kit::component::set_locale(settings.language.text("ru", "en"));
-            Theme::change(ThemeMode::Dark, None, cx);
-            Theme::update(cx, |theme| {
-                theme.font_family = "Geologica".into();
-                theme.mono_font_family = "Consolas".into();
-                theme.radius = px(8.);
-                theme.radius_lg = px(10.);
-                let colors = &mut theme.colors;
-                colors.primary = rgb(ACCENT).into();
-                colors.primary_hover = rgb(HEADING_INK).into();
-                colors.primary_active = rgb(0xc0c0c0).into();
-                colors.primary_foreground = rgb(CHROME).into();
-                colors.accent = rgb(RAISED).into();
-                colors.accent_foreground = rgb(INK).into();
-                colors.secondary = rgb(PANEL).into();
-                colors.secondary_hover = rgb(RAISED).into();
-                colors.secondary_active = rgb(RAISED).into();
-                colors.secondary_foreground = rgb(INK).into();
-                colors.sidebar = rgb(CHROME).into();
-                colors.sidebar_accent = rgb(RAISED).into();
-                colors.sidebar_accent_foreground = rgb(INK).into();
-                colors.sidebar_border = rgb(HAIRLINE).into();
-                colors.background = rgb(CANVAS).into();
-                colors.foreground = rgb(INK).into();
-                colors.muted = rgb(PANEL).into();
-                colors.muted_foreground = rgb(SECONDARY_INK).into();
-                colors.popover = rgb(PANEL).into();
-                colors.popover_foreground = rgb(INK).into();
-                colors.input = rgb(CONTROL_EDGE).into();
-                colors.border = rgb(HAIRLINE).into();
-                colors.ring = rgb(ACCENT).into();
-                colors.selection = rgb(0x464646).into();
-                colors.switch = rgb(CONTROL_EDGE).into();
-                colors.link = rgb(ACCENT).into();
-                colors.link_hover = colors.primary_hover;
-                colors.link_active = colors.primary_active;
-            });
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(960.), px(700.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(760.), px(485.))),
-                ..TitleBar::window_options()
-            };
+            let options = window_options(cx);
             if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
-                let lang = settings.language;
-                window.set_window_title(lang.text(
-                    "TrueSight Of Exile — Настройки",
-                    "TrueSight Of Exile — Settings",
-                ));
-                let RawWindowHandle::Win32(native) =
-                    HasWindowHandle::window_handle(window).unwrap().as_raw()
-                else {
-                    unreachable!()
-                };
-                let hwnd = native.hwnd.get() as HWND;
-                unsafe {
-                    for (slot, small) in [(ICON_SMALL, true), (ICON_BIG, false)] {
-                        SendMessageW(
-                            hwnd,
-                            WM_SETICON,
-                            slot as usize,
-                            crate::branding::app_icon(small) as isize,
-                        );
-                    }
-                }
-                let editor = Editor {
-                    hwnd: native.hwnd.get() as usize,
-                    profile: profile.clone(),
-                    shared: Arc::new(Mutex::new(State {
-                        expedition: Default::default(),
-                        #[cfg(feature = "diagnostics")]
-                        report: None,
-                        #[cfg(feature = "diagnostics")]
-                        report_open: false,
-                        #[cfg(feature = "diagnostics")]
-                        report_error: None,
-                        preset_dialog: false,
-                        capturing_hotkey: false,
-                        connection_status: ConnectionStatus::default(),
-                        radar_hidden: false,
-                        radar_in_hub: false,
-                        unavailable_hotkey: None,
-                        overlay_game: 0,
-                        desktop: None,
-                        revision: 0,
-                        ritual: Default::default(),
-                        ritual_toggles: Vec::new(),
-                        display_error: false,
-                        ritual_hwnd: 0,
-                        ritual_anchor: None,
-                    })),
-                };
-                let close = editor.clone();
-                window.on_window_should_close(cx, move |_, _| {
-                    close.hide();
-                    false
-                });
+                let editor = Editor::new(window, cx, profile.clone());
                 let worker = editor.clone();
                 let view = cx.new(|_| View::new(editor.clone()));
                 let (done, finished) = std::sync::mpsc::channel();
@@ -517,26 +512,24 @@ impl Editor {
                 x = fit_axis(x, w, info.rcWork.left, info.rcWork.right);
                 y = fit_axis(y, h, info.rcWork.top, info.rcWork.bottom);
             }
-            {
-                let mut s = self.shared.lock().unwrap();
-                s.desktop = Some((r.left, r.top));
-                s.overlay_game = game as usize;
-                s.revision += 1;
-            }
-            // Complete the show before transferring focus or checking whether the user left.
-            if SetWindowPos(
-                self.hwnd(),
-                HWND_TOPMOST,
-                x,
-                y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_SHOWWINDOW,
-            ) != 0
-            {
-                SetForegroundWindow(self.hwnd());
-            } else {
+        }
+        self.enter_overlay(game, (r.left, r.top), (x, y), true);
+    }
+
+    fn enter_overlay(&self, game: HWND, desktop: (i32, i32), (x, y): (i32, i32), activate: bool) {
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.desktop = Some(desktop);
+            s.overlay_game = game as usize;
+            s.revision += 1;
+        }
+        // Complete the show before transferring focus or checking whether the user left.
+        let flags = SWP_NOSIZE | SWP_SHOWWINDOW | if activate { 0 } else { SWP_NOACTIVATE };
+        unsafe {
+            if SetWindowPos(self.hwnd(), HWND_TOPMOST, x, y, 0, 0, flags) == 0 {
                 self.leave_overlay();
+            } else if activate {
+                SetForegroundWindow(self.hwnd());
             }
         }
     }

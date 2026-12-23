@@ -36,6 +36,8 @@ use fields::{ColorField, Field, Fields, Flag, SliderField, TextField, toggle};
 mod atlas_settings;
 mod expedition;
 mod ritual_settings;
+#[cfg(test)]
+mod smoke;
 
 pub struct View {
     editor: Editor,

@@ -544,7 +544,7 @@ impl View {
             )
     }
 
-    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(atlas) = &self.atlas {
             let cell = self.settings.style(&self.selected).cell;
             self.picker = Some(
