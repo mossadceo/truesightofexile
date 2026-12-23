@@ -47,7 +47,7 @@ fn a_loading_screen_invalidates_cached_area_data_before_the_area_changes() {
         assert_eq!(game.is_current(session.world), expected);
         assert_eq!(game.world(), expected.then_some(session.world));
         assert!(
-            game.session().is_none(),
+            game.player_session(session.world).is_none(),
             "a valid world need not have a player"
         );
     }

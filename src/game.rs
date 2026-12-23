@@ -206,10 +206,6 @@ impl Game {
         })
     }
 
-    pub fn session(&self) -> Option<Session> {
-        self.player_session(self.world()?)
-    }
-
     pub fn player_session(&self, world: WorldSession) -> Option<Session> {
         let player = self.mem.pointer(world.area + LOCAL_PLAYER)?;
         let components = self.components(player, &["Render", "Player"])?;

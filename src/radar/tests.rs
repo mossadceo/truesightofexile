@@ -80,6 +80,7 @@ fn fixture(settings: &Settings) -> Scene {
         selected: Some(1),
         coop: None,
         point_scan: None,
+        awaiting_points: false,
         scan_options: scan_options(settings),
         motion_cursor: 0,
         job: None,
@@ -87,6 +88,70 @@ fn fixture(settings: &Settings) -> Scene {
         last_job: None,
         last_full: None,
         cached: HashMap::new(),
+    }
+}
+
+#[test]
+fn temporary_player_loss_reuses_terrain_but_requires_fresh_observations() {
+    let settings = Settings::default();
+    let mut scene = fixture(&settings);
+    let grid = Arc::clone(&scene.grid);
+    let player = scene.session;
+    let known = Some(player.world);
+    let points = scene.points.clone();
+    let (scan, rx) = mpsc::channel();
+    scene.point_scan = Some(rx);
+    let (terrain, rx) = mpsc::channel();
+    let mut world = World {
+        session: Some(player),
+        scene: Some(scene),
+        building: Some(rx),
+        area: Some(Area::default()),
+        ..Default::default()
+    };
+    assert!(world.observe_player(known, None));
+    assert!(world.session.is_none() && world.area.is_none());
+    assert!(scan.send(vec![]).is_err() && terrain.send(None).is_err());
+    assert!(world.observe_player(known, Some(player)));
+    let scene = world.scene.as_mut().unwrap();
+    assert!(Arc::ptr_eq(&grid, &scene.grid));
+    assert!(scene.awaiting_points && scene.points.is_empty());
+    let (scan, rx) = mpsc::channel();
+    scene.point_scan = Some(rx);
+    scan.send(points).unwrap();
+    assert!(scene.collect_points(scan_options(&settings), &mut Remembered::default()));
+    assert!(!scene.awaiting_points);
+    assert_eq!(scene.selected, Some(1));
+    assert_eq!(scene.points.len(), 3);
+}
+
+#[test]
+fn parked_terrain_is_dropped_on_another_player_or_world() {
+    let settings = Settings::default();
+    let player = fixture(&settings).session;
+    let other_world = WorldSession {
+        hash: 77,
+        ..player.world
+    };
+    let other_player = Session {
+        render: 55,
+        ..player
+    };
+    for (current, next) in [
+        (None, None),
+        (Some(other_world), None),
+        (Some(player.world), Some(other_player)),
+    ] {
+        let scene = fixture(&settings);
+        let mut world = World {
+            session: Some(player),
+            scene: Some(scene),
+            ..Default::default()
+        };
+        world.observe_player(Some(player.world), None);
+        assert!(world.scene.is_some());
+        world.observe_player(current, next);
+        assert!(world.scene.is_none());
     }
 }
 

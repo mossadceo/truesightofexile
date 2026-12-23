@@ -2,6 +2,16 @@ use super::*;
 const EXIT_LANDMARK_RADIUS: f32 = 100.0;
 
 impl Scene {
+    pub(super) fn suspend(&mut self) {
+        self.invalidate_routes();
+        self.point_scan = None;
+        self.awaiting_points = true;
+        self.points.clear();
+        self.doors.clear();
+        self.coop = None;
+        self.motion_cursor = 0;
+    }
+
     pub(super) fn collect_points(&mut self, options: ScanOptions, memory: &mut Remembered) -> bool {
         let mut changed = false;
         if let Some(scan) = &self.point_scan {
@@ -62,6 +72,7 @@ impl Scene {
         options: ScanOptions,
         memory: &mut Remembered,
     ) {
+        self.awaiting_points = false;
         // A completed scan may contain older coordinates than the last rendered frame.
         let positions: HashMap<_, _> = self
             .points

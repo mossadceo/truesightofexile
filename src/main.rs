@@ -116,16 +116,13 @@ fn run(args: &[String], _diagnostic: bool) -> Result<(), Box<dyn std::error::Err
         let window = platform::game_window().ok_or("Path of Exile 2 window not found")?;
         let game = Game::attach(platform::window_pid(window))?;
         let bounds = platform::game_bounds(window).ok_or("Game window has no client area")?;
+        let world = game.world().ok_or("World unavailable")?;
         if atlas_probe {
-            return atlas_revealer::probe(
-                &game,
-                game.world().ok_or("World unavailable")?,
-                bounds,
-                &settings,
-                capture,
-            );
+            return atlas_revealer::probe(&game, world, bounds, &settings, capture);
         }
-        let session = game.session().ok_or("No supported in-game state found")?;
+        let session = game
+            .player_session(world)
+            .ok_or("No supported in-game state found")?;
         return radar::probe(&game, session, bounds, &settings, dump_tiles);
     }
 

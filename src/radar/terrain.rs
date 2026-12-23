@@ -104,6 +104,7 @@ impl InitialScan {
             selected: None,
             coop: None,
             point_scan: None,
+            awaiting_points: false,
             scan_options: options,
             motion_cursor: 0,
             job: None,

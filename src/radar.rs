@@ -149,7 +149,13 @@ impl Radar {
             || matches!((known_world,world.session), (Some(known),Some(active)) if known!=active.world);
         if refresh {
             world.next_refresh = Some(now + REFRESH);
-            world.observe_area(game, settings, known_world);
+            let current = known_world.or_else(|| game.world());
+            let player = current.and_then(|world| game.player_session(world));
+            if world.observe_player(current, player) || world.area.is_none() {
+                world.area = player.and_then(|s| game.area(s.world));
+                #[cfg(feature = "diagnostics")]
+                world.log_area(game, settings);
+            }
             world.scan_due = true;
         }
         let (Some(session), Some(area)) = (world.session, world.area.as_ref()) else {
@@ -169,13 +175,14 @@ impl Radar {
                     world.building = None;
                     if !scan.belongs_to(session, scan_options(settings)) {
                         retry = true;
-                    } else if !game.is_current(session.world)
-                        || game.player_session(session.world) != Some(session)
-                    {
-                        world.next_refresh = None;
-                        world.scene = None;
-                        return;
                     } else {
+                        let current = game.is_current(session.world).then_some(session.world);
+                        let player = current.and_then(|world| game.player_session(world));
+                        if player != Some(session) {
+                            world.observe_player(current, player);
+                            world.next_refresh = None;
+                            return;
+                        }
                         let memory = area_memory(&mut world.remembered, session.world.hash);
                         world.scan_due = now.saturating_duration_since(scan.scanned_at) >= REFRESH;
                         let scene = scan.into_scene(memory, world.scene.take());
@@ -216,7 +223,12 @@ impl Radar {
         now: Instant,
     ) -> Option<Update<'a>> {
         let world = &mut self.world;
-        let scene = world.scene.as_mut()?;
+        world.area.as_ref()?;
+        let session = world.session?;
+        let scene = world
+            .scene
+            .as_mut()
+            .filter(|scene| scene.session == session)?;
         if !game.is_current(scene.session.world)
             || (checked != Some(scene.session.world)
                 && game.passive_tree_visible(scene.session.world))
@@ -230,6 +242,9 @@ impl Radar {
             memory,
             std::mem::take(&mut world.scan_due),
         );
+        if scene.awaiting_points {
+            return None;
+        }
         let player = game.position(scene.session.render)?;
         if !scene.grid.contains(player) {
             return None;
@@ -276,26 +291,24 @@ impl Radar {
 }
 
 impl World {
-    fn observe_area(
-        &mut self,
-        game: &Game,
-        _settings: &Settings,
-        known_world: Option<WorldSession>,
-    ) {
-        let session =
-            known_world.map_or_else(|| game.session(), |world| game.player_session(world));
-        if self.session == session && self.area.is_some() {
-            return;
+    /// Only confirmed player sessions can draw. Keep the terrain through a
+    /// failed player read in the same world, never through an area change.
+    fn observe_player(&mut self, current: Option<WorldSession>, player: Option<Session>) -> bool {
+        if let Some(scene) = &mut self.scene {
+            if current != Some(scene.session.world) || player.is_some_and(|p| p != scene.session) {
+                self.scene = None;
+            } else if player.is_none() && self.session.is_some() {
+                scene.suspend();
+            }
         }
-        if self.session != session {
-            self.last_view = None;
-            self.scene = None;
-            self.building = None;
+        if self.session == player {
+            return false;
         }
-        self.session = session;
-        self.area = session.and_then(|s| game.area(s.world));
-        #[cfg(feature = "diagnostics")]
-        self.log_area(game, _settings);
+        self.session = player;
+        self.last_view = None;
+        self.area = None;
+        self.building = None;
+        true
     }
 }
 
@@ -343,6 +356,7 @@ struct Scene {
     selected: Option<usize>,
     coop: Option<Point>,
     point_scan: Option<mpsc::Receiver<Vec<Point>>>,
+    awaiting_points: bool,
     scan_options: ScanOptions,
     motion_cursor: usize,
     job: Option<RouteJob>,
