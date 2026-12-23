@@ -510,7 +510,7 @@ fn content_override_changes_only_the_configured_badge_fields() {
             &mut marks,
             1,
             std::slice::from_ref(&tag),
-            0,
+            Some(0),
             [100, 100],
             12,
             1.0,
@@ -529,6 +529,42 @@ fn content_override_changes_only_the_configured_badge_fields() {
 }
 
 #[test]
+fn badge_counts_distinguish_unknown_links_from_zero_in_both_languages() {
+    let bounds = Bounds {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let rects = BTreeMap::from([([-92, 48], ([50., 50.], [80., 80.]))]);
+    let settings = AtlasSettings {
+        show_counts: true,
+        hide_locked: false,
+        ..Default::default()
+    };
+    for (edges, count) in [(Some(vec![]), "0"), (None, "?")] {
+        let mut cache = canal_cache();
+        cache.snapshot.edges = edges;
+        for language in [Language::En, Language::Ru] {
+            let plan = cache.prepare(&settings, language);
+            let frame = cache.paint(bounds, &settings, language, &rects, &plan);
+            let expected = format!(
+                "{}: {count}  {}: 0",
+                language.text("Связи", "Links"),
+                language.text("Бейджи", "Badges")
+            );
+            assert!(
+                frame
+                    .marks
+                    .iter()
+                    .any(|m| matches!(m, Mark::Label { text, .. } if text == &expected)),
+                "missing {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn unconfirmed_snapshot_expires_without_forgetting_search_history() {
     let cache = canal_cache();
     let confirmed = cache.confirmed_at;
@@ -540,6 +576,79 @@ fn unconfirmed_snapshot_expires_without_forgetting_search_history() {
     scene.expire_unconfirmed(confirmed + Duration::from_secs(2));
     assert!(scene.cache.is_none());
     assert!(!scene.history.maps.is_empty());
+}
+
+#[test]
+fn expired_atlas_waits_for_a_new_plan_without_losing_the_selected_color() {
+    let cache = canal_cache();
+    let now = cache.confirmed_at;
+    let (session, panel) = (cache.session, cache.panel);
+    let path = [[1, 1], [2, 2], [3, 3]];
+    let planner = |grid: &[Grid]| {
+        Arc::new(ritual::Planner {
+            ready: true,
+            paths: vec![ritual::Chain {
+                grid: grid.to_vec(),
+                label: String::new(),
+                rewards: vec![[None, None]; grid.len() - 1],
+            }],
+            ..Default::default()
+        })
+    };
+    let mut scene = Scene::default();
+    scene.enter_panel(session, panel);
+    scene.cache = Some(cache);
+    scene.ritual.selection.replace(Some(planner(&path)));
+    scene.toggle_path(&path);
+    let color = scene.selection().paths[path.as_slice()];
+
+    // Nothing samples the Atlas while prices are on top or focus is elsewhere.
+    scene.expire_unconfirmed(now + Duration::from_secs(30));
+    assert!(scene.cache.is_none());
+    assert!(
+        scene
+            .selection()
+            .planner
+            .as_ref()
+            .is_some_and(|p| !p.ready && p.paths.is_empty())
+    );
+    assert_eq!(scene.selection().paths.get(path.as_slice()), Some(&color));
+    let later = now + Duration::from_secs(31);
+    assert_eq!(
+        scene.without_panel(PanelState::Loading, session, later),
+        PanelState::Loading
+    );
+    scene.enter_panel(session, panel);
+    scene.ritual.selection.replace(Some(planner(&path[1..])));
+    assert_eq!(scene.selection().paths.get(&path[1..]), Some(&color));
+    for (world, next) in [
+        (
+            WorldSession {
+                hash: session.hash + 1,
+                ..session
+            },
+            panel,
+        ),
+        (session, {
+            let mut p = panel;
+            p.address += 1;
+            p
+        }),
+        (session, {
+            let mut p = panel;
+            p.world_ui += 1;
+            p
+        }),
+    ] {
+        scene.enter_panel(session, panel);
+        scene.cache = Some(canal_cache());
+        scene.ritual.selection.replace(Some(planner(&path)));
+        scene.toggle_path(&path);
+        scene.expire_unconfirmed(later);
+        assert!(scene.selection().paths.contains_key(path.as_slice()));
+        scene.enter_panel(world, next);
+        assert!(scene.selection().paths.is_empty() && scene.selection().planner.is_none());
+    }
 }
 
 #[test]

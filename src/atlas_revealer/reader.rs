@@ -116,10 +116,10 @@ impl Panel {
         state
     }
 
-    pub fn ritual(self, game: &Game) -> bool {
+    pub fn ritual(self, game: &Game) -> Option<bool> {
         game.mem
             .array::<1>(self.address + self.shift + PANEL_LINE_MODE)
-            .is_some_and(|[mode]| mode != 0)
+            .map(|[mode]| mode != 0)
     }
 
     pub(super) fn contains_snapshot(self, previous: Self) -> bool {

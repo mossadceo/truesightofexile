@@ -286,7 +286,10 @@ impl Cache {
                 &mut labels,
                 node.badge_widgets.len(),
                 tags,
-                self.routes.links.get(&node.grid).map_or(0, Vec::len),
+                self.snapshot
+                    .edges
+                    .as_ref()
+                    .map(|_| self.routes.links.get(&node.grid).map_or(0, Vec::len)),
                 at,
                 font,
                 scale,
@@ -428,7 +431,7 @@ pub(super) fn paint_content(
     marks: &mut Vec<Mark>,
     badge_count: usize,
     tags: &[Tag],
-    linked: usize,
+    linked: Option<usize>,
     at: Screen,
     font: i32,
     scale: f32,
@@ -476,12 +479,12 @@ pub(super) fn paint_content(
         }
     }
     if config.show_counts {
-        let text = format!(
-            "{}: {linked}  {}: {}",
-            lang.text("Связи", "Links"),
-            lang.text("Бейджи", "Badges"),
-            badge_count
-        );
+        let links = lang.text("Связи", "Links");
+        let badges = lang.text("Бейджи", "Badges");
+        let text = match linked {
+            Some(count) => format!("{links}: {count}  {badges}: {badge_count}"),
+            None => format!("{links}: ?  {badges}: {badge_count}"),
+        };
         marks.push(label([at[0], y], text, font, foreground, None));
         y += line_height(font);
     }

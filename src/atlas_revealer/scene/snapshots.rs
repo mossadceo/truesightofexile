@@ -6,6 +6,15 @@ const READ_INTERVAL: Duration = Duration::from_millis(275);
 // indefinitely. This is separate from the lifetime of the remembered maps.
 const MAX_AGE: Duration = READ_INTERVAL.saturating_mul(4);
 
+// Children and offsets can change while the same panel is open. Retain
+// identity for comparing visits independently of the snapshot's lifetime.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Visit {
+    session: WorldSession,
+    world_ui: usize,
+    address: usize,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Request {
     session: WorldSession,
@@ -98,6 +107,31 @@ impl Snapshots {
 }
 
 impl Scene {
+    pub(super) fn enter_panel(&mut self, session: WorldSession, panel: Panel) {
+        let visit = Visit {
+            session,
+            world_ui: panel.world_ui,
+            address: panel.address,
+        };
+        if self.visit.is_some_and(|previous| previous != visit) {
+            self.clear();
+        } else if self
+            .cache
+            .as_ref()
+            .is_some_and(|c| !panel.contains_snapshot(c.panel))
+        {
+            self.snapshots.invalidate();
+            self.discard_snapshot();
+        }
+        self.visit = Some(visit);
+    }
+
+    fn discard_snapshot(&mut self) {
+        self.cache = None;
+        self.invalidate_picture();
+        self.ritual.suspend();
+    }
+
     pub(super) fn refresh_snapshot(
         &mut self,
         game: &Arc<Game>,
@@ -108,13 +142,7 @@ impl Scene {
         let PanelState::Ready(panel) = observed else {
             return self.without_panel(observed, session, now);
         };
-        if self
-            .cache
-            .as_ref()
-            .is_some_and(|c| c.session != session || !panel.contains_snapshot(c.panel))
-        {
-            self.clear();
-        }
+        self.enter_panel(session, panel);
         if let Some((observed, mut snapshot)) = self.snapshots.poll(game, session, panel, now) {
             if let Some(area) = game.area(session).filter(|area| !area.hub) {
                 mark_running_map(&mut snapshot, &area.code, &self.map_starts.1);
@@ -150,8 +178,16 @@ impl Scene {
         session: WorldSession,
         now: Instant,
     ) -> PanelState {
-        // A failed observation is not a close. Retain the selection only while
-        // the last confirmed snapshot is fresh, and never project it blindly.
+        // A visible panel can be rebuilding its children. The next complete
+        // observation will confirm whether this is still the same visit.
+        if observed == PanelState::Loading
+            && self.visit.is_some_and(|visit| visit.session == session)
+        {
+            self.snapshots.invalidate();
+            self.discard_snapshot();
+            return PanelState::Loading;
+        }
+        // A failed observation alone reserves the screen only for a short time.
         if observed == PanelState::Unavailable
             && self.cache.as_ref().is_some_and(|cache| {
                 cache.session == session
@@ -199,9 +235,7 @@ impl Scene {
         {
             #[cfg(feature = "diagnostics")]
             crate::bug_reports::event("atlas", serde_json::json!({"state":"snapshot_expired"}));
-            self.cache = None;
-            self.invalidate_picture();
-            self.reset_ritual();
+            self.discard_snapshot();
             // The currently pending refresh can still be valid for this panel.
         }
     }

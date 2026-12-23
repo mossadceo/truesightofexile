@@ -77,7 +77,7 @@ pub fn probe(
         .iter()
         .filter(|node| node.state == reader::State::Completed)
         .count();
-    let ritual = panel.ritual(game);
+    let ritual = panel.ritual(game).unwrap_or_default();
     println!(
         "Atlas at {:#x}: {} children, {} nodes ({accessible} accessible, {completed} completed), {} edges, ritual={}",
         panel.address,

@@ -48,6 +48,7 @@ enum World {
 #[derive(Default)]
 pub struct Scene {
     world: World,
+    visit: Option<snapshots::Visit>,
     cache: Option<Cache>,
     history: SearchHistory,
     ritual: ritual::Session,
@@ -137,8 +138,8 @@ impl Scene {
         self.map_starts = Default::default();
     }
     pub fn clear(&mut self) {
+        self.visit = None;
         self.cache = None;
-
         self.snapshots.invalidate();
         self.invalidate_picture();
         self.reset_ritual();
@@ -181,14 +182,18 @@ impl Scene {
             return Some(FrameUpdate::Waiting);
         };
 
-        let ritual_active =
-            (settings.predict_ritual || settings.ritual_planner) && panel.ritual(game);
+        let ritual = if settings.predict_ritual || settings.ritual_planner {
+            panel.ritual(game)
+        } else {
+            Some(false)
+        };
         #[cfg(feature = "diagnostics")]
         let probe = super::perf::read_scope("camera_sample");
         let picture = Picture::sample(game, panel, bounds, &cache.snapshot, cache.changed_at);
         #[cfg(feature = "diagnostics")]
         drop(probe);
-        if !ritual_active && !self.ritual.active() && self.picture.as_ref() == Some(&picture) {
+        if ritual == Some(false) && !self.ritual.active() && self.picture.as_ref() == Some(&picture)
+        {
             return Some(FrameUpdate::Unchanged);
         }
 
@@ -216,7 +221,7 @@ impl Scene {
             lang,
         );
         self.picture = Some(picture);
-        if ritual_active {
+        if ritual == Some(true) {
             let nodes = &cache.snapshot.nodes;
             self.ritual.update(
                 now,
@@ -239,6 +244,8 @@ impl Scene {
                 &self.ritual.selection,
                 &mut frame.marks,
             );
+        } else if ritual.is_none() {
+            self.ritual.suspend();
         } else {
             self.reset_ritual();
         }

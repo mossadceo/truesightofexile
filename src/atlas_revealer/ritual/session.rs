@@ -24,7 +24,7 @@ pub(in crate::atlas_revealer) struct Session {
 
 impl Session {
     pub fn active(&self) -> bool {
-        self.checked.is_some()
+        self.checked.is_some() || self.selection.planner.is_some()
     }
 
     pub fn reset(&mut self) {
@@ -32,6 +32,17 @@ impl Session {
         self.live = None;
         self.preview = None;
         self.selection.replace(None);
+    }
+
+    /// Do not display predictions from expired map data. Keep only the choices
+    /// to be matched against the next confirmed plan for this panel.
+    pub fn suspend(&mut self) {
+        self.checked = None;
+        self.live = None;
+        self.preview = None;
+        if self.selection.planner.as_ref().is_some_and(|p| p.ready) {
+            self.selection.replace(Some(Arc::new(Planner::default())));
+        }
     }
 
     /// Names can arrive after the chain. Refresh only the visible text while
@@ -182,6 +193,26 @@ mod tests {
         );
         session.reset();
         assert!(session.selection.paths.is_empty());
+    }
+
+    #[test]
+    fn missing_line_mode_clears_the_preview_and_requires_a_fresh_plan() {
+        let mut session = Session::default();
+        let now = Instant::now();
+        session.update(now, &[], true, line, || Some([1, 1]));
+        let path = [[1, 1], [2, 2], [3, 3]];
+        session.selection.toggle(&path);
+        assert!(session.preview().is_some());
+        let selected = session.selection.paths.clone();
+        session.suspend();
+        assert!(session.active() && session.preview().is_none());
+        assert!(!session.selection.planner.as_ref().unwrap().ready);
+        session.update(now, &[], true, line, || None);
+        assert_eq!(session.selection.paths, selected);
+        assert!(session.selection.planner.as_ref().unwrap().ready);
+        session.suspend();
+        session.reset();
+        assert!(session.selection.paths.is_empty() && !session.active());
     }
 
     #[test]
