@@ -1,3 +1,6 @@
+mod entity;
+pub(crate) use entity::Entity;
+
 pub fn supplies_chest(path: &str) -> bool {
     path.starts_with("metadata/chests/conquerors/supplieschest")
 }

@@ -152,13 +152,6 @@ impl Game {
         if only_bosses && known_boss.is_none() && !crate::poi::supplies_chest(&lower) {
             return None;
         }
-        let currency_bell = lower == "metadata/terrain/gallows/act4/4_8b/objects/bellexalted";
-        let first_skill_gem_chest =
-            lower.split('@').next() == Some("metadata/chests/gallowstutorialchest1");
-        let deshar_quest_corpse = lower == "metadata/chests/spirecorpsechest";
-        let hushed_urn = lower == "metadata/terrain/gallows/act2/2_9/objects/trappedchest";
-        let dryadic_ritual = lower.split('@').next()
-            == Some("metadata/monsters/rootedguys/rootedguy04/raisedbranchmonsterlandmark");
         if !lower.starts_with("metadata/")
             || tracked_render.is_none() && lower.starts_with("metadata/characters/")
             || matches!(
@@ -350,85 +343,27 @@ impl Game {
             outcome("excluded_or_dead", None);
             return None;
         }
-        let named = crate::poi::mechanic(&lower, &icon_name, &model, &mod_names);
-        let mut special =
-            named.filter(|(style, _)| !boss || known_boss.is_none() || *style == "delirium_boss");
-        let kind = if lower.contains("waypoint") {
-            Kind::Waypoint
-        } else if lower.contains("checkpoint") {
-            Kind::Checkpoint
-        } else if lower.contains("quest")
-            || lower.contains("rustobelisk")
-            || lower.contains("obeliskofrust")
-            || lower.contains("treeofsouls")
-            || currency_bell
-            || first_skill_gem_chest
-            || deshar_quest_corpse
-            || hushed_urn
-            || dryadic_ritual
-        {
-            Kind::Quest
-        } else if lower.contains("areatransition") || lower.contains("area_transition") {
-            Kind::Exit
-        } else if boss {
-            if special.is_none()
-                && targetable
+        let class = crate::poi::Entity {
+            path: &lower,
+            icon: icon.map(|_| icon_name.as_str()),
+            known_boss,
+            boss,
+            npc: npc.is_some(),
+            chest: chest.is_some(),
+            shrine: shrine.is_some(),
+            monster,
+            friendly,
+            rarity,
+        }
+        .classify(
+            crate::poi::mechanic(&lower, &icon_name, &model, &mod_names),
+            || {
+                targetable
                     .is_some_and(|addr| self.mem.array::<1>(addr + TARGETABLE_FLAG) == Some([0]))
-                && (lower.contains("pinnacle") || icon_name.contains("pinnacle"))
-            {
-                special = Some(("pinnacle_inactive", "Pinnacle boss (inactive)"));
-            }
-            Kind::Boss
-        } else if special.is_some() {
-            if special.is_some_and(|(style, _)| style == "delirium_boss") {
-                Kind::Boss
-            } else {
-                Kind::Other
-            }
-        } else if npc.is_some() || lower.contains("/npc/") {
-            special = Some(if lower.contains("hooded") || lower.contains("quest") {
-                ("special_npc", "")
-            } else {
-                ("npc", "")
-            });
-            Kind::Other
-        } else if chest.is_some() {
-            special = Some(if lower.contains("strongbox") {
-                ("strongbox", "Strongbox")
-            } else if lower.contains("breach") {
-                ("breach_chest", "Breach Chest")
-            } else if lower.contains("expedition") && lower.contains("leaguefaction") {
-                ("expedition_logbook", "Logbook")
-            } else if lower.contains("expedition") {
-                ("expedition_chest", "Expedition Chest")
-            } else if rarity == Some(2) {
-                ("rare_chest", "Rare Chest")
-            } else if rarity == Some(1) {
-                ("magic_chest", "Magic Chest")
-            } else {
-                ("chest", "Chest")
-            });
-            Kind::Other
-        } else if shrine.is_some() {
-            special = Some(("shrine", "Shrine"));
-            Kind::Other
-        } else if monster {
-            special = Some(if friendly {
-                ("friendly", "")
-            } else if stat(871) == Some(1) || icon_name.contains("hiddenmonster") {
-                ("hidden_monster", "")
-            } else {
-                (
-                    ["normal", "magic", "rare", "unique"][rarity.unwrap_or(0) as usize],
-                    "",
-                )
-            });
-            Kind::Other
-        } else if icon.is_some() {
-            Kind::Other
-        } else {
-            return None;
-        };
+            },
+            || stat(871) == Some(1),
+        )?;
+        let kind = class.kind;
         let Some(position) = self.position(render) else {
             #[cfg(feature = "diagnostics")]
             outcome("no_position", None);
@@ -441,36 +376,11 @@ impl Game {
         }
         #[cfg(feature = "diagnostics")]
         outcome(kind.style(), Some(position));
-        let name = match kind {
-            Kind::Boss => known_boss
-                .map(str::to_owned)
-                .unwrap_or_else(|| readable(path.rsplit('/').next().unwrap_or(&path))),
-            Kind::Waypoint => "Waypoint".to_owned(),
-            Kind::Checkpoint => "Checkpoint".to_owned(),
-            Kind::Exit => "Area exit".to_owned(),
-            Kind::Quest if currency_bell => "Bell - Currency".to_owned(),
-            Kind::Quest if first_skill_gem_chest => "First Skill Gem".to_owned(),
-            Kind::Quest if deshar_quest_corpse => "Quest Corpse (+2 Passive Points)".to_owned(),
-            Kind::Quest if hushed_urn => "Shifting Vases (Hushed Urn)".to_owned(),
-            Kind::Quest if dryadic_ritual => "Dryadic Ritual (Support gem)".to_owned(),
-            Kind::Quest if lower == "metadata/chests/questchests/snakepit/snakeladypotionchest" => {
-                "Corpse-snake Venom".to_owned()
-            }
-            Kind::Quest if lower.contains("treeofsoulsroots") => "Tree of Souls".to_owned(),
-            _ => readable(path.rsplit('/').next()?),
-        };
-        let (style, name) = if let Some((style, label)) = special {
-            (
-                style.to_owned(),
-                if label.is_empty() {
-                    name
-                } else {
-                    label.to_owned()
-                },
-            )
-        } else {
-            (kind.style().to_owned(), name)
-        };
+        let name = class
+            .label
+            .map(str::to_owned)
+            .unwrap_or_else(|| readable(path.rsplit('/').next().unwrap_or(&path)));
+        let style = class.style.to_owned();
         let sockets = (style == "runestone_encounter")
             .then(|| state.and_then(|addr| self.socket_count(addr, entity)))
             .flatten();
