@@ -264,6 +264,143 @@ fn minimap_crops_the_window_and_large_map_restores_it() {
     }
 }
 
+fn test_contour() -> crate::radar::Contour {
+    let point = |x, y| Position { x, y, z: 0. };
+    std::sync::Arc::from([
+        [point(0., 0.), point(135., -135.)],
+        [point(-85., -85.), point(85., 85.)],
+        [point(-120., 20.), point(-48., -45.)],
+    ])
+}
+
+fn radar_frame<'a>(
+    settings: &'a Settings,
+    contour: &'a crate::radar::Contour,
+    reached: &'a std::collections::HashSet<usize>,
+) -> Frame<'a> {
+    Frame {
+        player: Position {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+        },
+        view: View {
+            clip: [60, 30, 260, 150],
+            center: [160., 90.],
+            scale: 1.,
+            large: true,
+            icon_scale: 1.,
+        },
+        contour,
+        points: &[],
+        routes: &[],
+        selected: None,
+        atlas: None,
+        settings,
+        reached_sockets: reached,
+        reached,
+    }
+}
+
+#[test]
+fn oversized_terrain_cache_falls_back_to_the_clipped_combined_surface() {
+    let mut overlay = message_window();
+    overlay.split_enabled = true;
+    let settings = Settings {
+        contour: true,
+        contour_in_clip: true,
+        poi_in_clip: true,
+        ..Settings::default()
+    };
+    let contour = test_contour();
+    let reached = Default::default();
+    let frame = radar_frame(&settings, &contour, &reached);
+    // The full cache exceeds the pixel budget. The visible crop fits easily.
+    let mut bounds = Bounds {
+        x: -12000,
+        y: -12000,
+        width: 4096,
+        height: 4096,
+    };
+    for size in [4096, 320] {
+        bounds.width = size;
+        bounds.height = size;
+        overlay.draw(bounds, frame, &contour).unwrap();
+        assert!(!overlay.split_enabled && overlay.contour_layer.is_none());
+        let surface = overlay.surface.as_ref().unwrap();
+        assert_eq!(surface.size, (200, 120));
+        assert_eq!(surface.pixel(100, 60)[3], 174);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn split_and_combined_layers_match_pixel_for_pixel_on_integer_pans_and_clip_changes() {
+    let mut split = message_window();
+    let mut combined = message_window();
+    split.split_enabled = true;
+    let contour = test_contour();
+    let reached = Default::default();
+    let route = crate::radar::Route {
+        id: 1,
+        path: vec![contour[2][0], contour[0][0], contour[1][1]],
+        color: [224, 172, 78],
+    };
+    let routes = [route];
+    let mut bounds = Bounds {
+        x: -12000,
+        y: -12000,
+        width: 320,
+        height: 180,
+    };
+    for (contour_in_clip, poi_in_clip) in
+        [(true, true), (false, true), (true, false), (false, false)]
+    {
+        let settings = Settings {
+            contour: true,
+            contour_in_clip,
+            poi_in_clip,
+            ..Settings::default()
+        };
+        let mut frame = radar_frame(&settings, &contour, &reached);
+        frame.routes = &routes;
+        for (x, y, scale) in [
+            (160., 90., 1.),
+            (171., 82., 1.),
+            (280., 155., 1.),
+            (120., 70., 1.5),
+            (120., 70., 1.),
+        ] {
+            bounds.x += 3;
+            bounds.y -= 2;
+            frame.view.center = [x, y];
+            frame.view.scale = scale;
+            split.draw(bounds, frame, &contour).unwrap();
+            combined.draw(bounds, frame, &contour).unwrap();
+            assert!(split.split_enabled && split.contour_layer.is_some());
+            let actual = split.report_window(split.window, bounds).overlay.unwrap();
+            let expected = combined
+                .report_window(combined.window, bounds)
+                .overlay
+                .unwrap();
+            assert_eq!(actual.len(), expected.len());
+            // Both tracks leave the clip at the third stop. That frame must
+            // clear every pixel left behind by the preceding visible view.
+            assert_eq!(
+                expected.iter().all(|pixel| pixel[3] == 0),
+                contour_in_clip && poi_in_clip && [x, y] == [280., 155.]
+            );
+            let mismatch = actual.iter().zip(&expected).position(|(a, b)| a != b);
+            if let Some(i) = mismatch {
+                panic!(
+                    "center {:?}, scale {scale}, clips {contour_in_clip}/{poi_in_clip}, pixel {i}: {:?} vs {:?}",
+                    frame.view.center, actual[i], expected[i]
+                );
+            }
+        }
+    }
+}
+
 pub(super) fn message_window() -> Overlay {
     let mut overlay = Overlay::new();
     overlay.split_enabled = false;
