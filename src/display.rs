@@ -12,6 +12,7 @@ pub type Rgba = [u8; 4];
 pub type Screen = [i32; 2];
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 pub enum Glyph {
     Boss,
     Breach,
@@ -33,6 +34,7 @@ pub enum Glyph {
 }
 
 #[derive(Debug, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 pub enum Mark {
     Line {
         from: Screen,

@@ -2,11 +2,14 @@ mod history;
 mod paint;
 mod plan;
 mod projection;
+#[cfg(feature = "diagnostics")]
+pub(super) mod replay;
 mod snapshots;
 #[cfg(test)]
 mod tests;
 use history::SearchHistory;
 use plan::Prepared;
+use projection::{Geometry, Picture};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -56,15 +59,6 @@ pub struct Scene {
     snapshots: snapshots::Snapshots,
 }
 
-#[derive(PartialEq)]
-struct Picture {
-    snapshot: Instant,
-
-    bounds: Bounds,
-    anchors: [Option<Rect>; 4],
-    projection: Option<Projection>,
-}
-
 struct Cache {
     session: WorldSession,
     panel: Panel,
@@ -74,80 +68,9 @@ struct Cache {
     changed_at: Instant,
     confirmed_at: Instant,
     prepared: Option<Prepared>,
-    geometry: Vec<Option<NodeGeometry>>,
-    geometry_bounds: Option<Bounds>,
+    geometry: Geometry,
 
     states: BTreeMap<Grid, State>,
-}
-
-#[cfg(feature = "diagnostics")]
-pub(super) fn replay(snapshot: Snapshot, settings: &AtlasSettings, lang: Language) {
-    // No Game handle or projection: captured widgets have no process addresses.
-    let session = WorldSession {
-        state: 0,
-        area: 0,
-        hash: 0,
-    };
-    let cache = Cache::new(session, Panel::fixture(), Instant::now(), snapshot, None);
-    let prepared = cache.prepare(settings, lang);
-    let count = prepared.maps.iter().filter(|m| m.visible).count();
-    println!(
-        "Routes {}, segments {}",
-        prepared.starts.values().map(Vec::len).sum::<usize>(),
-        prepared.segments.len()
-    );
-    println!(
-        "Nodes {}, unique {}, edges {}, matching {}",
-        cache.snapshot.nodes.len(),
-        cache.states.len(),
-        cache.snapshot.links().len(),
-        count
-    );
-    for axis in 0..2 {
-        let coords = cache.states.keys().map(|g| g[axis]);
-        println!(
-            "{} {}..={}",
-            ["X", "Y"][axis],
-            coords.clone().min().unwrap(),
-            coords.max().unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "diagnostics")]
-pub(super) fn probe_frame(
-    game: &Game,
-    session: WorldSession,
-    panel: Panel,
-    bounds: Bounds,
-    snapshot: Snapshot,
-    settings: &AtlasSettings,
-    lang: Language,
-) -> Frame {
-    let mut cache = Cache::new(session, panel, Instant::now(), snapshot, None);
-    let projection = Projection::new(game, panel, bounds);
-    let rects = cache.project(
-        game,
-        bounds,
-        projection.as_ref(),
-        &cache.anchors(game, bounds, projection.as_ref()),
-    );
-    let prepared = cache.prepare(settings, lang);
-    let mut counts = BTreeMap::<u8, usize>::new();
-    let mut visible = BTreeMap::<u8, usize>::new();
-    for n in &cache.snapshot.nodes {
-        *counts.entry(n.biome).or_default() += 1;
-    }
-    for item in &prepared.maps {
-        let n = &cache.snapshot.nodes[item.index];
-        if item.visible {
-            *visible.entry(n.biome).or_default() += 1;
-        }
-    }
-    println!("Biomes loaded {counts:?}, matching {visible:?}");
-    let frame = cache.paint(bounds, settings, lang, &rects, &prepared);
-
-    frame
 }
 
 impl Drop for Scene {
@@ -261,21 +184,14 @@ impl Scene {
             (settings.predict_ritual || settings.ritual_planner) && panel.ritual(game);
         #[cfg(feature = "diagnostics")]
         let probe = super::perf::read_scope("camera_sample");
-        let projection = Projection::new(game, panel, bounds);
-        let picture = Picture {
-            snapshot: cache.changed_at,
-
-            bounds,
-            anchors: cache.anchors(game, bounds, projection.as_ref()),
-            projection,
-        };
+        let picture = Picture::sample(game, panel, bounds, &cache.snapshot, cache.changed_at);
         #[cfg(feature = "diagnostics")]
         drop(probe);
         if !ritual_active && self.last_ritual.is_none() && self.picture.as_ref() == Some(&picture) {
             return Some(FrameUpdate::Unchanged);
         }
 
-        let rects = cache.project(game, bounds, picture.projection.as_ref(), &picture.anchors);
+        let rects = cache.geometry.project(game, &cache.snapshot, &picture);
         if cache.ensure_prepared(settings, lang) {
             self.history.observe(cache);
             let prepared = cache.prepared.as_ref().unwrap();
@@ -324,21 +240,11 @@ impl Scene {
             }
 
             if let Some(live) = &self.ritual {
-                let hover = crate::platform::cursor(bounds)
-                    .filter(|_| settings.predict_ritual)
-                    .and_then(|cursor| {
-                        cache
-                            .snapshot
-                            .nodes
-                            .iter()
-                            .filter(|node| node.state == State::Accessible)
-                            .find(|node| {
-                                rects
-                                    .get(&node.grid)
-                                    .is_some_and(|&rect| contains(rect, cursor))
-                            })
-                            .map(|node| node.grid)
-                    });
+                let hover = settings
+                    .predict_ritual
+                    .then(|| crate::platform::cursor(bounds))
+                    .flatten()
+                    .and_then(|cursor| cache.snapshot.hovered_start(&rects, cursor));
                 if let Some(start) = hover {
                     if self.preview.as_ref().is_none_or(|(grid, _)| *grid != start) {
                         self.preview = Some((start, live.preview(start)));
@@ -391,6 +297,19 @@ fn mark_running_map(snapshot: &mut Snapshot, code: &str, previous_starts: &BTree
     }
 }
 
+impl Snapshot {
+    fn hovered_start(&self, rects: &BTreeMap<Grid, Rect>, cursor: Screen) -> Option<Grid> {
+        self.nodes
+            .iter()
+            .filter(|node| node.state == State::Accessible)
+            .find(|node| {
+                rects
+                    .get(&node.grid)
+                    .is_some_and(|&rect| contains(rect, cursor))
+            })
+            .map(|node| node.grid)
+    }
+}
 impl Cache {
     fn new(
         session: WorldSession,
@@ -401,7 +320,7 @@ impl Cache {
     ) -> Self {
         let previous =
             previous.filter(|old| old.session == session && old.panel.address == panel.address);
-        let (routes, geometry, geometry_bounds) = if let Some(mut old) = previous {
+        let (routes, geometry) = if let Some(mut old) = previous {
             let same_topology = Routes::same_topology(&old.snapshot, &snapshot);
             if same_topology && old.snapshot.nodes == snapshot.nodes {
                 old.confirmed_at = read_at;
@@ -409,26 +328,15 @@ impl Cache {
                 old.snapshot = snapshot;
                 return old;
             }
-            let old_geometry: BTreeMap<_, _> = old
-                .snapshot
-                .nodes
-                .iter()
-                .zip(old.geometry)
-                .filter_map(|(node, geometry)| Some(((node.grid, node.widget.address), geometry?)))
-                .collect();
-            let geometry = snapshot
-                .nodes
-                .iter()
-                .map(|node| old_geometry.get(&(node.grid, node.widget.address)).copied())
-                .collect();
+            let geometry = old.geometry.remap(&old.snapshot, &snapshot);
             let routes = if same_topology {
                 old.routes
             } else {
                 Routes::build(&snapshot)
             };
-            (routes, geometry, old.geometry_bounds)
+            (routes, geometry)
         } else {
-            (Routes::build(&snapshot), Vec::new(), None)
+            (Routes::build(&snapshot), Geometry::default())
         };
         let content = snapshot.nodes.iter().map(tags).collect();
 
@@ -449,7 +357,6 @@ impl Cache {
 
             prepared: None,
             geometry,
-            geometry_bounds,
         }
     }
 }

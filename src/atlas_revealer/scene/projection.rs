@@ -1,45 +1,88 @@
 use super::*;
 
-impl Cache {
-    fn anchor_indices(&self) -> [usize; 4] {
-        let len = self.snapshot.nodes.len();
-        [0, len / 3, len * 2 / 3, len.saturating_sub(1)]
-    }
+#[derive(PartialEq)]
+pub(super) struct Picture {
+    snapshot: Instant,
+    bounds: Bounds,
+    pub(super) anchors: [Option<Rect>; 4],
+    projection: Option<Projection>,
+}
 
-    pub(super) fn anchors(
-        &self,
+fn anchor_indices(len: usize) -> [usize; 4] {
+    [0, len / 3, len * 2 / 3, len.saturating_sub(1)]
+}
+
+impl Picture {
+    pub(super) fn sample(
         game: &Game,
+        panel: Panel,
         bounds: Bounds,
-        projection: Option<&Projection>,
-    ) -> [Option<Rect>; 4] {
-        self.anchor_indices().map(|index| {
-            let widget = self.snapshot.nodes.get(index)?.widget;
-            match projection {
+        snapshot: &Snapshot,
+        changed_at: Instant,
+    ) -> Self {
+        let projection = Projection::new(game, panel, bounds);
+        let anchors = anchor_indices(snapshot.nodes.len()).map(|index| {
+            let widget = snapshot.nodes.get(index)?.widget;
+            match &projection {
                 Some(projection) => projection.rect(game, widget),
                 None => widget.rect(game, bounds),
             }
-        })
+        });
+        Self {
+            snapshot: changed_at,
+            bounds,
+            anchors,
+            projection,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Geometry {
+    bounds: Option<Bounds>,
+    nodes: Vec<Option<NodeGeometry>>,
+}
+
+impl Geometry {
+    fn remap_key(node: &crate::atlas_revealer::reader::Node) -> (Grid, usize) {
+        (node.grid, node.widget.address)
+    }
+    pub(super) fn remap(self, old: &Snapshot, snapshot: &Snapshot) -> Self {
+        let old_geometry: BTreeMap<_, _> = old
+            .nodes
+            .iter()
+            .zip(self.nodes)
+            .filter_map(|(node, geometry)| Some((Self::remap_key(node), geometry?)))
+            .collect();
+        let geometry = snapshot
+            .nodes
+            .iter()
+            .map(|node| old_geometry.get(&Self::remap_key(node)).copied())
+            .collect();
+        Self {
+            bounds: self.bounds,
+            nodes: geometry,
+        }
     }
 
     pub(super) fn project(
         &mut self,
         game: &Game,
-        bounds: Bounds,
-        projection: Option<&Projection>,
-        anchors: &[Option<Rect>; 4],
+        snapshot: &Snapshot,
+        picture: &Picture,
     ) -> BTreeMap<Grid, Rect> {
+        let bounds = picture.bounds;
         #[cfg(feature = "diagnostics")]
         let _perf = crate::atlas_revealer::perf::read_scope("project");
-        if let Some(projection) = projection {
+        if let Some(projection) = &picture.projection {
             let mut verified = 0;
-            let valid = self.geometry_bounds == Some(bounds)
-                && self
-                    .anchor_indices()
+            let valid = self.bounds == Some(bounds)
+                && anchor_indices(snapshot.nodes.len())
                     .into_iter()
-                    .zip(anchors)
+                    .zip(&picture.anchors)
                     .all(|(index, actual)| {
                         let predicted = self
-                            .geometry
+                            .nodes
                             .get(index)
                             .copied()
                             .flatten()
@@ -61,18 +104,17 @@ impl Cache {
                         }
                     })
                 && verified >= 3;
-            self.geometry.resize(self.snapshot.nodes.len(), None);
-            for (geometry, node) in self.geometry.iter_mut().zip(&self.snapshot.nodes) {
+            self.nodes.resize(snapshot.nodes.len(), None);
+            for (geometry, node) in self.nodes.iter_mut().zip(&snapshot.nodes) {
                 if !valid || geometry.is_none() {
                     *geometry = projection.geometry(game, node.widget);
                 }
             }
-            self.geometry_bounds = Some(bounds);
-            return self
-                .snapshot
+            self.bounds = Some(bounds);
+            return snapshot
                 .nodes
                 .iter()
-                .zip(&self.geometry)
+                .zip(&self.nodes)
                 .filter_map(|(node, geometry)| {
                     let rect = geometry
                         .map(|geometry| projection.project(geometry))
@@ -81,7 +123,7 @@ impl Cache {
                 })
                 .collect();
         }
-        self.snapshot
+        snapshot
             .nodes
             .iter()
             .filter_map(|node| Some((node.grid, node.widget.rect(game, bounds)?)))

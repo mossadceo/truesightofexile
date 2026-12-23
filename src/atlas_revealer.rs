@@ -27,12 +27,7 @@ pub fn replay(
     path: &std::path::Path,
     settings: &crate::settings::Settings,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let snapshot: reader::Snapshot = serde_json::from_slice(&std::fs::read(path)?)?;
-    if snapshot.nodes.is_empty() {
-        return Err("Empty Atlas snapshot".into());
-    }
-    scene::replay(snapshot, &settings.atlas_revealer, settings.language);
-    Ok(())
+    scene::replay::run(path, &settings.atlas_revealer, settings.language)
 }
 
 #[cfg(feature = "diagnostics")]
@@ -45,19 +40,6 @@ pub fn probe(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let panel = reader::Panel::find(game, session).ok_or("Atlas panel is not visible")?;
     let snapshot = reader::Snapshot::read(game, panel).ok_or("Atlas snapshot is unavailable")?;
-    if capture {
-        let dir = std::path::Path::new("target/diagnostics");
-        std::fs::create_dir_all(dir)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos();
-        let path = dir.join(format!("atlas-{stamp}.json"));
-        let file = std::fs::File::create_new(&path)?;
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &snapshot)?;
-        std::io::Write::flush(&mut writer)?;
-        println!("Saved {}", path.display());
-    }
     let node_positions: std::collections::BTreeSet<_> =
         snapshot.nodes.iter().map(|node| node.grid).collect();
     let connected = snapshot
@@ -95,16 +77,20 @@ pub fn probe(
         .iter()
         .filter(|node| node.state == reader::State::Completed)
         .count();
+    let ritual = panel.ritual(game);
     println!(
         "Atlas at {:#x}: {} children, {} nodes ({accessible} accessible, {completed} completed), {} edges, ritual={}",
         panel.address,
         panel.count,
         snapshot.nodes.len(),
         snapshot.links().len(),
-        panel.ritual(game),
+        ritual,
     );
-    if panel.ritual(game) {
-        if let Some(live) = ritual::Live::read(game, panel, &snapshot.nodes) {
+    let live = ritual
+        .then(|| ritual::Live::read(game, panel, &snapshot.nodes))
+        .flatten();
+    if ritual {
+        if let Some(live) = &live {
             let plan = live.plan(&snapshot.nodes);
             println!(
                 "Ritual: {} starts, {} chains, capped={}",
@@ -139,21 +125,12 @@ pub fn probe(
         }
     }
 
-    let frame = scene::probe_frame(
-        game,
-        session,
-        panel,
-        bounds,
-        snapshot,
-        &settings.atlas_revealer,
-        settings.language,
-    );
-    let routes = frame
-        .marks
-        .iter()
-        .filter(|mark| matches!(mark, Mark::Line { .. }))
-        .count();
-    println!("Atlas frame line marks: {routes}");
+    let recording =
+        scene::replay::Capture::record(game, session, panel, bounds, snapshot, live.as_ref())?;
+    if capture {
+        recording.save()?;
+    }
+    recording.inspect(&settings.atlas_revealer, settings.language)?;
     perf::flush();
     Ok(())
 }

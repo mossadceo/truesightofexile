@@ -498,6 +498,11 @@ struct Reward {
 mod rewards;
 use rewards::REWARDS;
 
+#[cfg(feature = "diagnostics")]
+pub(super) fn valid_reward(index: usize) -> bool {
+    index < REWARDS.len()
+}
+
 pub fn reward_name(index: usize) -> &'static str {
     REWARDS[index].name
 }
