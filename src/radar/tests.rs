@@ -475,3 +475,79 @@ fn dropping_one_target_rejects_the_late_batch_but_motion_keeps_it() {
         .is_err()
     );
 }
+
+#[test]
+#[ignore = "timing sample, run in isolation with --release"]
+fn route_batch_latency() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut settings = Settings {
+        show_routes: true,
+        ..Default::default()
+    };
+    settings.routes.selected = true;
+    settings.routes.multiple = true;
+    settings.routes.hide_reached = false;
+    settings.routes.interval_ms = 80;
+    settings.routes.smooth = true;
+    settings.styles.get_mut("quest").unwrap().path = true;
+    let (w, h) = (128, 64);
+    for wall in [false, true] {
+        for count in [1, 12] {
+            let mut scene = fixture(&settings);
+            let mut walkable = vec![1; w * h];
+            if wall {
+                for y in 0..h - 9 {
+                    walkable[y * w + w / 2] = 0;
+                }
+            }
+            scene.grid = Arc::new(Grid {
+                width: w,
+                height: h,
+                walkable,
+                tile_heights: vec![],
+                sub_heights: vec![],
+            });
+            scene.points = (1..=count)
+                .map(|id| Point::fixture(id, scene.grid.at([109, id * 4]), Kind::Quest))
+                .collect();
+            let start = Instant::now();
+            let mut memory = Remembered::default();
+            let mut samples = Vec::new();
+            let mut geometry = DefaultHasher::new();
+            for tick in 0..272 {
+                let player = scene.grid.at([12 + tick % 13, 30 + tick % 3]);
+                let now = start + Duration::from_millis(80 * tick as u64);
+                let before = Instant::now();
+                scene.update_routes(player, &mut memory, &settings, now);
+                while scene.job.is_some() {
+                    assert!(before.elapsed() < Duration::from_secs(2));
+                    std::thread::yield_now();
+                    scene.update_routes(player, &mut memory, &settings, now);
+                }
+                if tick >= 16 {
+                    samples.push(before.elapsed());
+                }
+                assert_eq!(scene.routes.len(), count);
+                for route in &scene.routes {
+                    route.id.hash(&mut geometry);
+                    route.color.hash(&mut geometry);
+                    for p in &route.path {
+                        [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()].hash(&mut geometry);
+                    }
+                }
+            }
+            samples.sort_unstable();
+            let us = |p: usize| {
+                samples[(p * samples.len()).div_ceil(100) - 1].as_secs_f64() * 1_000_000.
+            };
+            eprintln!(
+                "RouteBatch wall={wall} targets={count} samples={} geometry={:016x} p50_us={:.1} p95_us={:.1} p99_us={:.1}",
+                samples.len(),
+                geometry.finish(),
+                us(50),
+                us(95),
+                us(99)
+            );
+        }
+    }
+}
