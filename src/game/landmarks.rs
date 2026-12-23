@@ -7,6 +7,8 @@ use crate::{
     offsets::{TILE_CELLS, TILE_STRIDE},
 };
 use std::collections::HashMap;
+mod catalog;
+use catalog::{Asset, stem};
 
 impl Game {
     pub fn landmarks(
@@ -17,41 +19,7 @@ impl Game {
         #[cfg(feature = "diagnostics")] session: Session,
     ) -> Vec<Point> {
         let cols = grid.width / TILE_CELLS;
-        let mut catalog: HashMap<String, Vec<(u8, u8, &str, bool)>> = HashMap::new();
-        for line in crate::resources::LANDMARKS.lines() {
-            let [area, path, x, y, label, ref role @ ..] = line.split('\t').collect::<Vec<_>>()[..]
-            else {
-                continue;
-            };
-            let in_area = area
-                .strip_suffix('*')
-                .map_or(area == area_code, |prefix| area_code.starts_with(prefix));
-            if in_area && let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
-                catalog.entry(path.to_ascii_lowercase()).or_default().push((
-                    x,
-                    y,
-                    label,
-                    role == ["exit"],
-                ));
-            }
-        }
         let mut paths = HashMap::new();
-        let arena_anchors: HashMap<_, _> = crate::resources::TERRAIN_ANCHORS
-            .lines()
-            .filter_map(|line| {
-                let [path, x, y, style] = line.split('\t').collect::<Vec<_>>()[..] else {
-                    return None;
-                };
-                Some((
-                    (
-                        path.to_ascii_lowercase(),
-                        x.parse::<u8>().ok()?,
-                        y.parse::<u8>().ok()?,
-                    ),
-                    style,
-                ))
-            })
-            .collect();
         let mut points = Vec::new();
         let encounters = crate::radar_encounters::for_area(area_code);
         let mut arena_tiles = std::collections::BTreeSet::new();
@@ -63,34 +31,26 @@ impl Game {
             if !pointer(file) {
                 continue;
             }
-            let path = paths
-                .entry(file)
-                .or_insert_with(|| self.mem.wstring(file + 8));
-            let Some(path) = path else { continue };
-            let lower = path.to_ascii_lowercase();
+            let asset = paths.entry(file).or_insert_with(|| {
+                self.mem
+                    .wstring(file + 8)
+                    .map(|path| Asset::new(path, area_code, encounters))
+            });
+            let Some(asset) = asset.as_ref() else {
+                continue;
+            };
+            let lower = &asset.lower;
             let (tile_x, tile_y) = tile_anchor(tile);
             let cell = [
                 (index % cols) * TILE_CELLS + 11,
                 (index / cols) * TILE_CELLS + 11,
             ];
-            let stem = path
-                .rsplit('/')
-                .next()
-                .unwrap_or(path)
-                .split('.')
-                .next()
-                .unwrap_or(path);
-            let key = stem.to_ascii_lowercase();
+            let key = stem(lower);
             let has = |words: &[&str]| words.iter().any(|word| key.contains(word));
-            let arena = arena_anchors.get(&(lower.clone(), tile_x, tile_y)).copied();
-            let indexed_arena = encounters.is_some_and(|catalog| catalog.arena(&lower));
-            let landmark = catalog.get(&lower).and_then(|anchors| {
-                anchors
-                    .iter()
-                    .rev()
-                    .find(|&&(x, y, _, _)| x == tile_x && y == tile_y)
-            });
-            let label = landmark.map(|entry| entry.2);
+            let arena = asset.style([tile_x, tile_y]);
+            let landmark = asset.label([tile_x, tile_y]);
+            let label = landmark.map(|(label, _)| label);
+            let indexed_arena = asset.arena;
             #[cfg(feature = "diagnostics")]
             if (indexed_arena
                 || arena == Some("boss_arena")
@@ -102,7 +62,7 @@ impl Game {
                     .or_insert((cell, arena, label));
             }
             let mut style = None;
-            if encounters.is_some_and(|catalog| catalog.room_arena(&lower)) {
+            if asset.room {
                 room_tiles.insert(index);
             } else if indexed_arena {
                 arena_tiles.insert(index);
@@ -114,7 +74,7 @@ impl Game {
                 } else {
                     (Kind::Landmark, label.unwrap_or("Stairs").to_owned())
                 }
-            } else if let Some(&(_, _, label, is_exit)) = landmark {
+            } else if let Some((label, is_exit)) = landmark {
                 let label_lower = label.to_ascii_lowercase();
                 let kind = if is_exit {
                     Kind::Exit
@@ -149,7 +109,7 @@ impl Game {
                 style = Some("stairs".to_owned());
                 (Kind::Landmark, "Stairs".to_owned())
             } else if !indexed_arena
-                && !catalog.contains_key(&lower)
+                && !asset.has_labels()
                 && tile_x == 0
                 && tile_y == 0
                 && has(&[
@@ -160,10 +120,10 @@ impl Game {
                     "bossfight",
                 ])
             {
-                (Kind::BossArena, readable(stem))
+                (Kind::BossArena, readable(stem(&asset.path)))
             } else if tile_x == 0 && tile_y == 0 && has(&["quest", "obeliskofrust", "rustobelisk"])
             {
-                (Kind::Quest, readable(stem))
+                (Kind::Quest, readable(stem(&asset.path)))
             } else {
                 continue;
             };
@@ -234,8 +194,11 @@ impl Game {
         }
         #[cfg(feature = "diagnostics")]
         if self.is_current(session.world) {
-            let tile_paths: std::collections::BTreeSet<_> =
-                paths.values().filter_map(Option::as_deref).collect();
+            let tile_paths: std::collections::BTreeSet<_> = paths
+                .values()
+                .flatten()
+                .map(|asset| asset.path.as_str())
+                .collect();
             crate::bug_reports::terrain(serde_json::json!({
                 "area": area_code, "instance": session.world.hash, "tiles": tiles.len(), "paths_read": paths.len(),
                 "unique_tile_paths": tile_paths.len(),
