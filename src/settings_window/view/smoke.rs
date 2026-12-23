@@ -212,6 +212,19 @@ fn desktop_and_overlay_pages() {
             editor.set_ritual(&Selection::default(), None);
             editor.update_ritual_window(&mut popup, cx);
             assert!(popup.is_none());
+            // A close event can arrive between a profile publication and the
+            // next GPUI draw. Only the window showing the new version may edit it.
+            let stale = cx.new(|_| super::RitualWindow::new(editor.clone()));
+            let shown = profile.current();
+            let newer = profile
+                .set_ritual_filter(&shown, vec!["Mageblood".into()])
+                .unwrap();
+            stale.update(cx, |view, cx| view.close(cx));
+            assert!(Arc::ptr_eq(&profile.current(), &newer.settings));
+            assert!(profile.current().atlas_revealer.ritual_planner);
+            let current = cx.new(|_| super::RitualWindow::new(editor.clone()));
+            current.update(cx, |view, cx| view.close(cx));
+            assert!(!profile.current().atlas_revealer.ritual_planner);
             assert!(profile.flush().is_none());
             finished.store(true, std::sync::atomic::Ordering::Release);
             cx.quit();
@@ -221,5 +234,7 @@ fn desktop_and_overlay_pages() {
     assert!(!saved.auto_connect);
     assert_eq!(saved.language, Language::En);
     assert_eq!(saved.large.offset[0], 3.5);
+    assert!(!saved.atlas_revealer.ritual_planner);
+    assert_eq!(saved.atlas_revealer.ritual_reward_filter, ["Mageblood"]);
     std::fs::remove_file(path).unwrap();
 }

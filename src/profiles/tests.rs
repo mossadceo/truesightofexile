@@ -44,7 +44,7 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
             .settings
             .auto_connect
     );
-    store.set_ritual_planner(true);
+    store.set_ritual_planner(&store.current(), true).unwrap();
     let (active, refresh) = store.take_reload().unwrap();
     let profile = active.settings;
     assert_eq!(refresh, Refresh::Full);
@@ -57,7 +57,7 @@ fn automatic_reload_reaches_radar_and_ritual_changes_stay_local() {
             .atlas_revealer
             .ritual_planner
     );
-    store.set_ritual_planner(false);
+    store.set_ritual_planner(&store.current(), false).unwrap();
     let (active, refresh) = store.take_reload().unwrap();
     let settings = active.settings;
     assert_eq!(refresh, Refresh::Ritual);
@@ -113,7 +113,9 @@ fn invalid_or_superseded_edits_never_reach_the_renderer_or_writer() {
     );
     assert!(profile.shared.lock().unwrap().save_job.is_none());
 
-    profile.set_ritual_planner(!base.atlas_revealer.ritual_planner);
+    profile
+        .set_ritual_planner(&base, !base.atlas_revealer.ritual_planner)
+        .unwrap();
     let current = profile.take_reload().unwrap().0;
     let mut late = (*base).clone();
     late.hide_hubs = !base.hide_hubs;
@@ -146,6 +148,48 @@ fn delayed_input_cannot_replace_a_profile_reloaded_from_disk() {
     assert!(std::sync::Arc::ptr_eq(&active.settings, &profile.current()));
     assert!(profile.flush().is_none());
     assert_eq!(Settings::read(&path).unwrap().uniform_icon_size, 77);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn stale_ritual_clear_and_close_cannot_modify_a_reloaded_profile() {
+    let path = crate::test_dir().join(format!("tsoe-late-ritual-{}.json", std::process::id()));
+    let profile = store(path.clone(), None);
+    let shown = profile.current();
+    let disk = br#"{"auto_connect":false,"atlas_revealer":{"ritual_planner":true,"ritual_reward_filter":["Mageblood"]}}"#;
+    std::fs::write(&path, disk).unwrap();
+    assert!(profile.reload(Reload::Automatic).unwrap());
+    let updated = profile.current();
+    assert!(matches!(
+        profile.set_ritual_filter(&shown, vec![]),
+        Err(super::EditError::Superseded)
+    ));
+    assert!(matches!(
+        profile.set_ritual_planner(&shown, false),
+        Err(super::EditError::Superseded)
+    ));
+    assert!(std::sync::Arc::ptr_eq(&updated, &profile.current()));
+    assert!(updated.atlas_revealer.ritual_planner);
+    assert_eq!(updated.atlas_revealer.ritual_reward_filter, ["Mageblood"]);
+    assert_eq!(profile.take_reload().unwrap().1, Refresh::Full);
+    assert_eq!(std::fs::read(&path).unwrap(), disk);
+    let active = profile.set_ritual_filter(&updated, vec![]).unwrap();
+    assert!(
+        active
+            .settings
+            .atlas_revealer
+            .ritual_reward_filter
+            .is_empty()
+    );
+    assert_eq!(profile.take_reload().unwrap().1, Refresh::Ritual);
+    assert!(profile.flush().is_none());
+    assert!(
+        Settings::read(&path)
+            .unwrap()
+            .atlas_revealer
+            .ritual_reward_filter
+            .is_empty()
+    );
     std::fs::remove_file(path).unwrap();
 }
 

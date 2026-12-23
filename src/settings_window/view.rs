@@ -36,6 +36,7 @@ use fields::{ColorField, Field, Fields, Flag, SliderField, TextField, toggle};
 mod atlas_settings;
 mod expedition;
 mod ritual_settings;
+pub(super) use ritual_settings::RitualWindow;
 #[cfg(test)]
 mod smoke;
 
@@ -67,8 +68,6 @@ pub struct View {
     atlas_colors: HashMap<ColorField, Entity<ColorPickerState>>,
     atlas_sliders: HashMap<SliderField, Entity<SliderState>>,
     atlas_reward_weights: bool,
-
-    ritual_popup: bool,
 }
 
 impl View {
@@ -114,10 +113,6 @@ impl View {
     }
 
     pub fn new(editor: Editor) -> Self {
-        Self::create(editor, false)
-    }
-
-    fn create(editor: Editor, ritual_popup: bool) -> Self {
         let Active {
             settings,
             icons: atlas,
@@ -150,13 +145,7 @@ impl View {
             atlas_colors: HashMap::new(),
             atlas_sliders: HashMap::new(),
             atlas_reward_weights: false,
-
-            ritual_popup,
         }
-    }
-
-    pub(super) fn ritual_popup(editor: Editor) -> Self {
-        Self::create(editor, true)
     }
 
     fn hotkey_control(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -353,16 +342,7 @@ impl View {
                     self.error = Some(message);
                 }
             }
-            Err(EditError::Superseded) => {
-                self.error = Some(
-                    self.language()
-                        .text(
-                            "Профиль обновился. Повторите изменение.",
-                            "The profile was reloaded. Try the change again.",
-                        )
-                        .into(),
-                );
-            }
+            Err(error) => self.error = Some(edit_message(error, self.language())),
         }
         cx.notify();
         published
@@ -376,6 +356,18 @@ impl View {
 
     fn current_settings(&self) -> Settings {
         (*self.settings).clone()
+    }
+}
+
+fn edit_message(error: EditError, language: Language) -> String {
+    match error {
+        EditError::Invalid(message) => message,
+        EditError::Superseded => language
+            .text(
+                "Профиль обновился. Повторите изменение.",
+                "The profile was reloaded. Try the change again.",
+            )
+            .into(),
     }
 }
 
@@ -401,26 +393,6 @@ fn panel(title: impl Into<SharedString>) -> Div {
 
 impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.ritual_popup {
-            return div()
-                .size_full()
-                .font_family("Geologica")
-                .flex()
-                .flex_col()
-                .bg(rgb(CANVAS))
-                .text_color(rgb(INK))
-                .child(TitleBar::new().bg(rgb(CHROME)).child("Head of the King"))
-                .child(
-                    div()
-                        .id("ritual-planner-scroll")
-                        .p_3()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .overflow_y_scroll()
-                        .child(self.ritual_results(cx)),
-                )
-                .into_any_element();
-        }
         let lang = self.language();
         let (status, profile) = self.editor.presentation();
         let (radar_hidden, radar_in_hub) = self.editor.radar_visibility();

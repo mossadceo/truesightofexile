@@ -186,6 +186,15 @@ impl Store {
     /// Validate the complete edit and publish only against the revision that
     /// the editor actually displayed, including after any icon file I/O.
     pub fn publish(&self, base: &Arc<Settings>, settings: Settings) -> Result<Active, EditError> {
+        self.publish_edit(base, settings, None)
+    }
+
+    fn publish_edit(
+        &self,
+        base: &Arc<Settings>,
+        settings: Settings,
+        refresh: Option<Refresh>,
+    ) -> Result<Active, EditError> {
         settings
             .validate()
             .map_err(|error| EditError::Invalid(error.to_string()))?;
@@ -198,30 +207,31 @@ impl Store {
         if let Some(icons) = icons {
             state.icons = icons;
         }
+        // A whole-profile reload takes precedence over a popup edit.
+        state.reloaded = state.reloaded.or(refresh);
         state.stage(Arc::new(settings));
         Ok(state.active())
     }
 
-    pub fn set_ritual_planner(&self, enabled: bool) {
-        self.change_ritual(|settings| settings.atlas_revealer.ritual_planner = enabled);
+    pub fn set_ritual_planner(
+        &self,
+        base: &Arc<Settings>,
+        enabled: bool,
+    ) -> Result<Active, EditError> {
+        let mut settings = (**base).clone();
+        settings.atlas_revealer.ritual_planner = enabled;
+        self.publish_edit(base, settings, Some(Refresh::Ritual))
     }
 
-    pub fn set_ritual_filter(&self, filters: Vec<String>) {
-        self.change_ritual(|settings| {
-            settings.atlas_revealer.ritual_reward_filter = filters;
-            settings.normalize_ritual_filter();
-        });
-    }
-
-    fn change_ritual(&self, change: impl FnOnce(&mut Settings)) {
-        let mut state = self.shared.lock().unwrap();
-        if state.closing {
-            return;
-        }
-        let mut settings = (*state.current).clone();
-        change(&mut settings);
-        state.reloaded.get_or_insert(Refresh::Ritual);
-        state.stage(Arc::new(settings));
+    pub fn set_ritual_filter(
+        &self,
+        base: &Arc<Settings>,
+        filters: Vec<String>,
+    ) -> Result<Active, EditError> {
+        let mut settings = (**base).clone();
+        settings.atlas_revealer.ritual_reward_filter = filters;
+        settings.normalize_ritual_filter();
+        self.publish_edit(base, settings, Some(Refresh::Ritual))
     }
 
     fn poll_settings(&self, now: Instant) -> Option<Active> {

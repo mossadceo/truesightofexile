@@ -318,12 +318,13 @@ impl Editor {
                     );
                 }
             }
-            let close = editor.clone();
-            window.on_window_should_close(cx, move |_, _| {
-                close.profile.set_ritual_planner(false);
+            let planner = cx.new(|_| view::RitualWindow::new(editor.clone()));
+            let close = planner.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                let _ = close.update(cx, |planner, cx| planner.close(cx));
                 false
             });
-            cx.new(|_| View::ritual_popup(editor.clone()))
+            planner
         }) {
             *opened = Some(window);
             self.sync_ritual_visibility();
