@@ -33,9 +33,8 @@ impl View {
             );
         if self.atlas_reward_weights {
             for &reward in options.iter().skip(1) {
-                let key = reward.replace('~', "~0").replace('/', "~1");
                 config = config.child(self.field(
-                    &format!("/atlas_revealer/ritual_weights/{key}"),
+                    Field::Text(TextField::RitualWeight(reward.to_owned())),
                     reward,
                     window,
                     cx,
@@ -44,31 +43,80 @@ impl View {
         }
         div().flex().flex_col().gap_3().child(config)
     }
+}
 
-    fn ritual_settings(&self) -> Settings {
-        if self.ritual_popup
-            && let Some(settings) = self.editor.ritual_profile()
-        {
-            return settings;
+// The floating planner has no settings form. Hold exactly the snapshot
+// displayed by its last draw until the next render or accepted edit.
+pub(in crate::settings_window) struct RitualWindow {
+    editor: Editor,
+    shown: Arc<Settings>,
+    error: Option<String>,
+}
+
+impl Render for RitualWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.shown = self.editor.profile.current();
+        div()
+            .size_full()
+            .font_family("Geologica")
+            .flex()
+            .flex_col()
+            .bg(rgb(CANVAS))
+            .text_color(rgb(INK))
+            .child(TitleBar::new().bg(rgb(CHROME)).child("Head of the King"))
+            .child(
+                div()
+                    .id("ritual-planner-scroll")
+                    .p_3()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .child(self.ritual_results(cx)),
+            )
+    }
+}
+
+impl RitualWindow {
+    pub(in crate::settings_window) fn new(editor: Editor) -> Self {
+        Self {
+            shown: editor.profile.current(),
+            editor,
+            error: None,
         }
-        self.current_settings()
+    }
+
+    pub(in crate::settings_window) fn close(&mut self, cx: &mut Context<Self>) {
+        self.apply(
+            self.editor.profile.set_ritual_planner(&self.shown, false),
+            cx,
+        );
     }
 
     fn edit_ritual_filter(&mut self, filters: Vec<String>, cx: &mut Context<Self>) {
-        if self.ritual_popup {
-            self.editor
-                .change_ritual_settings(|settings| settings.ritual_reward_filter = filters);
-            cx.notify();
-        } else {
-            self.edit("/atlas_revealer/ritual_reward_filter", json!(filters), cx);
-        }
+        self.apply(
+            self.editor.profile.set_ritual_filter(&self.shown, filters),
+            cx,
+        );
     }
 
-    pub(super) fn ritual_results(&mut self, cx: &mut Context<Self>) -> Div {
-        let settings = self.ritual_settings();
-        let lang = settings.language;
-        let settings = settings.atlas_revealer;
-        let (planner, selected) = self.editor.ritual();
+    fn apply(&mut self, result: Result<Active, EditError>, cx: &mut Context<Self>) {
+        match result {
+            Ok(active) => {
+                self.shown = active.settings;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(edit_message(error, self.shown.language)),
+        }
+        cx.notify();
+    }
+
+    fn ritual_results(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.shown.language;
+        let settings = &self.shown.atlas_revealer;
+        let ritual::Selection {
+            planner,
+            paths: selected,
+        } = self.editor.ritual();
         let filters = &settings.ritual_reward_filter;
         let filter_label = if filters.is_empty() {
             lang.text("Фильтр наград", "Reward filter").to_owned()
@@ -79,32 +127,30 @@ impl View {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let filter_options = div()
-            .id("atlas-reward-options")
-            .max_h(px(280.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(
-                ritual::reward_names()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, reward)| {
+        let filter_options =
+            div()
+                .id("atlas-reward-options")
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(ritual::reward_names().iter().copied().enumerate().map(
+                    |(index, reward)| {
                         Switch::new(("atlas-reward-checkbox", index))
                             .label(reward_label(lang, reward))
                             .checked(filters.iter().any(|name| name == reward))
                             .on_change(cx.listener(move |view, checked: &bool, _, cx| {
                                 let mut filters =
-                                    view.ritual_settings().atlas_revealer.ritual_reward_filter;
+                                    view.shown.atlas_revealer.ritual_reward_filter.clone();
                                 filters.retain(|name| name != reward);
                                 if *checked {
                                     filters.push(reward.into());
                                 }
                                 view.edit_ritual_filter(filters, cx);
                             }))
-                    }),
-            );
+                    },
+                ));
         let mut results = panel("Head of the King").child(
             div()
                 .flex()
@@ -132,6 +178,14 @@ impl View {
                         })),
                 ),
         );
+        if let Some(error) = &self.error {
+            results = results.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(ERROR_INK))
+                    .child(error.clone()),
+            );
+        }
         if let Some(planner) = planner.filter(|planner| planner.ready) {
             let start = planner.active.as_ref().map_or_else(
                 || {
@@ -220,15 +274,10 @@ impl View {
                         ),
                 );
             }
-        } else if self.ritual_popup {
+        } else {
             results = results.child(div().text_sm().child(lang.text(
                 "Данные линии Ритуала пока недоступны.",
                 "Ritual line data is not available yet.",
-            )));
-        } else {
-            results = results.child(div().text_sm().child(lang.text(
-                "Откройте режим линии Ритуала на игровом Атласе.",
-                "Open Ritual line mode in the in-game Atlas.",
             )));
         }
         results

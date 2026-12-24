@@ -1,21 +1,20 @@
 mod market;
 mod ocr;
+mod scanner;
+use scanner::Scanner;
 
 use crate::{
-    atlas_revealer::{Frame, Mark},
-    overlay::{self, Bounds},
+    display::{Bounds, Frame, Mark},
+    platform::ClientWindow,
     settings::Language,
-    settings_window::Editor,
 };
 use market::Market;
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, LazyLock, mpsc},
-    thread,
-    time::{Duration, Instant},
+    sync::{Arc, LazyLock},
+    time::Instant,
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
-use windows_sys::Win32::Foundation::HWND;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -104,91 +103,28 @@ pub struct Status {
     pub ocr_error: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Source {
+    window: ClientWindow,
+    language: Language,
+}
+
 #[derive(Default)]
 pub struct Checker {
-    league: Option<League>,
-    status: Status,
-    next_update: Option<Instant>,
-    download: Option<(League, thread::JoinHandle<Option<Market>>)>,
+    quotes: market::Quotes,
+    source: Option<Source>,
     scanner: Option<Scanner>,
-    frame: Option<(Bounds, Frame)>,
 }
 
-struct Scanner {
-    // Dropping the sender also wakes a sleeping worker when focus is lost.
-    _stop: mpsc::Sender<()>,
-    window: usize,
-    language: Language,
-    output: mpsc::Receiver<(Bounds, Frame, bool)>,
+pub struct Update<'a> {
+    pub status: Option<Status>,
+    pub prices: Option<Prices<'a>>,
 }
 
-// The highlighted row can extend to the outer frame of the parchment.
-// Keep the initial column through small edge changes and missed OCR frames.
-#[derive(Default)]
-struct PriceColumn(Option<(Bounds, i32)>);
-
-impl PriceColumn {
-    fn align(&mut self, bounds: Bounds, rows: &mut [ocr::Row]) {
-        let Some(first) = rows.first() else { return };
-        let right = match self.0 {
-            Some((previous, x))
-                if previous == bounds && (first.right - x).abs() <= bounds.height / 16 =>
-            {
-                x
-            }
-            _ => first.right,
-        };
-        self.0 = Some((bounds, right));
-        for row in rows {
-            row.right = right;
-        }
-    }
-}
-
-impl Scanner {
-    fn start(window: usize, language: Language, prices: Arc<Market>) -> Self {
-        let (send, output) = mpsc::sync_channel(1);
-        let (stop, closed) = mpsc::channel();
-        thread::spawn(move || {
-            let runtime = Runtime::new();
-            let mut capture = overlay::Capture::default();
-            let engine = runtime.as_ref().and_then(|_| ocr::engine(language).ok());
-            let mut previous = None;
-            let mut column = PriceColumn::default();
-            while overlay::active(window as HWND) {
-                let Some(bounds) = overlay::game_bounds(window as HWND) else {
-                    break;
-                };
-                let result = engine.as_ref().and_then(|engine| {
-                    let pixels = capture.read(window as HWND, bounds)?;
-                    ocr::scan(engine, language, pixels, bounds)
-                });
-                let failed = result.is_none();
-                let mut rows = result.unwrap_or_default();
-                column.align(bounds, &mut rows);
-                if previous
-                    .as_ref()
-                    .is_none_or(|(b, r, f)| *b != bounds || *r != rows || *f != failed)
-                {
-                    let frame = labels(&rows, &prices, bounds);
-                    if send.send((bounds, frame, failed)).is_err() {
-                        break;
-                    }
-                    previous = Some((bounds, rows, failed));
-                }
-                let delay = Duration::from_millis(if failed { 1500 } else { 240 });
-                if closed.recv_timeout(delay) != Err(mpsc::RecvTimeoutError::Timeout) {
-                    break;
-                }
-            }
-        });
-        Self {
-            _stop: stop,
-            window,
-            language,
-            output,
-        }
-    }
+pub struct Prices<'a> {
+    pub bounds: Bounds,
+    pub frame: &'a Frame,
+    pub changed: bool,
 }
 
 impl Checker {
@@ -196,85 +132,47 @@ impl Checker {
         &mut self,
         settings: Settings,
         language: Language,
-        game: Option<HWND>,
-        editor: &Editor,
-    ) -> Option<(Bounds, &Frame, bool)> {
-        let mut changed = false;
+        window: Option<ClientWindow>,
+        focused: bool,
+        now: Instant,
+    ) -> Update<'_> {
         let wanted = settings.enabled.then_some(settings.league);
-        if self.league != wanted {
-            self.league = wanted;
-            self.next_update = None;
-            self.status = Status::default();
-            self.scanner = None;
-            self.frame = None;
-            editor.set_expedition(self.status.clone());
-        }
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|(_, job)| job.is_finished())
-        {
-            let (league, job) = self.download.take().unwrap();
-            let result = job.join().ok().flatten();
-            if wanted == Some(league) {
-                self.status.failed = result.is_none();
-                let retry = result.as_ref().is_none_or(|m| m.partial);
-                self.next_update =
-                    Some(Instant::now() + Duration::from_secs(if retry { 300 } else { 3600 }));
-                if let Some(prices) = result {
-                    self.status.market = Arc::new(prices);
-                    self.scanner = None;
-                    self.frame = None;
-                }
-                editor.set_expedition(self.status.clone());
+        let previous_error = self.quotes.status.ocr_error;
+        let quotes_changed = self.quotes.update(wanted, now);
+        let source = window
+            .filter(|_| settings.scan && self.quotes.scannable())
+            .map(|window| Source {
+                window,
+                language: settings.client.unwrap_or(language),
+            });
+        self.select(source, focused, quotes_changed);
+        if focused && let Some(source) = source {
+            let scanner = self
+                .scanner
+                .get_or_insert_with(|| Scanner::start(source, self.quotes.status.market.clone()));
+            if !scanner.poll(&mut self.quotes.status.ocr_error) {
+                self.scanner = None;
             }
         }
-        let league = wanted?;
-        if self.download.is_none() && self.next_update.is_none_or(|t| Instant::now() >= t) {
-            self.download = Some((league, thread::spawn(move || market::fetch(league))));
-        }
-        let Some(window) = game.filter(|_| {
-            settings.scan && !self.status.failed && self.status.market.updated.is_some()
-        }) else {
-            self.scanner = None;
-            self.frame = None;
-            return None;
-        };
-        let client = settings.client.unwrap_or(language);
-        if self
+        let status = (quotes_changed || self.quotes.status.ocr_error != previous_error)
+            .then(|| self.quotes.status.clone());
+        let prices = self
             .scanner
             .as_ref()
-            .is_none_or(|s| s.window != window as usize || s.language != client)
-        {
-            self.frame = None;
-            self.scanner = Some(Scanner::start(
-                window as usize,
-                client,
-                self.status.market.clone(),
-            ));
+            .zip(source)
+            .and_then(|(scanner, source)| scanner.prices(source, now));
+        Update { status, prices }
+    }
+
+    fn select(&mut self, source: Option<Source>, focused: bool, quotes_changed: bool) {
+        if self.source != source || quotes_changed {
+            self.scanner = None;
+            self.source = source;
+            self.quotes.status.ocr_error = false;
+        } else if !focused {
+            // Keep the last language-pack error visible while settings have focus.
+            self.scanner = None;
         }
-        loop {
-            match self.scanner.as_ref()?.output.try_recv() {
-                Ok((bounds, frame, error)) => {
-                    changed = true;
-                    if self.status.ocr_error != error {
-                        self.status.ocr_error = error;
-                        editor.set_expedition(self.status.clone());
-                    }
-                    self.frame = (!frame.marks.is_empty()).then_some((bounds, frame));
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.scanner = None;
-                    self.frame = None;
-                    break;
-                }
-            }
-        }
-        self.frame
-            .as_ref()
-            .filter(|(bounds, _)| overlay::game_bounds(window) == Some(*bounds))
-            .map(|(bounds, frame)| (*bounds, frame, changed))
     }
 }
 
@@ -307,49 +205,15 @@ fn labels(rows: &[ocr::Row], market: &Market, bounds: Bounds) -> Frame {
     frame
 }
 
-#[test]
-fn hover_keeps_price_column_still_but_resize_and_panel_moves_reanchor_it() {
-    let bounds = Bounds {
-        x: 0,
-        y: 0,
-        width: 2560,
-        height: 1440,
-    };
-    let mut column = PriceColumn::default();
-    let mut rows = [ocr::Row {
-        index: 0,
-        right: 724,
-        y: 228,
-    }];
-    column.align(bounds, &mut rows);
-    let initial = labels(&rows, &Market::default(), bounds);
-    for edge in [730, 780, 721, 724] {
-        rows[0].right = edge;
-        column.align(bounds, &mut rows);
-        assert_eq!(labels(&rows, &Market::default(), bounds), initial);
-    }
-    rows[0].right = 1300;
-    column.align(bounds, &mut rows);
-    assert_eq!(rows[0].right, 1300);
-    rows[0].right = 1280;
-    column.align(
-        Bounds {
-            width: 2400,
-            ..bounds
-        },
-        &mut rows,
-    );
-    assert_eq!(rows[0].right, 1280);
-}
-
 #[cfg(test)]
 #[test]
 #[ignore = "requires PoE2 with an English Runeshape list open and live prices"]
 fn live_reward_panel() {
-    overlay::set_dpi_awareness();
+    use crate::{overlay, platform};
+    platform::set_dpi_awareness();
     let _runtime = Runtime::new().unwrap();
-    let window = crate::memory::game_window().unwrap();
-    let bounds = overlay::game_bounds(window).unwrap();
+    let window = crate::platform::game_window().unwrap();
+    let bounds = platform::game_bounds(window).unwrap();
     let mut capture = overlay::Capture::default();
     let engine = ocr::engine(Language::En).unwrap();
     let pixels = capture.read(window, bounds).unwrap();
@@ -361,4 +225,46 @@ fn live_reward_panel() {
         println!("{} {mark:?}", catalog()[row.index].en);
     }
     overlay::check_reward_labels(bounds, &frame);
+}
+
+#[test]
+#[ignore = "requires Windows OCR language packs"]
+fn native_reward_rows() {
+    let _runtime = Runtime::new().unwrap();
+    let mut available = 0;
+    for lang in [Language::En, Language::Ru] {
+        let Ok(engine) = ocr::engine(lang) else {
+            eprintln!("Missing {lang:?} OCR");
+            continue;
+        };
+        available += 1;
+        let names = [
+            "Mirror of Kalandra",
+            "Divine Orb",
+            "Chaos Orb",
+            "Orb of Annulment",
+        ];
+        let labels: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let row = catalog().iter().find(|r| r.en == *name).unwrap();
+                if row.count == 1 {
+                    row.name(lang).to_owned()
+                } else {
+                    format!("{}x {}", row.count, row.name(lang))
+                }
+            })
+            .collect();
+        let (bounds, pixels) = crate::overlay::reward_rows(&labels);
+        let rows = ocr::scan(&engine, lang, &pixels, bounds).unwrap();
+        let recognized: Vec<_> = rows.iter().map(|row| catalog()[row.index].en).collect();
+        eprintln!("{lang:?} {recognized:?}");
+        assert_eq!(recognized, names);
+        for row in rows {
+            let i = (row.y - 198 + 24) / 48;
+            assert_eq!(names[i as usize], catalog()[row.index].en);
+            assert!((row.right - 780).abs() < 4);
+        }
+    }
+    assert!(available > 0);
 }

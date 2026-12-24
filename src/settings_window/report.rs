@@ -3,6 +3,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
 };
+use std::path::PathBuf;
 
 impl Editor {
     pub fn report_open(&self) -> bool {
@@ -25,7 +26,7 @@ impl Editor {
     pub(super) fn open_report(&self, cx: &mut App) {
         let error = self.shared.lock().unwrap().report_error.take();
         if let Some(error) = error {
-            crate::overlay::settings_error(&error);
+            crate::platform::settings_error(&error);
         }
         let Some((path, lang)) = self.shared.lock().unwrap().report.take() else {
             return;
@@ -96,7 +97,7 @@ impl Editor {
             })
         }) {
             self.shared.lock().unwrap().report_open = false;
-            crate::overlay::settings_error(&error.to_string());
+            crate::platform::settings_error(&error.to_string());
         }
     }
 }

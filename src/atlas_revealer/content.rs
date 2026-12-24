@@ -29,10 +29,12 @@ pub fn display_tags(tags: &[Tag], debug: bool) -> impl Iterator<Item = &Tag> {
 pub fn tags(node: &Node) -> Vec<Tag> {
     let mut tags = Vec::new();
     let mut seen = BTreeSet::new();
-    for &row in node.badges.iter().filter(|_| !is_hideout(&node.id)) {
-        let id = u16::from(row) + 100;
-        if seen.insert(u32::from(id)) {
-            tags.push(tag(id, u32::from(id)));
+    if !node.badges.is_empty() && !is_hideout(&node.id) {
+        for &row in &node.badges {
+            let id = u16::from(row) + 100;
+            if seen.insert(u32::from(id)) {
+                tags.push(tag(id, u32::from(id)));
+            }
         }
     }
     for &id in &node.badge_widgets {

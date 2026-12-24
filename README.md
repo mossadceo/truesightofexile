@@ -2,6 +2,8 @@
 
 TrueSight Of Exile is a Windows x64 radar overlay for Path of Exile 2. It displays a map over the game, marks recognized objects, and draws routes to selected targets. The settings window is available in English and Russian.
 
+For developers, the [2.0 architecture guide](ARCHITECTURE.md) covers the frame loop, background jobs, profile compatibility and regression checks.
+
 ## Download and run
 
 1. Download the Windows ZIP from the [latest release](https://github.com/mossadceo/truesightofexile/releases/latest).
@@ -29,7 +31,7 @@ Open an issue in [GitHub Issues](https://github.com/mossadceo/truesightofexile/i
 Install Rust 1.95 or newer, Visual Studio Build Tools with the C++ components, and a Windows SDK that includes `fxc.exe`. If the SDK is installed in a nonstandard location, set `GPUI_FXC_PATH` to the full path to `fxc.exe`.
 
 ```powershell
-rustup toolchain install stable-x86_64-pc-windows-msvc
+rustup toolchain install stable-x86_64-pc-windows-msvc --component rustfmt --component clippy
 .\build.ps1 -Configuration Release
 .\dist\tsoe.exe
 .\build.ps1 -Configuration Dev
@@ -52,13 +54,17 @@ The **Routes** tab lets you switch between built-in and personal presets. A pers
 
 When the radar is active, `F10` opens settings over the game. To change the hotkey, click the current key in the window header. Closing the window hides it. Launching the executable again with the same profile shows the window. To open a different profile, quit TrueSight Of Exile from the tray first.
 
-If the profile changes on disk, the editor retains its changes until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.
+A clean profile follows external edits automatically. If you have unsaved edits, the editor keeps them until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.
+
+Version 2.0 keeps existing JSON files and fresh profiles unversioned for compatibility with 1.x. Older defaults and migrations still apply, including the historical conversion of a 250 ms route interval to 80 ms. To preserve an explicit 250 ms interval or custom values that exactly match old factory weights, add `"schema_version": 2` at the top level of a current profile. Keep an unversioned copy if you need to open the profile in 1.x. Unsupported versions are rejected.
 
 ### Expedition
 
 Open **Expedition → Reward prices** and enable **Load reward prices**. Choose the league and the game client's language. **Current** follows the first challenge league on [poe.ninja](https://poe.ninja/docs/api). **HC** selects the temporary hardcore league. The catalog works offline and searches English and Russian reward names and runes.
 
 With **Show prices in game** enabled, connect to PoE2 and open Runeshape Combinations. While the game is focused, TrueSight uses Windows OCR locally to read visible rows. The prices replace the radar while the list is visible. Gold marks the highest priced recognized stack. Values below one Divine Orb are shown in Exalted Orbs. A dash means no exact exchange quote exists, for example for a random unique. A missing label means the row could not be recognized. Check the game language and Windows OCR language pack if rows are missing.
+
+If game data becomes unavailable, Expedition can still scan a recognized game window while it has focus. Disconnecting stops game capture. Switching to settings, another application or another game window hides previous results. The offline catalog and the separate price download setting remain available.
 
 Only league and price requests go to poe.ninja. Frames and recognized text stay in memory. Quotes refresh hourly, with another attempt after five minutes on failure. The [Runeshape catalog](https://poe2db.tw/Runeshape_Combinations) is bundled separately from live prices. To refresh it, save the English and Russian pages under `target/diagnostics/`, run `node tools/generate-runeshapes.cjs <english.html> <russian.html>` and update the resource digest.
 
@@ -68,9 +74,11 @@ Enable **Atlas Revealer** under **Atlas settings**, then open the **Endgame** ta
 
 Manual searches also match map IDs with category routing switched off. When every match is off screen, a guide points toward a result and shows its grid coordinates and the match count. If no current map matches, a **Remembered** guide can point to a match previously seen in the same area session. It uses saved grid coordinates and does not invent routes through unloaded maps. Panning into empty fog does not guarantee that the client will supply more maps.
 
-The **Biome filter** works independently of border colors. **Cities** clears the text search and selects Ezomyte, Faridun and Vaal. It filters by biome and does not verify usable tablet slots. Clear all biome switches to remove the filter.
+The **Biome filter** works independently of border colors. **Cities** clears the text search and selects Ezomyte, Faridun and Vaal. It filters by biome and does not verify usable tablet slots. Enabled route categories also show their targets outside the selected biomes. The search guide counts only matches in the selected biomes. Clear all biome switches to remove the filter.
 
 For an opt-in DEV performance trace, set `TSOE_ATLAS_PERF=1` when launching from PowerShell and capture stderr. The trace reports calls and requested bytes for snapshot and camera reads, plus timing for tree building, route preparation, mark generation, rasterization, and window presentation. Quit from the tray to emit remaining samples.
+
+The Atlas reserves the overlay while its first nodes load. During a short read interruption you may see a blank panel. TrueSight stops using a snapshot after 1.1 seconds without confirmation. Search can still show labels when links are unavailable. Route lines require confirmed links.
 
 In **Ritual**, enable Rite predictions and edit reward weights. **Head of the King** opens when Ritual line mode is active. Select one or more chains there to highlight them on the Atlas.
 
@@ -82,7 +90,9 @@ In DEV, press **Ctrl+Shift+F9** while the game is focused or choose **Report a p
 
 Reports are stored locally in `dist/dev/bug-reports/`, one folder per report. Each contains the effective settings, a Radar and Atlas state snapshot, and up to two minutes of recent diagnostic events in memory. The screenshot captures the game window directly and adds the TrueSight overlay when it is visible over the same client area. Images are limited to 1366 × 768. If capture is unavailable, the report records the error. The directory holds up to 32 captures. Move or remove old report folders to free space. Reports and their descriptions stay on disk until you move or remove them.
 
-Both builds use the current game layout and locate game state using a client signature. If they cannot locate game state, they stay disconnected and retry. The executable hash is available in DEV diagnostics.
+Both builds use a client signature to locate game state. If reading game data fails, TrueSight retries the connection. When it can identify the game window, the settings header shows **Game data unavailable** and Expedition can still use that window. The executable hash is available in DEV diagnostics.
+
+Set `$env:TSOE_FRAME_PERF = '1'` before launching DEV to log active work time by layer, including the median, p95 and p99, actual draws and reused frames. The timer excludes the scheduled wait. Quit through the tray to flush the last partial batch.
 
 Run the following DEV commands in PowerShell. `--client-build` prints the running client's SHA-256 without reading game state. After a patch, use a local DEV build to verify that the signature and offsets still work for Radar and Atlas Revealer. Load a character into an area outside town for the Radar probes.
 
@@ -95,16 +105,23 @@ Run the following DEV commands in PowerShell. `--client-build` prints the runnin
 
 The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
 
-For a repeatable comparison, run `./dist/dev/tsoe.exe --atlas-capture | Out-Host` from the repository root with the Atlas open. The DEV command saves all loaded nodes and connections under `target/diagnostics/` without process addresses. Run `./dist/dev/tsoe.exe --atlas-replay <snapshot.json> --config <profile.json> | Out-Host` to check bounds and filters offline. Replay does not render the overlay or access the game.
+For a repeatable comparison, run `./dist/dev/tsoe.exe --atlas-capture | Out-Host` from the repository root with the Atlas open. The DEV command saves loaded nodes, connections, client size, projected rectangles and cursor data under `target/diagnostics/` without process addresses. Run `./dist/dev/tsoe.exe --atlas-replay <snapshot.json> --config <profile.json> | Out-Host` to check bounds and filters offline. Recordings with geometry also print the number of marks and labels, the hovered grid position and a digest of the planned frame. Older graph-only captures still work. Replay does not open a window or access the game.
 
 With the Endgame Atlas open, run `.\dist\dev\tsoe.exe --atlas-probe --config .\target\diagnostics\radar.json | Out-Host` to inspect Atlas nodes, connections and Ritual line state after a game patch. Launch DEV from PowerShell to see connection outcomes, profile or icon-atlas errors, and Radar scene summaries while the app runs.
 
-Run the tests and check formatting.
+## Verification
+
+Run the Windows checks from the repository root. The script runs formatting, Clippy, tests in both configurations, optimized tests and both builds. It checks the Windows file versions against Cargo. The optional desktop run adds a hidden native GPUI test and Windows OCR on synthetic reward rows. It requires a working desktop and at least one English or Russian OCR pack.
 
 ```powershell
-cargo +stable-x86_64-pc-windows-msvc test --locked --features diagnostics --target x86_64-pc-windows-msvc --target-dir target
-cargo +stable-x86_64-pc-windows-msvc test --locked --release --target x86_64-pc-windows-msvc --target-dir target
-cargo fmt --check
+.\tools\verify.ps1
+.\tools\verify.ps1 -Desktop
+```
+
+For a quick test during development, use a test filter.
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target navigation::tests
 ```
 
 To test the settings window without the game, use a separate profile under `target/diagnostics/` with `"auto_connect": false`. Keep temporary diagnostics, screenshots, and test artifacts in that directory.

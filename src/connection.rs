@@ -1,151 +1,212 @@
+//! Window discovery and game-data attachment are independent capabilities.
+//! Replacing the target drops its pending job, so no result can cross clients.
+use crate::{game::Game, platform::ClientWindow};
 use std::{
-    sync::Arc,
+    sync::{Arc, mpsc},
+    thread,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::Foundation::HWND;
 
-use crate::{game::Game, memory, overlay};
+const PROBE_INTERVAL: Duration = Duration::from_millis(800);
+const RETRY_DELAY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ConnectionStatus {
     #[default]
     Disconnected,
     Connecting,
+    WindowOnly,
     Connected,
+}
+
+enum Access {
+    Connecting(mpsc::Receiver<Result<Game, String>>),
+    Connected(Arc<Game>),
+    Failed { retry_at: Instant },
+}
+
+struct Client {
+    window: ClientWindow,
+    verified: bool,
+    access: Access,
+}
+
+impl Client {
+    fn start(window: ClientWindow) -> Self {
+        Self {
+            window,
+            verified: window.known_executable(),
+            access: Self::attach(window),
+        }
+    }
+
+    fn attach(window: ClientWindow) -> Access {
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            let result = Game::attach(window.pid()).map_err(|error| error.to_string());
+            let _ = send.send(result);
+        });
+        Access::Connecting(receive)
+    }
+
+    fn poll(&mut self, now: Instant) {
+        match &self.access {
+            Access::Connecting(job) => match job.try_recv() {
+                Ok(result) => self.accept(result, now),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.accept(Err("Game attachment stopped".into()), now)
+                }
+                Err(mpsc::TryRecvError::Empty) => (),
+            },
+            Access::Failed { retry_at } if now >= *retry_at => {
+                self.access = Self::attach(self.window);
+            }
+            _ => {}
+        }
+    }
+
+    fn accept(&mut self, result: Result<Game, String>, now: Instant) {
+        self.access = match result {
+            Ok(game) => {
+                self.verified = true;
+                #[cfg(feature = "diagnostics")]
+                eprintln!("Connected to PoE2 (PID {})", self.window.pid());
+                Access::Connected(Arc::new(game))
+            }
+            Err(_error) => {
+                #[cfg(feature = "diagnostics")]
+                {
+                    eprintln!(
+                        "PoE2 connection failed (PID {}): {_error}",
+                        self.window.pid()
+                    );
+                    crate::bug_reports::event("connection_error", serde_json::json!(_error));
+                }
+                Access::Failed {
+                    retry_at: now + RETRY_DELAY,
+                }
+            }
+        };
+    }
 }
 
 #[derive(Default)]
 pub struct Connection {
-    game: Option<(HWND, Arc<Game>)>,
-    last_probe: Option<Instant>,
-    retry: Option<(u32, Instant)>,
+    client: Option<Client>,
+    next_probe: Option<Instant>,
 }
 
 impl Connection {
-    fn can_retry(&self, pid: u32, now: Instant) -> bool {
-        self.retry
-            .is_none_or(|(failed, due)| failed != pid || now >= due)
-    }
-    pub fn game(&self) -> Option<(HWND, &Arc<Game>)> {
-        self.game.as_ref().map(|(window, game)| (*window, game))
+    pub fn window(&self) -> Option<ClientWindow> {
+        self.client
+            .as_ref()
+            .filter(|c| c.verified)
+            .map(|c| c.window)
     }
 
-    pub fn update(
-        &mut self,
-        auto_connect: bool,
-        now: Instant,
-        mut publish: impl FnMut(ConnectionStatus),
-    ) {
-        if !auto_connect {
-            self.game = None;
-            self.last_probe = None;
-            self.retry = None;
-            publish(ConnectionStatus::Disconnected);
+    pub fn game(&self) -> Option<&Arc<Game>> {
+        match &self.client.as_ref()?.access {
+            Access::Connected(game) => Some(game),
+            _ => None,
+        }
+    }
+
+    pub fn status(&self) -> ConnectionStatus {
+        match &self.client {
+            Some(client) => match client.access {
+                Access::Connecting(_) => ConnectionStatus::Connecting,
+                Access::Connected(_) => ConnectionStatus::Connected,
+                Access::Failed { .. } if client.verified => ConnectionStatus::WindowOnly,
+                Access::Failed { .. } => ConnectionStatus::Disconnected,
+            },
+            None => ConnectionStatus::Disconnected,
+        }
+    }
+
+    pub fn update(&mut self, enabled: bool, now: Instant) {
+        if !enabled {
+            *self = Self::default();
             return;
         }
-        if self
-            .game()
-            .is_some_and(|(window, _)| overlay::exists(window))
-        {
-            return;
-        }
-        if self.game.take().is_some() {
-            publish(ConnectionStatus::Disconnected);
-        }
-        if self
-            .last_probe
-            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(800))
-        {
-            return;
-        }
-        self.last_probe = Some(now);
-        if let Some(window) = memory::game_window() {
-            let pid = memory::window_pid(window);
-            if !self.can_retry(pid, now) {
+        if let Some(client) = &mut self.client {
+            if client.window.current() {
+                client.poll(now);
                 return;
             }
-            match attempt_attach(|| Game::attach(pid), &mut publish) {
-                Ok(game) => {
-                    self.retry = None;
-                    #[cfg(feature = "diagnostics")]
-                    eprintln!("Connected to PoE2 (PID {pid})");
-                    self.game = Some((window, Arc::new(game)));
-                }
-                Err(_error) => {
-                    self.retry = Some((pid, Instant::now() + Duration::from_secs(10)));
-                    #[cfg(feature = "diagnostics")]
-                    {
-                        eprintln!("PoE2 connection failed (PID {pid}): {_error}");
-                        crate::bug_reports::event(
-                            "connection_error",
-                            serde_json::json!(_error.to_string()),
-                        );
-                    }
-                }
-            }
+            self.client = None;
+            self.next_probe = None;
+        }
+        if self.next_probe.is_none_or(|next| now >= next) {
+            self.next_probe = Some(now + PROBE_INTERVAL);
+            self.client = ClientWindow::find().map(Client::start);
         }
     }
-}
-
-fn attempt_attach<T>(
-    attach: impl FnOnce() -> Result<T, Box<dyn std::error::Error>>,
-    mut publish: impl FnMut(ConnectionStatus),
-) -> Result<T, Box<dyn std::error::Error>> {
-    publish(ConnectionStatus::Connecting);
-    let result = attach();
-    publish(match &result {
-        Ok(_) => ConnectionStatus::Connected,
-        Err(_) => ConnectionStatus::Disconnected,
-    });
-    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn failed_client_backs_off_until_restart_or_timeout() {
-        let now = Instant::now();
-        let c = Connection {
-            retry: Some((1, now + Duration::from_secs(10))),
-            ..Default::default()
+    fn failed(window: ClientWindow, verified: bool, now: Instant) -> Connection {
+        let mut client = Client {
+            window,
+            verified,
+            access: Access::Failed { retry_at: now },
         };
-        assert!(!c.can_retry(1, now));
-        assert!(c.can_retry(2, now));
-        assert!(c.can_retry(1, now + Duration::from_secs(10)));
-    }
-    #[test]
-    fn connection_reports_real_attempt_outcomes() {
-        use ConnectionStatus::*;
-        use std::cell::RefCell;
-
-        for (result, expected) in [
-            (Ok(()), Connected),
-            (
-                Err(std::io::Error::other("process unavailable").into()),
-                Disconnected,
-            ),
-        ] {
-            let updates = RefCell::new(Vec::new());
-            let connected = result.is_ok();
-            assert_eq!(
-                attempt_attach(
-                    || {
-                        assert_eq!(*updates.borrow(), [Connecting]);
-                        result
-                    },
-                    |status| updates.borrow_mut().push(status),
-                )
-                .is_ok(),
-                connected,
-            );
-            assert_eq!(*updates.borrow(), [Connecting, expected]);
+        client.accept(Err("Unsupported client".into()), now);
+        Connection {
+            client: Some(client),
+            next_probe: None,
         }
+    }
 
-        let mut connection = Connection::default();
-        connection.update(false, Instant::now(), |status| {
-            assert_eq!(status, Disconnected)
-        });
+    #[test]
+    fn failed_client_backs_off_without_disabling_a_verified_window() {
+        let now = Instant::now();
+        let window = ClientWindow::fixture(1);
+        let mut connection = failed(window, true, now);
+        connection
+            .client
+            .as_mut()
+            .unwrap()
+            .poll(now + RETRY_DELAY - Duration::from_millis(1));
+        assert_eq!(connection.status(), ConnectionStatus::WindowOnly);
+        assert!(connection.game().is_none());
+        assert_eq!(connection.window(), Some(window));
+        connection.update(false, now);
+        assert_eq!(connection.window(), None);
+        assert_eq!(connection.status(), ConnectionStatus::Disconnected);
+        assert!(connection.next_probe.is_none());
+    }
+
+    #[test]
+    fn unverified_title_never_enables_capture_before_successful_attach() {
+        let now = Instant::now();
+        let window = ClientWindow::fixture(1);
+        let mut connection = failed(window, false, now);
+        assert_eq!(connection.window(), None);
+        assert_eq!(connection.status(), ConnectionStatus::Disconnected);
+        connection
+            .client
+            .as_mut()
+            .unwrap()
+            .accept(Ok(Game::steam_layout_fixture()), now);
+        assert_eq!(connection.status(), ConnectionStatus::Connected);
+        assert!(connection.game().is_some());
+        assert_eq!(connection.window(), Some(window));
+        connection.update(false, now);
+        assert!(connection.game().is_none());
+    }
+
+    #[test]
+    fn pending_attach_is_discarded_on_explicit_disconnect() {
+        let now = Instant::now();
+        let mut connection = failed(ClientWindow::fixture(1), true, now);
+        let (send, receive) = mpsc::channel();
+        connection.client.as_mut().unwrap().access = Access::Connecting(receive);
+        assert_eq!(connection.status(), ConnectionStatus::Connecting);
+        connection.update(false, now);
+        assert!(send.send(Ok(Game::steam_layout_fixture())).is_err());
+        assert!(connection.window().is_none() && connection.game().is_none());
     }
 }

@@ -33,7 +33,7 @@ impl Routes {
         #[cfg(feature = "diagnostics")]
         let _perf = super::perf::scope("tree");
         let mut links: BTreeMap<Grid, Vec<Grid>> = BTreeMap::new();
-        for &[a, b] in &snapshot.edges {
+        for &[a, b] in snapshot.links() {
             links.entry(a).or_default().push(b);
             links.entry(b).or_default().push(a);
         }
@@ -110,10 +110,20 @@ fn accessible(node: &Node) -> bool {
 }
 
 pub fn normalize(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    // Map IDs, stock names and tags usually need only a single allocation.
+    let mut result = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !result.is_empty() {
+            result.push(' ');
+        }
+        result.push_str(word);
+    }
+    if result.is_ascii() {
+        result.make_ascii_lowercase();
+        result
+    } else {
+        result.to_lowercase()
+    }
 }
 
 pub fn query(text: &str) -> Vec<String> {
@@ -121,16 +131,6 @@ pub fn query(text: &str) -> Vec<String> {
         .map(normalize)
         .filter(|part| !part.is_empty())
         .collect()
-}
-
-pub fn matches_search(query: &[String], name: &str, content: &[String]) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    let name = normalize(name);
-    query.iter().any(|term| {
-        name.contains(term) || content.iter().any(|entry| normalize(entry).contains(term))
-    })
 }
 
 pub fn group_targets(group: &Group) -> BTreeSet<String> {
@@ -182,6 +182,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queries_collapse_unicode_whitespace_and_preserve_localized_case_rules() {
+        assert_eq!(
+            query(" MapDunes , , POWERFUL\tMap   Boss,  ЛЕС\u{a0}  ТЕНЕЙ , ΟΣ, "),
+            ["mapdunes", "powerful map boss", "лес теней", "ος"]
+        );
+    }
+
+    #[test]
     fn route_uses_nearest_accessible_start_and_stops_at_terminal_nodes() {
         let grid = |x| [x, 0];
         let links = BTreeMap::from([
@@ -200,17 +208,5 @@ mod tests {
         );
         assert_eq!(routes.path(grid(5), 1), None);
         assert_eq!(routes.path(grid(6), 15), None);
-    }
-
-    #[test]
-    fn query_matches_names_or_content_as_alternatives() {
-        let query = query("  Арбитр ,  grand   MIRROR, ");
-        assert!(matches_search(&query, "Убежище Арбитра", &[]));
-        assert!(matches_search(
-            &query,
-            "Other",
-            &["Contains Grand Mirror".into()]
-        ));
-        assert!(!matches_search(&query, "Dunes", &["Ritual".into()]));
     }
 }

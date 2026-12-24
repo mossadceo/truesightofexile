@@ -1,14 +1,16 @@
 use super::*;
-use crate::expedition::catalog;
+use crate::expedition::{League, Settings as ExpeditionSettings, catalog};
 
 const PAGE_SIZE: usize = 12;
 
 impl View {
-    fn expedition_choices(
+    fn expedition_choices<T: Copy + Eq + 'static>(
         &self,
         path: &'static str,
         title: &'static str,
-        options: &[(&'static str, Value)],
+        current: T,
+        set: fn(&mut ExpeditionSettings, T),
+        options: &[(&'static str, T)],
         cx: &mut Context<Self>,
     ) -> Div {
         let mut row = div()
@@ -25,16 +27,16 @@ impl View {
                     .child(title),
             );
         for (i, (label, value)) in options.iter().enumerate() {
-            let selected = self.data.pointer(path) == Some(value);
-            let value = value.clone();
+            let selected = current == *value;
+            let value = *value;
             row = row.child(
                 Button::new((path, i))
                     .outline()
                     .selected(selected)
                     .label(*label)
-                    .on_click(
-                        cx.listener(move |view, _, _, cx| view.edit(path, value.clone(), cx)),
-                    ),
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.edit(cx, |s| set(&mut s.expedition, value))
+                    })),
             );
         }
         row
@@ -42,11 +44,11 @@ impl View {
 
     pub(super) fn expedition_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let lang = self.language();
-        let enabled = self.data["expedition"]["enabled"] == true;
-        let scanning = self.data["expedition"]["scan"] == true;
+        let enabled = self.settings.expedition.enabled;
+        let scanning = self.settings.expedition.scan;
         let status = self.editor.shared.lock().unwrap().expedition.clone();
         let market = &status.market;
-        let search = self.input("reward-search", window, cx);
+        let search = self.input(TextField::RewardSearch, window, cx);
         let query = search
             .read(cx)
             .value()
@@ -103,22 +105,22 @@ impl View {
             .to_owned()
         };
         let controls = panel(lang.text("Рунотворческие комбинации","Runeshape Combinations"))
-            .child(self.field("/expedition/enabled",lang.text("Загружать цены наград","Load reward prices"),window,cx))
-            .child(self.expedition_choices("/expedition/league",lang.text("Лига","League"),&[
-                (lang.text("Текущая","Current"),json!("current")),("HC",json!("hc")),
-                ("Standard",json!("standard")),("Hardcore",json!("hardcore"))
+            .child(self.field(toggle!(expedition.enabled),lang.text("Загружать цены наград","Load reward prices"),window,cx))
+            .child(self.expedition_choices("league",lang.text("Лига","League"),self.settings.expedition.league,|s,v|s.league=v,&[
+                (lang.text("Текущая","Current"),League::Current),("HC",League::Hc),
+                ("Standard",League::Standard),("Hardcore",League::Hardcore)
             ],cx))
             .child(div().text_sm().text_color(rgb(SECONDARY_INK)).child(source))
             .when(enabled, |panel| panel
-                .child(self.field("/expedition/scan",lang.text("Показывать цены в игре","Show prices in game"),window,cx))
+                .child(self.field(toggle!(expedition.scan),lang.text("Показывать цены в игре","Show prices in game"),window,cx))
                 .when(scanning, |panel| panel
-                    .child(self.expedition_choices("/expedition/client",lang.text("Язык игры","Game language"),&[
-                        (lang.text("Как в настройках","Match app"),Value::Null),("Русский",json!("ru")),("English",json!("en"))
+                    .child(self.expedition_choices("client",lang.text("Язык игры","Game language"),self.settings.expedition.client,|s,v|s.client=v,&[
+                        (lang.text("Как в настройках","Match app"),None),("Русский",Some(Language::Ru)),("English",Some(Language::En))
                     ],cx))
                     .child(div().text_sm().text_color(rgb(if status.ocr_error {ERROR_INK} else {SECONDARY_INK}))
                         .child(if status.ocr_error {
                             lang.text("Не удалось прочитать окно игры. Проверьте язык и пакет OCR в Windows.","Cannot read the game window. Check the game language and Windows OCR pack.")
-                        } else if self.data["auto_connect"] != true {
+                        } else if !self.settings.auto_connect {
                             lang.text("Нажмите «Подключить», чтобы видеть цены в игре.","Click Connect to see prices in game.")
                         } else {
                             lang.text("Откройте список наград в игре. Золотом отмечена самая дорогая из распознанных наград.","Open the reward list in game. Gold marks the most valuable recognized reward.")

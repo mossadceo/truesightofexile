@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use crate::{
-    game::{Game, Session, float},
+    display::Bounds,
+    game::{Game, WorldSession, float},
     memory::{dword, word},
     offsets::{
         IN_GAME_CONTROLLER_UI, UI_CHILDREN, UI_FLAGS, UI_MODIFIER, UI_MULTIPLIER, UI_PARENT,
         UI_POSITION, UI_SCALE_INDEX, UI_SIZE,
     },
-    overlay::Bounds,
 };
 
 pub type Grid = [i32; 2];
@@ -40,6 +40,14 @@ pub struct Panel {
     pub count: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PanelState {
+    Unavailable,
+    Closed,
+    Loading,
+    Ready(Panel),
+}
+
 impl Panel {
     #[cfg(any(test, feature = "diagnostics"))]
     pub(super) fn fixture() -> Self {
@@ -52,7 +60,15 @@ impl Panel {
         }
     }
 
-    pub fn find(game: &Game, session: Session) -> Option<Self> {
+    pub fn find(game: &Game, session: WorldSession) -> Option<Self> {
+        match Self::observe(game, session) {
+            PanelState::Ready(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    pub fn observe(game: &Game, session: WorldSession) -> PanelState {
+        let mut state = PanelState::Unavailable;
         let desktop = crate::offsets::IN_GAME_UI;
         let desktop_paths = STEAM_DESKTOP_WORLD_PATHS;
         for (offset, world_path) in desktop_paths.iter().map(|&path| (desktop, path)).chain([
@@ -69,17 +85,26 @@ impl Panel {
                 continue;
             };
             let address = game.child(world_ui, 0).and_then(|map| game.child(map, 6));
-            let Some(address) = address.filter(|&panel| game.ui_visibility(panel) == Some(true))
-            else {
-                continue;
-            };
+            let Some(address) = address else { continue };
+            match game.ui_visibility(address) {
+                Some(true) => state = PanelState::Loading,
+                Some(false) => {
+                    if state == PanelState::Unavailable {
+                        state = PanelState::Closed;
+                    }
+                    continue;
+                }
+                None => continue,
+            }
+            // A visible panel owns the screen before its child vector is ready.
+            // Continue checking alternative layouts for a complete one.
             let Some((children, count)) = game.mem.vector(address + UI_CHILDREN, 8, MAX_CHILDREN)
             else {
                 continue;
             };
             if count > 0 {
                 let shift = panel_shift(game, address);
-                return Some(Self {
+                return PanelState::Ready(Self {
                     address,
                     world_ui,
                     shift,
@@ -88,13 +113,13 @@ impl Panel {
                 });
             }
         }
-        None
+        state
     }
 
-    pub fn ritual(self, game: &Game) -> bool {
+    pub fn ritual(self, game: &Game) -> Option<bool> {
         game.mem
             .array::<1>(self.address + self.shift + PANEL_LINE_MODE)
-            .is_some_and(|[mode]| mode != 0)
+            .map(|[mode]| mode != 0)
     }
 
     pub(super) fn contains_snapshot(self, previous: Self) -> bool {
@@ -115,8 +140,10 @@ fn edge_vector(game: &Game, address: usize) -> Option<(usize, usize)> {
         return None;
     }
     let nearby = bytes
-        .chunks_exact(20)
-        .filter(|edge| {
+        .as_chunks::<20>()
+        .0
+        .iter()
+        .filter(|&edge| {
             let a = grid(edge, 4);
             let b = grid(edge, 12);
             a != b && a[0].abs_diff(b[0]) <= 32 && a[1].abs_diff(b[1]) <= 32
@@ -126,7 +153,9 @@ fn edge_vector(game: &Game, address: usize) -> Option<(usize, usize)> {
 }
 
 fn panel_shift(game: &Game, address: usize) -> usize {
-    [0x68, 0x60, 0x58]
+    // The newer panel stores the link vector at 0x648, after the 68-byte
+    // Ritual candidate rows at 0x630. Keep older layouts for other clients.
+    [0xb8, 0x68, 0x60, 0x58]
         .into_iter()
         .find(|shift| edge_vector(game, address + PANEL_EDGES + shift).is_some())
         .unwrap_or(0x60)
@@ -277,16 +306,51 @@ pub struct Node {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     pub nodes: Vec<Node>,
-    pub edges: Vec<[Grid; 2]>,
+    // None means unreadable or still loading. Older captures store an array.
+    pub edges: Option<Vec<[Grid; 2]>>,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub unread_nodes: usize,
+}
+
+fn read_edges(game: &Game, panel: Panel, has_origin: bool) -> Option<Vec<[Grid; 2]>> {
+    let address = panel.address + panel.shift + PANEL_EDGES;
+    let Some((start, count)) = edge_vector(game, address) else {
+        // A structurally valid, empty vector is distinct from a failed read.
+        return game
+            .mem
+            .vector(address, 20, MAX_EDGES)
+            .filter(|&(_, count)| count == 0)
+            .map(|_| Vec::new());
+    };
+    let mut bytes = vec![0; count * 20];
+    if !game.mem.read(start, &mut bytes) {
+        return None;
+    }
+    let mut edges = Vec::with_capacity(count);
+    for edge in bytes.as_chunks::<20>().0 {
+        let from = grid(edge, 4);
+        let to = grid(edge, 12);
+        if from != to && (to != [0, 0] || has_origin) {
+            edges.push([from.min(to), from.max(to)]);
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    Some(edges)
 }
 
 impl Snapshot {
+    pub fn links(&self) -> &[[Grid; 2]] {
+        self.edges.as_deref().unwrap_or_default()
+    }
+
     pub fn read(game: &Game, panel: Panel) -> Option<Self> {
         #[cfg(feature = "diagnostics")]
         let _perf = super::perf::read_scope("snapshot");
         let mut snapshot = Self {
             nodes: Vec::new(),
-            edges: Vec::new(),
+            edges: None,
+            unread_nodes: 0,
         };
         let mut addresses = vec![0; panel.count * 8];
         if !game.mem.read(panel.children, &mut addresses) {
@@ -309,27 +373,19 @@ impl Snapshot {
             if matches!(flags & !VISIBLE, 0x5426f3 | 0x4426f3) {
                 if let Some(node) = read_node(game, widget, &mut rows) {
                     snapshot.nodes.push(node);
+                } else {
+                    snapshot.unread_nodes += 1;
                 }
             }
         }
         if snapshot.nodes.is_empty() {
             return None;
         }
-        let has_origin = snapshot.nodes.iter().any(|node| node.grid == [0, 0]);
-        if let Some((start, count)) = edge_vector(game, panel.address + panel.shift + PANEL_EDGES) {
-            let mut edges = vec![0; count * 20];
-            if game.mem.read(start, &mut edges) {
-                for edge in edges.chunks_exact(20) {
-                    let from = grid(edge, 4);
-                    let to = grid(edge, 12);
-                    if from != to && (to != [0, 0] || has_origin) {
-                        snapshot.edges.push([from.min(to), from.max(to)]);
-                    }
-                }
-                snapshot.edges.sort_unstable();
-                snapshot.edges.dedup();
-            }
-        }
+        snapshot.edges = read_edges(
+            game,
+            panel,
+            snapshot.nodes.iter().any(|node| node.grid == [0, 0]),
+        );
         // Panning can append a block (and reallocate the vector) during a read.
         // Accept an unchanged prefix, never a reordered or recycled set of widgets.
         let (current, count) = game
@@ -409,7 +465,9 @@ fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
         if game.mem.read(begin, &mut raw[..len]) {
             tokens.extend(
                 raw[..len]
-                    .chunks_exact(8)
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
                     .map(|pair| [dword(pair, 0), dword(pair, 4)]),
             );
         }
@@ -467,6 +525,32 @@ mod tests {
         assert_eq!(State::from(0b11), State::Completed);
         assert_eq!(State::from(0b01), State::Accessible);
         assert_eq!(State::from(0b100), State::Locked);
+    }
+
+    #[test]
+    fn atlas_links_after_ritual_candidates_support_negative_coordinates() {
+        let game = Game::steam_layout_fixture();
+        let edge = [0_i32, -57, 166, -55, 165];
+        let range = edge.as_ptr_range();
+        let mut panel = [0_usize; 0x700 / 8];
+        panel[0x648 / 8..][..3].copy_from_slice(&[
+            range.start as usize,
+            range.end as usize,
+            range.end as usize,
+        ]);
+        std::hint::black_box((&edge, &panel));
+        let address = panel.as_ptr() as usize;
+        let shift = panel_shift(&game, address);
+        assert_eq!(shift, 0xb8);
+        let panel = Panel {
+            address,
+            shift,
+            ..Panel::fixture()
+        };
+        assert_eq!(
+            read_edges(&game, panel, false).unwrap(),
+            [[[-57, 166], [-55, 165]]]
+        );
     }
 
     #[test]
@@ -539,7 +623,7 @@ mod tests {
         assert_eq!(map_node.name, "Canal");
         assert_eq!(map_node.state, State::Accessible);
 
-        assert_eq!(snapshot.edges, [[[46, 44], [49, 45]]]);
+        assert_eq!(snapshot.links(), [[[46, 44], [49, 45]]]);
 
         let prefix = Panel {
             address: panel.as_ptr() as usize,
@@ -589,8 +673,19 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(loading.edges.is_empty());
+        assert!(loading.edges.is_none());
         assert_eq!(loading.nodes.len(), 1);
+        panel[0x5f0 / 8..][..3].fill(edge_start);
+        std::hint::black_box(&panel);
+        let empty = Snapshot::read(
+            &game,
+            Panel {
+                shift: 0x60,
+                ..prefix
+            },
+        )
+        .unwrap();
+        assert_eq!(empty.edges, Some(Vec::new()));
         let old_children = [0, address];
         assert!(
             Snapshot::read(

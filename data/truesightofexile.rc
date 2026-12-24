@@ -1,1 +1,25 @@
 101 ICON "data/truesightofexile.ico"
+
+1 VERSIONINFO
+FILEVERSION TSOE_VERSION
+PRODUCTVERSION TSOE_VERSION
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "TrueSight Of Exile"
+            VALUE "FileVersion", TSOE_VERSION_TEXT
+            VALUE "InternalName", "tsoe"
+            VALUE "OriginalFilename", "tsoe.exe"
+            VALUE "ProductName", "TrueSight Of Exile"
+            VALUE "ProductVersion", TSOE_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

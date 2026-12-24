@@ -1,7 +1,7 @@
 #[cfg(feature = "diagnostics")]
 use crate::{
-    game::{Game, Session},
-    overlay::Bounds,
+    display::Bounds,
+    game::{Game, WorldSession},
 };
 
 mod content;
@@ -13,76 +13,22 @@ mod reader;
 pub mod recruits;
 
 #[cfg(test)]
-pub(crate) use reader::Panel;
+pub(crate) use reader::{Panel, PanelState};
 pub mod ritual;
 mod routes;
 mod scene;
 pub mod settings;
 
-pub use scene::FrameUpdate;
+use crate::display::{Frame, Glyph, Mark, Screen};
 pub use scene::Scene;
-use settings::Rgba;
 
-pub type Screen = [i32; 2];
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Glyph {
-    Boss,
-    Breach,
-    Expedition,
-    Mirror,
-    Ritual,
-    Irradiated,
-    Abyss,
-    Vaal,
-    Essence,
-    Chest,
-    Spirit,
-    Shrine,
-    Hazard,
-    Route,
-    Biome,
-    Forest,
-    Corruption,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Mark {
-    Line {
-        from: Screen,
-        to: Screen,
-        color: Rgba,
-        width: i32,
-    },
-    Dot {
-        at: Screen,
-        color: Rgba,
-        radius: i32,
-        outline: Option<Rgba>,
-    },
-    Waypoint {
-        at: Screen,
-        radius: i32,
-        color: Rgba,
-    },
-    Icon {
-        at: Screen,
-        radius: i32,
-        glyph: Glyph,
-    },
-    Label {
-        at: Screen,
-        text: String,
-        font: i32,
-        foreground: Rgba,
-        background: Option<Rgba>,
-        border: Option<(Rgba, i32)>,
-    },
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub struct Frame {
-    pub marks: Vec<Mark>,
+#[cfg(feature = "diagnostics")]
+impl reader::Snapshot {
+    fn edge_count_label(&self) -> String {
+        self.edges
+            .as_ref()
+            .map_or_else(|| "?".into(), |edges| edges.len().to_string())
+    }
 }
 
 #[cfg(feature = "diagnostics")]
@@ -90,45 +36,28 @@ pub fn replay(
     path: &std::path::Path,
     settings: &crate::settings::Settings,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let snapshot: reader::Snapshot = serde_json::from_slice(&std::fs::read(path)?)?;
-    if snapshot.nodes.is_empty() {
-        return Err("Empty Atlas snapshot".into());
-    }
-    scene::replay(snapshot, &settings.atlas_revealer, settings.language);
-    Ok(())
+    scene::replay::run(path, &settings.atlas_revealer, settings.language)
 }
 
 #[cfg(feature = "diagnostics")]
 pub fn probe(
     game: &Game,
-    session: Session,
+    session: WorldSession,
     bounds: Bounds,
     settings: &crate::settings::Settings,
     capture: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let panel = reader::Panel::find(game, session).ok_or("Atlas panel is not visible")?;
     let snapshot = reader::Snapshot::read(game, panel).ok_or("Atlas snapshot is unavailable")?;
-    if capture {
-        let dir = std::path::Path::new("target/diagnostics");
-        std::fs::create_dir_all(dir)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos();
-        let path = dir.join(format!("atlas-{stamp}.json"));
-        let file = std::fs::File::create_new(&path)?;
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &snapshot)?;
-        std::io::Write::flush(&mut writer)?;
-        println!("Saved {}", path.display());
-    }
     let node_positions: std::collections::BTreeSet<_> =
         snapshot.nodes.iter().map(|node| node.grid).collect();
-    let connected = snapshot
-        .edges
-        .iter()
-        .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
-        .count();
-    println!("Atlas edges with both endpoints loaded: {connected}");
+    if let Some(edges) = &snapshot.edges {
+        let connected = edges
+            .iter()
+            .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
+            .count();
+        println!("Atlas edges with both endpoints loaded: {connected}");
+    }
 
     let stats = ritual::atlas_stats(game, panel);
     println!(
@@ -153,16 +82,20 @@ pub fn probe(
         .iter()
         .filter(|node| node.state == reader::State::Completed)
         .count();
+    let ritual = panel.ritual(game).unwrap_or_default();
     println!(
         "Atlas at {:#x}: {} children, {} nodes ({accessible} accessible, {completed} completed), {} edges, ritual={}",
         panel.address,
         panel.count,
         snapshot.nodes.len(),
-        snapshot.edges.len(),
-        panel.ritual(game),
+        snapshot.edge_count_label(),
+        ritual,
     );
-    if panel.ritual(game) {
-        if let Some(live) = ritual::Live::read(game, panel, &snapshot.nodes) {
+    let live = ritual
+        .then(|| ritual::Live::read(game, panel, &snapshot.nodes))
+        .flatten();
+    if ritual {
+        if let Some(live) = &live {
             let plan = live.plan(&snapshot.nodes);
             println!(
                 "Ritual: {} starts, {} chains, capped={}",
@@ -197,21 +130,12 @@ pub fn probe(
         }
     }
 
-    let frame = scene::probe_frame(
-        game,
-        session,
-        panel,
-        bounds,
-        snapshot,
-        &settings.atlas_revealer,
-        settings.language,
-    );
-    let routes = frame
-        .marks
-        .iter()
-        .filter(|mark| matches!(mark, Mark::Line { .. }))
-        .count();
-    println!("Atlas frame line marks: {routes}");
+    let recording =
+        scene::replay::Capture::record(game, session, panel, bounds, snapshot, live.as_ref())?;
+    if capture {
+        recording.save()?;
+    }
+    recording.inspect(&settings.atlas_revealer, settings.language)?;
     perf::flush();
     Ok(())
 }

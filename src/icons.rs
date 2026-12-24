@@ -2,6 +2,7 @@ use std::{
     fs::File,
     io::{BufReader, Read},
     path::Path,
+    sync::Arc,
 };
 
 pub(crate) static BUNDLED_ATLAS: &[u8] = include_bytes!("../data/radar-icons.png");
@@ -40,7 +41,7 @@ fn supplies_pixel(x: usize, y: usize) -> [u8; 4] {
         };
     }
     if (-29..=31).contains(&along) && across <= 6.min(along + 29) {
-        return if across > 3 || along < -25 || along > 28 {
+        return if across > 3 || !(-25..=28).contains(&along) {
             ink
         } else if along > 12 {
             gold
@@ -51,13 +52,44 @@ fn supplies_pixel(x: usize, y: usize) -> [u8; 4] {
     [0; 4]
 }
 
-pub struct Atlas {
+pub struct IconSheet {
     rgba: Vec<u8>,
     width: usize,
     height: usize,
 }
 
-impl Atlas {
+impl IconSheet {
+    /// Resolve a profile-local PNG first, then the application's default sheet.
+    /// A missing custom PNG uses the renderer's plain marker fallback.
+    pub fn load(config: &Path, name: &str) -> Option<Arc<Self>> {
+        if name.is_empty() {
+            return None;
+        }
+        let default = name == "radar-icons.png";
+        let mut path = config.with_file_name(name);
+        if default
+            && !path.is_file()
+            && let Ok(exe) = std::env::current_exe()
+        {
+            path = exe.with_file_name(name);
+        }
+        let decoded = match Self::read(&path) {
+            Err(_) if default => Self::bundled(),
+            result => result,
+        };
+        match decoded {
+            Ok(sheet) => Some(Arc::new(sheet)),
+            Err(_error) => {
+                #[cfg(feature = "diagnostics")]
+                eprintln!(
+                    "Icon atlas {}: {_error}. Using map markers.",
+                    path.display()
+                );
+                None
+            }
+        }
+    }
+
     pub fn read(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         Self::decode(BufReader::new(File::open(path)?))
     }
@@ -149,7 +181,7 @@ mod tests {
 
     #[test]
     fn bundled_atlas_covers_the_default_profile_sprites() {
-        let atlas = Atlas::bundled().unwrap();
+        let atlas = IconSheet::bundled().unwrap();
         let settings = crate::settings::Settings::default();
         for (key, style) in settings.styles {
             if let Some(cell) = style.cell {
@@ -160,7 +192,7 @@ mod tests {
 
     #[test]
     fn supplies_icon_is_visible_by_default() {
-        let atlas = Atlas::bundled().unwrap();
+        let atlas = IconSheet::bundled().unwrap();
         let style = crate::settings::Settings::default().style("supplies_chest");
         assert!(style.show && style.path);
         assert_eq!(atlas.cells().filter(|&cell| cell == SUPPLIES).count(), 1);

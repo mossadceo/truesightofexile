@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn personal_preset_files_round_trip_without_replacing_existing_slots() {
-        let path = std::env::temp_dir().join(format!(
+        let path = crate::test_dir().join(format!(
             "truesightofexile-preset-test-{}.json",
             std::process::id()
         ));

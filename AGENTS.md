@@ -4,9 +4,10 @@
 
 TrueSight Of Exile is a Windows Rust application with a native GPUI Kit settings window and an in-game radar overlay.
 
-- `src/main.rs` handles startup and coordinates the radar loop. `connection.rs`, `game.rs`, `memory.rs`, and `offsets.rs` handle game attachment and data access.
-- `src/overlay.rs` draws the radar. `map_ui.rs`, `poi.rs`, and `navigation.rs` handle map state, point classification, and routing.
-- `src/settings_window.rs` and `src/settings_window/view.rs` provide a shared settings interface for desktop and in-game use. `settings.rs` and `route_presets.rs` manage profiles and presets.
+- `src/main.rs` handles startup and DEV commands. `src/app.rs` coordinates the runtime. Look in `src/app/` for layer selection, presentation, frame scheduling and reports.
+- `src/platform.rs` and `src/connection.rs` establish the client window and game data access separately. Game reads live in `src/game/`, `src/game.rs`, `src/memory.rs` and `src/offsets.rs`.
+- `src/radar/`, `src/atlas_revealer/` and `src/expedition/` own their feature state and jobs. `src/overlay/` draws layers. The command window, tray and hotkeys live in `src/shell.rs` and `src/shell/`.
+- `src/settings_window/` provides the shared GPUI view. `src/profiles/` manages profile publication and disk access. `src/settings/` contains migrations and `src/route_presets.rs` handles presets. See [architecture](ARCHITECTURE.md) for lifetimes and tests.
 - `data/` contains checked-in assets and factory defaults. Put all temporary diagnostic files, logs, screenshots, QA profiles, and test artifacts under `target/diagnostics/`.
 
 ## Build, Test, and Run
@@ -15,6 +16,7 @@ Use Rust 1.95 or newer, the `x86_64-pc-windows-msvc` target, Visual Studio C++ B
 
 - Finish every completed change by running `.\build.ps1` successfully. Use `dist/tsoe.exe` for Release and `dist/dev/tsoe.exe` for local DEV diagnostics. Distribute only Release. Use `target/` as the sole Cargo target directory.
 - Run `cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --target-dir target`. Add a filter such as `navigation::tests` to run a subset.
+- `.\tools\verify.ps1` runs formatting, Clippy, tests and both builds. `-Desktop` also exercises GPUI and Windows OCR in isolation.
 - Launch `.\dist\tsoe.exe --config .\target\diagnostics\radar.json` for desktop smoke tests. Set `"auto_connect": false` in the QA profile. Preserve user profiles, presets, and custom atlases during cleanup.
 - For PoE2 updates, see [diagnostics in the README](README.md#poe2-diagnostics) before changing offsets, map state, or terrain anchors.
 

@@ -68,29 +68,7 @@ impl Overlay {
 
 impl ContourLayer {
     fn new(above: HWND) -> io::Result<Self> {
-        let window = unsafe {
-            CreateWindowExW(
-                WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_NOACTIVATE
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_TOPMOST,
-                wide("STATIC").as_ptr(),
-                wide("Truuesight Radar Terrain").as_ptr(),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        };
-        if window.is_null() {
-            return Err(io::Error::last_os_error());
-        }
+        let window = create_layer("Truuesight Radar Terrain")?;
         let layer = Self {
             window,
             surface: None,
@@ -115,6 +93,9 @@ impl ContourLayer {
         Ok(layer)
     }
 
+    pub(super) fn lost(&self) -> bool {
+        unsafe { IsWindow(self.window) == 0 }
+    }
     pub(super) fn hide(&self) {
         unsafe {
             if IsWindowVisible(self.window) != 0 {
