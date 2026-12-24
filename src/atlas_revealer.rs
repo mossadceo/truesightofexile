@@ -23,6 +23,15 @@ use crate::display::{Frame, Glyph, Mark, Screen};
 pub use scene::Scene;
 
 #[cfg(feature = "diagnostics")]
+impl reader::Snapshot {
+    fn edge_count_label(&self) -> String {
+        self.edges
+            .as_ref()
+            .map_or_else(|| "?".into(), |edges| edges.len().to_string())
+    }
+}
+
+#[cfg(feature = "diagnostics")]
 pub fn replay(
     path: &std::path::Path,
     settings: &crate::settings::Settings,
@@ -42,17 +51,13 @@ pub fn probe(
     let snapshot = reader::Snapshot::read(game, panel).ok_or("Atlas snapshot is unavailable")?;
     let node_positions: std::collections::BTreeSet<_> =
         snapshot.nodes.iter().map(|node| node.grid).collect();
-    let connected = snapshot
-        .links()
-        .iter()
-        .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
-        .count();
-    println!("Atlas edges with both endpoints loaded: {connected}");
-    println!(
-        "Links confirmed: {}, unread map nodes: {}",
-        snapshot.edges.is_some(),
-        snapshot.unread_nodes
-    );
+    if let Some(edges) = &snapshot.edges {
+        let connected = edges
+            .iter()
+            .filter(|edge| edge.iter().all(|grid| node_positions.contains(grid)))
+            .count();
+        println!("Atlas edges with both endpoints loaded: {connected}");
+    }
 
     let stats = ritual::atlas_stats(game, panel);
     println!(
@@ -83,7 +88,7 @@ pub fn probe(
         panel.address,
         panel.count,
         snapshot.nodes.len(),
-        snapshot.links().len(),
+        snapshot.edge_count_label(),
         ritual,
     );
     let live = ritual

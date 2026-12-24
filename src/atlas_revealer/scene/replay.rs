@@ -203,9 +203,16 @@ impl Capture {
             "Nodes {}, unique {}, edges {}, matching {}",
             cache.snapshot.nodes.len(),
             cache.states.len(),
-            cache.snapshot.links().len(),
+            cache.snapshot.edge_count_label(),
             count
         );
+        if view.is_some() || cache.snapshot.edges.is_none() || cache.snapshot.unread_nodes > 0 {
+            println!(
+                "Links confirmed: {}, unread map nodes: {}",
+                cache.snapshot.edges.is_some(),
+                cache.snapshot.unread_nodes
+            );
+        }
         for axis in 0..2 {
             let coords = cache.states.keys().map(|g| g[axis]);
             println!(
@@ -379,6 +386,16 @@ mod tests {
         view.preview.clear();
         view.rects[0].as_mut().unwrap().0[1] = f32::NAN;
         assert!(view.validate(2).is_err());
+    }
+
+    #[test]
+    fn replay_distinguishes_unread_links_from_a_confirmed_empty_graph() {
+        let (mut snapshot, _) = capture().split();
+        assert_eq!(snapshot.edge_count_label(), "1");
+        snapshot.edges = None;
+        assert_eq!(snapshot.edge_count_label(), "?");
+        snapshot.edges = Some(Vec::new());
+        assert_eq!(snapshot.edge_count_label(), "0");
     }
 
     #[test]
