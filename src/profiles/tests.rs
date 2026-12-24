@@ -79,6 +79,50 @@ fn settings_save_replaces_profile_and_preserves_other_fields() {
     assert_eq!(updated.style("ritual").cell, Some([8, 40]));
 }
 
+#[test]
+fn legacy_profile_round_trips_edits_and_personal_routes_without_a_schema_upgrade() {
+    let path = crate::test_dir().join(format!("legacy-rollback-{}.json", std::process::id()));
+    let input = serde_json::json!({
+        "language": "en", "auto_connect": false, "settings_hotkey": "Ctrl+Shift+K",
+        "coop": true,
+        "routes": {"straight": true, "interval_ms": 125, "socket_offset": [4, -3], "reuse_segments": 6},
+        "rules": [{"prefix": "x", "style": "waypoint"}],
+        "landmarks": [{"area": "*", "tile": "x", "anchor": [0, 0], "label": "Keep", "style": "waypoint"}],
+        "atlas_revealer": {"enabled": true, "search": "Dunes", "ritual_reward_filter": ["Mageblood"]},
+        "expedition": {"enabled": false, "client": "ru", "league": "standard"}
+    });
+    std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+    let store = Store::open(path.clone()).unwrap();
+    let before = store.current();
+    assert!(before.auto_coop && !before.auto_connect);
+    assert_eq!(before.settings_hotkey, "Ctrl+Shift+K");
+    assert_eq!(before.routes.interval_ms, 125);
+    assert_eq!(before.routes.socket_offset, [4, -3]);
+    assert_eq!(before.routes.reuse_segments, 6);
+    assert_eq!(before.rules[0].prefix, "x");
+    assert_eq!(before.landmarks[0].label, "Keep");
+    assert_eq!(before.atlas_revealer.ritual_reward_filter, ["Mageblood"]);
+    assert_eq!(before.expedition.client, Some(Language::Ru));
+    let mut next = (*before).clone();
+    next.uniform_icon_size = 27;
+    next.large.offset = [12.5, -8.0];
+    next.styles.get_mut("boss").unwrap().path = !before.style("boss").path;
+    next.save_personal_route_preset("Сохранённый маршрут")
+        .unwrap();
+    let expected = store.publish(&before, next).unwrap().settings;
+    assert!(store.flush().is_none());
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let actual = Store::open(path.clone()).unwrap().current();
+    std::fs::remove_file(path).unwrap();
+    assert!(saved.get("schema_version").is_none());
+    assert_eq!(saved, serde_json::to_value(&*expected).unwrap());
+    assert_eq!(saved, serde_json::to_value(&*actual).unwrap());
+    assert_eq!(
+        actual.export_route_preset().unwrap(),
+        expected.export_route_preset().unwrap()
+    );
+}
+
 fn wait_for_autosave(store: &Store) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while store
