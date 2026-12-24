@@ -4,12 +4,14 @@ mod plan;
 mod projection;
 #[cfg(feature = "diagnostics")]
 pub(super) mod replay;
+mod search;
 mod snapshots;
 #[cfg(test)]
 mod tests;
 use history::SearchHistory;
 use plan::Prepared;
 use projection::{Geometry, Picture};
+use search::{MapContent, MapText};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -29,7 +31,7 @@ use super::{
     metadata::{is_arbiter, stock_name},
     reader::{Grid, NodeGeometry, Panel, PanelState, Projection, Rect, Snapshot, State},
     ritual::{self, Live},
-    routes::{Routes, group_targets, matches_group, matches_search, normalize, path_color, query},
+    routes::{Routes, group_targets, matches_group, normalize, path_color, query},
     settings::{AtlasSettings, Group, GroupKind, Rgba},
 };
 
@@ -62,7 +64,7 @@ struct Cache {
     panel: Panel,
     snapshot: Snapshot,
     routes: Routes,
-    content: Vec<Vec<Tag>>,
+    content: Vec<MapContent>,
     changed_at: Instant,
     confirmed_at: Instant,
     prepared: Option<Prepared>,
@@ -199,10 +201,9 @@ impl Scene {
 
         let rects = cache.geometry.project(game, &cache.snapshot, &picture);
         if cache.ensure_prepared(settings, lang) {
-            self.history.observe(cache);
             let prepared = cache.prepared.as_ref().unwrap();
             if prepared.searching && !prepared.maps.iter().any(|item| item.search_match) {
-                let missing = self.history.missing(cache, settings);
+                let missing = self.history.missing(cache, settings, lang);
                 cache.prepared.as_mut().unwrap().remembered = missing;
             }
         }
@@ -323,7 +324,9 @@ impl Cache {
         } else {
             (Routes::build(&snapshot), Geometry::default())
         };
-        let content = snapshot.nodes.iter().map(tags).collect();
+        #[cfg(feature = "diagnostics")]
+        let _perf = crate::atlas_revealer::perf::scope("index_maps");
+        let content = snapshot.nodes.iter().map(MapContent::new).collect();
 
         let states = snapshot
             .nodes

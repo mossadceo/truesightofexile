@@ -92,6 +92,84 @@ fn recruitment_filter_keeps_matching_fogged_outposts_only() {
     assert!(cache.prepare(&settings, Language::En).maps.is_empty());
 }
 #[test]
+fn query_matches_names_or_content_as_alternatives() {
+    let query = query("  Арбитр ,  grand   MIRROR, ");
+    for (name, content, found) in [
+        ("Убежище Арбитра", "", true),
+        ("Other", "Contains Grand Mirror", true),
+        ("Dunes", "Ritual", false),
+    ] {
+        let mut node = canal_cache().snapshot.nodes.pop().unwrap();
+        node.name = name.to_owned();
+        node.content_labels = vec![content.into()];
+        let map = MapContent::new(&node);
+        for index in [Some(1), None] {
+            assert_eq!(
+                map.text
+                    .lookup(&query, &AtlasSettings::default(), Language::En, index)
+                    .unwrap()
+                    .found,
+                found
+            );
+        }
+    }
+}
+
+#[test]
+fn unloaded_recruits_use_the_same_two_names_and_filter_as_loaded_maps() {
+    use crate::atlas_revealer::recruits::{OUTPOST, TROOPS, troop};
+    let mut node = canal_cache().snapshot.nodes.pop().unwrap();
+    node.id = OUTPOST.into();
+    node.name = "Recruitment Outpost".into();
+    node.recruit_row = Some(49);
+    let index = troop(49).unwrap();
+    let grid = node.grid;
+    let create = |nodes| {
+        Cache::new(
+            canal_cache().session,
+            Panel::fixture(),
+            Instant::now(),
+            Snapshot {
+                nodes,
+                edges: Some(vec![]),
+                unread_nodes: 0,
+            },
+            None,
+        )
+    };
+    let loaded = create(vec![node]);
+    let unloaded = create(vec![]);
+    let mut history = SearchHistory::default();
+    history.observe(&loaded);
+    let mut settings = AtlasSettings {
+        show_recruits: true,
+        hide_locked: true,
+        ..Default::default()
+    };
+    for (name, language) in [
+        (TROOPS[index].0, Language::En),
+        (TROOPS[index].1, Language::Ru),
+    ] {
+        settings.search = name.to_owned();
+        settings.recruit_filter[index] = true;
+        assert!(loaded.prepare(&settings, language).maps[0].search_match);
+        assert_eq!(history.missing(&unloaded, &settings, language), [grid]);
+        settings.recruit_filter[index] = false;
+        assert!(loaded.prepare(&settings, language).maps.is_empty());
+        assert!(history.missing(&unloaded, &settings, language).is_empty());
+    }
+    settings.hide_locked = false;
+    settings.search = "Recruitment Outpost".into();
+    assert!(
+        history
+            .missing(&unloaded, &settings, Language::En)
+            .is_empty()
+    );
+    settings.show_recruits = false;
+    assert_eq!(history.missing(&unloaded, &settings, Language::En), [grid]);
+}
+
+#[test]
 fn panel_close_and_brief_world_loss_preserve_maps_until_continuous_absence() {
     let cache = canal_cache();
     let mut scene = Scene::default();
@@ -174,7 +252,7 @@ fn manual_search_finds_distant_maps_without_turning_on_category_routes() {
     assert!(labels.is_empty());
     let mut history = SearchHistory::default();
     history.observe(&cache);
-    assert!(history.missing(&cache, &settings).is_empty());
+    assert!(history.missing(&cache, &settings, Language::En).is_empty());
     let unloaded = Cache::new(
         session,
         Panel::fixture(),
@@ -187,11 +265,14 @@ fn manual_search_finds_distant_maps_without_turning_on_category_routes() {
         None,
     );
     history.observe(&unloaded);
-    assert_eq!(history.missing(&unloaded, &settings), [[-92, 48]]);
+    assert_eq!(
+        history.missing(&unloaded, &settings, Language::En),
+        [[-92, 48]]
+    );
     let mut next = unloaded;
     next.session.hash += 1;
     history.observe(&next);
-    assert!(history.missing(&next, &settings).is_empty());
+    assert!(history.missing(&next, &settings, Language::En).is_empty());
     let mut settings = settings;
     settings.search.clear();
     settings.biome_filter = super::super::settings::city_biomes();

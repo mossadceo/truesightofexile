@@ -1,17 +1,9 @@
 use super::*;
 
-pub(super) struct RememberedMap {
-    id: String,
-    name: String,
-    terms: Vec<String>,
-    biome: u8,
-    state: State,
-}
-
 #[derive(Default)]
 pub(super) struct SearchHistory {
     pub(super) owner: Option<WorldSession>,
-    pub(super) maps: BTreeMap<Grid, RememberedMap>,
+    pub(super) maps: BTreeMap<Grid, Arc<MapText>>,
 }
 
 impl SearchHistory {
@@ -22,33 +14,23 @@ impl SearchHistory {
             self.owner = Some(owner);
         }
         // Never retain widget pointers, screen positions or edges after a panel closes.
-        for (node, tags) in cache.snapshot.nodes.iter().zip(&cache.content) {
+        for (node, content) in cache.snapshot.nodes.iter().zip(&cache.content) {
             if node.id.is_empty() || node.name.is_empty() {
                 continue;
             }
             if self.maps.len() >= 65536 && !self.maps.contains_key(&node.grid) {
                 continue;
             }
-            let mut terms: Vec<_> = display_tags(tags, false).map(|t| t.name.clone()).collect();
-            terms.extend(node.content_labels.iter().cloned());
-            if let Some(stock) = stock_name(&node.id) {
-                terms.push(stock.to_owned());
-            }
-
-            self.maps.insert(
-                node.grid,
-                RememberedMap {
-                    id: node.id.clone(),
-                    name: node.name.clone(),
-                    terms,
-                    biome: node.biome,
-                    state: node.state,
-                },
-            );
+            self.maps.insert(node.grid, content.text.clone());
         }
     }
 
-    pub(super) fn missing(&self, cache: &Cache, settings: &AtlasSettings) -> Vec<Grid> {
+    pub(super) fn missing(
+        &self,
+        cache: &Cache,
+        settings: &AtlasSettings,
+        lang: Language,
+    ) -> Vec<Grid> {
         let terms = query(&settings.search);
         let filtered = settings.biome_filter.contains(&true);
         self.maps
@@ -56,17 +38,14 @@ impl SearchHistory {
             .filter_map(|(&grid, m)| {
                 if cache.states.contains_key(&grid)
                     || (settings.hide_completed && m.state == State::Completed)
-                    || (settings.hide_locked && m.state == State::Locked)
                     || (filtered && settings.biome_filter.get(m.biome as usize) != Some(&true))
                 {
                     return None;
                 }
-                (matches_search(&terms, &m.name, &m.terms)
-                    || matches_search(&terms, &m.id, &[])
-                    || terms
-                        .iter()
-                        .any(|term| crate::atlas_revealer::settings::biome_matches(m.biome, term)))
-                .then_some(grid)
+                let result = m.lookup(&terms, settings, lang, None)?;
+                (result.found
+                    && (result.recruit || !settings.hide_locked || m.state != State::Locked))
+                    .then_some(grid)
             })
             .collect()
     }

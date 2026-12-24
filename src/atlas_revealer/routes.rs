@@ -123,16 +123,6 @@ pub fn query(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn matches_search(query: &[String], name: &str, content: &[String]) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    let name = normalize(name);
-    query.iter().any(|term| {
-        name.contains(term) || content.iter().any(|entry| normalize(entry).contains(term))
-    })
-}
-
 pub fn group_targets(group: &Group) -> BTreeSet<String> {
     let stock = group.stock.iter().filter_map(|(target, &enabled)| {
         (enabled && group.kind == GroupKind::Named).then_some(target)
@@ -200,17 +190,5 @@ mod tests {
         );
         assert_eq!(routes.path(grid(5), 1), None);
         assert_eq!(routes.path(grid(6), 15), None);
-    }
-
-    #[test]
-    fn query_matches_names_or_content_as_alternatives() {
-        let query = query("  Арбитр ,  grand   MIRROR, ");
-        assert!(matches_search(&query, "Убежище Арбитра", &[]));
-        assert!(matches_search(
-            &query,
-            "Other",
-            &["Contains Grand Mirror".into()]
-        ));
-        assert!(!matches_search(&query, "Dunes", &["Ritual".into()]));
     }
 }

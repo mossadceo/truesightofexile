@@ -17,64 +17,25 @@ impl Cache {
         let filtered = settings.biome_filter.contains(&true);
         prepared.searching = filtered || !query.is_empty();
         let category_targets: Vec<_> = settings.groups.iter().map(group_targets).collect();
-        for (index, (node, tags)) in self.snapshot.nodes.iter().zip(&self.content).enumerate() {
+        for (index, (node, MapContent { tags, text })) in
+            self.snapshot.nodes.iter().zip(&self.content).enumerate()
+        {
             let biome_match =
                 !filtered || settings.biome_filter.get(node.biome as usize) == Some(&true);
             let linked = self.routes.links.get(&node.grid).map_or(0, Vec::len);
             if node.name.is_empty() && linked == 0 {
                 continue;
             }
-            let unknown;
-            let name = if node.name.is_empty() {
-                unknown = format!(
-                    "{} [{}]",
-                    lang.text("Неизвестная карта", "Unknown Map"),
-                    node.widget.index
-                );
-                &unknown
-            } else {
-                &node.name
+            let Some(result) = text.lookup(&query, settings, lang, Some(node.widget.index)) else {
+                continue;
             };
-            let mut search_content: Vec<_> = display_tags(tags, false)
-                .map(|tag| tag.name.clone())
-                .collect();
-            search_content.extend(node.content_labels.iter().cloned());
-            let recruit_label;
-            let recruit =
-                settings.show_recruits && node.id == crate::atlas_revealer::recruits::OUTPOST;
-            let name = if recruit {
-                let Some(i) = node
-                    .recruit_row
-                    .and_then(crate::atlas_revealer::recruits::troop)
-                else {
-                    continue;
-                };
-                if node.state == State::Completed || settings.recruit_filter.get(i) != Some(&true) {
-                    continue;
-                }
-                let (ru, en, _) = crate::atlas_revealer::recruits::TROOPS[i];
-                search_content.extend([name.clone(), ru.to_owned(), en.to_owned()]);
-                recruit_label = format!("{} · {}", lang.text("Наём", "Recruit"), lang.text(ru, en));
-                &recruit_label
-            } else {
-                name
-            };
-            let stock = stock_name(&node.id).unwrap_or(name);
-            let found = query
-                .iter()
-                .any(|term| crate::atlas_revealer::settings::biome_matches(node.biome, term))
-                || matches_search(&query, name, &search_content)
-                || (stock != name && matches_search(&query, stock, &[]))
-                || matches_search(&query, &node.id, &[]);
-            let has = |term: &str| {
-                search_content
-                    .iter()
-                    .any(|tag| tag.to_ascii_lowercase().contains(term))
-            };
+            let name = &result.name;
+            let (recruit, found) = (result.recruit, result.found);
+            let has = |term| text.has(term);
+            let mirror = has("grand mirror");
             let nexus = !is_arbiter(&node.id)
                 && (has("corrupted nexus") || (has("corruption") && has("powerful map boss")));
-            let names = [normalize(&node.id), normalize(name), normalize(stock)];
-            let names = names.each_ref().map(String::as_str);
+            let names = text.group_names(&result);
             let abyssal_depths = tags.iter().any(|tag| tag.name == "Abyssal Depths");
             let quest_content = tags.iter().filter_map(|tag| match tag.name.as_str() {
                 "Great Beast" => Some("great beast"),
@@ -101,7 +62,7 @@ impl Cache {
                     &names,
                     filtered || !query.is_empty(),
                     nexus,
-                    has("grand mirror"),
+                    mirror,
                 )
             };
             let selected_group = found
@@ -139,7 +100,7 @@ impl Cache {
             };
             prepared.maps.push(PreparedMap {
                 index,
-                name: name.clone(),
+                name: result.name.into_owned(),
                 group: group.map(|group| (group.text, group.background)),
                 visible: visible_map,
                 search_match: visible_map && biome_match && prepared.searching,

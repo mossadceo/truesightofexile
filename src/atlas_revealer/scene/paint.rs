@@ -223,7 +223,7 @@ impl Cache {
         }
         for item in &prepared.maps {
             let node = &self.snapshot.nodes[item.index];
-            let tags = &self.content[item.index];
+            let tags = &self.content[item.index].tags;
             let Some(&mid) = centers.get(&node.grid).filter(|&&p| visible(p)) else {
                 continue;
             };

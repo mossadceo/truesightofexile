@@ -160,13 +160,12 @@ impl Scene {
                     "links_confirmed":snapshot.edges.is_some(),"unread_nodes":snapshot.unread_nodes,
                 }),
             );
-            self.cache = Some(Cache::new(
-                session,
-                panel,
-                observed,
-                snapshot,
-                self.cache.take(),
-            ));
+            let previous_change = self.cache.as_ref().map(|cache| cache.changed_at);
+            let cache = Cache::new(session, panel, observed, snapshot, self.cache.take());
+            if Some(cache.changed_at) != previous_change {
+                self.history.observe(&cache);
+            }
+            self.cache = Some(cache);
         }
         self.expire_unconfirmed(now);
         PanelState::Ready(panel)
