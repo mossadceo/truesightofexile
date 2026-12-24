@@ -27,17 +27,17 @@ struct View {
     preview: Vec<(Grid, [Option<usize>; 2])>,
 }
 
+fn valid_rect((at, size): &Rect) -> bool {
+    at.iter().chain(size).all(|v| v.abs() < 1_000_000.0)
+}
+
 impl View {
     fn validate(&self, nodes: usize) -> Result<(), &'static str> {
         if self.rects.len() != nodes {
             return Err("Atlas rectangle count differs from the node count");
         }
         if self.size.iter().any(|v| !(1..=65535).contains(v))
-            || self.rects.iter().flatten().any(|(at, size)| {
-                at.iter()
-                    .chain(size)
-                    .any(|v| !v.is_finite() || v.abs() >= 1_000_000.0)
-            })
+            || !self.rects.iter().flatten().all(valid_rect)
         {
             return Err("Invalid Atlas client geometry");
         }
@@ -138,7 +138,7 @@ impl Capture {
             rects: snapshot
                 .nodes
                 .iter()
-                .map(|node| positions.get(&node.grid).copied())
+                .map(|node| positions.get(&node.grid).copied().filter(valid_rect))
                 .collect(),
             cursor,
             preview,
@@ -371,6 +371,17 @@ mod tests {
                 .iter()
                 .any(|m| matches!(m, Mark::Line { .. }))
         );
+    }
+
+    #[test]
+    fn distant_maps_keep_their_graph_slot_without_invalidating_the_view() {
+        let mut view = capture().view.unwrap();
+        let distant = Some(([-1_358_060.5, -368_529.1], [32.4, 32.4]));
+        view.rects[0] = distant;
+        assert!(view.validate(2).is_err());
+        view.rects[0] = distant.filter(valid_rect);
+        assert!(view.rects[0].is_none());
+        assert!(view.validate(2).is_ok());
     }
 
     #[test]

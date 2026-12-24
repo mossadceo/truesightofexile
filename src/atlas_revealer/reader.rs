@@ -153,7 +153,9 @@ fn edge_vector(game: &Game, address: usize) -> Option<(usize, usize)> {
 }
 
 fn panel_shift(game: &Game, address: usize) -> usize {
-    [0x68, 0x60, 0x58]
+    // The newer panel stores the link vector at 0x648, after the 68-byte
+    // Ritual candidate rows at 0x630. Keep older layouts for other clients.
+    [0xb8, 0x68, 0x60, 0x58]
         .into_iter()
         .find(|shift| edge_vector(game, address + PANEL_EDGES + shift).is_some())
         .unwrap_or(0x60)
@@ -523,6 +525,32 @@ mod tests {
         assert_eq!(State::from(0b11), State::Completed);
         assert_eq!(State::from(0b01), State::Accessible);
         assert_eq!(State::from(0b100), State::Locked);
+    }
+
+    #[test]
+    fn atlas_links_after_ritual_candidates_support_negative_coordinates() {
+        let game = Game::steam_layout_fixture();
+        let edge = [0_i32, -57, 166, -55, 165];
+        let range = edge.as_ptr_range();
+        let mut panel = [0_usize; 0x700 / 8];
+        panel[0x648 / 8..][..3].copy_from_slice(&[
+            range.start as usize,
+            range.end as usize,
+            range.end as usize,
+        ]);
+        std::hint::black_box((&edge, &panel));
+        let address = panel.as_ptr() as usize;
+        let shift = panel_shift(&game, address);
+        assert_eq!(shift, 0xb8);
+        let panel = Panel {
+            address,
+            shift,
+            ..Panel::fixture()
+        };
+        assert_eq!(
+            read_edges(&game, panel, false).unwrap(),
+            [[[-57, 166], [-55, 165]]]
+        );
     }
 
     #[test]
