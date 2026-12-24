@@ -172,43 +172,99 @@ fn unloaded_recruits_use_the_same_two_names_and_filter_as_loaded_maps() {
 #[test]
 fn panel_close_and_brief_world_loss_preserve_maps_until_continuous_absence() {
     let cache = canal_cache();
+    let session = cache.session;
     let mut scene = Scene::default();
     let now = Instant::now();
     let at = |ms| now + Duration::from_millis(ms);
-    scene.observe_world(now, false, || unreachable!());
-    scene.observe_world(now, true, || unreachable!());
+    assert!(scene.without_world(now, || unreachable!()).is_none());
+    scene.observe_session(session);
     scene.history.observe(&cache);
     scene.map_starts = (Some(cache.session), BTreeSet::from([[-92, 48]]));
     scene.cache = Some(cache);
     scene.clear();
     assert!(scene.cache.is_none());
     assert!(scene.history.maps.contains_key(&[-92, 48]));
-    scene.observe_world(now, false, || true);
-    scene.observe_world(at(799), false, || true);
-    scene.observe_world(at(800), true, || unreachable!());
-    scene.observe_world(at(900), false, || true);
-    scene.observe_world(at(1700), false, || false);
-    scene.observe_world(at(1800), false, || true);
-    scene.observe_world(at(2599), false, || true);
+    assert!(scene.without_world(now, || true).is_none());
+    assert!(scene.without_world(at(799), || true).is_none());
+    scene.observe_session(session);
+    assert!(scene.without_world(at(900), || true).is_none());
+    assert!(scene.without_world(at(1700), || false).is_none());
+    assert!(scene.without_world(at(1800), || true).is_none());
+    assert!(scene.without_world(at(2599), || true).is_none());
     assert!(scene.history.maps.contains_key(&[-92, 48]));
     assert!(scene.map_starts.1.contains(&[-92, 48]));
-    scene.observe_world(at(2600), false, || true);
+    assert!(scene.without_world(at(2600), || true).is_none());
     assert!(scene.history.maps.is_empty());
     assert!(scene.map_starts.1.is_empty());
-    scene.observe_world(at(2601), false, || unreachable!());
+    assert!(scene.without_world(at(2601), || unreachable!()).is_none());
+}
+
+fn chain_plan(grid: &[Grid]) -> Arc<ritual::Planner> {
+    Arc::new(ritual::Planner {
+        ready: true,
+        paths: vec![ritual::Chain {
+            grid: grid.to_vec(),
+            label: String::new(),
+            rewards: vec![[None, None]; grid.len() - 1],
+        }],
+        ..Default::default()
+    })
+}
+
+#[test]
+fn missing_world_hides_atlas_until_the_visit_is_confirmed_or_expires() {
+    let cache = canal_cache();
+    let (session, panel, now) = (cache.session, cache.panel, cache.confirmed_at);
+    let mut scene = Scene::default();
+    assert!(scene.without_world(now, || unreachable!()).is_none());
+    scene.observe_session(session);
+    scene.enter_panel(session, panel);
+    scene.cache = Some(cache);
+    let path = [[1, 1], [2, 2]];
+    let planner = chain_plan(&path);
+    scene.ritual.selection.replace(Some(planner.clone()));
+    scene.toggle_path(&path);
+    let color = scene.selection().paths[path.as_slice()];
+    assert!(matches!(
+        scene.without_world(now, || false),
+        Some(FrameUpdate::Waiting)
+    ));
+    assert!(scene.cache.is_none());
+    assert!(!scene.selection().planner.as_ref().unwrap().ready);
+
+    scene.observe_session(session);
+    scene.enter_panel(session, panel);
+    scene.ritual.selection.replace(Some(planner));
+    assert_eq!(scene.selection().paths.get(path.as_slice()), Some(&color));
+
+    assert!(matches!(
+        scene.without_world(now, || true),
+        Some(FrameUpdate::Waiting)
+    ));
+    assert!(
+        scene
+            .without_world(now + Duration::from_millis(800), || true)
+            .is_none()
+    );
+    assert!(scene.selection().paths.is_empty());
+    assert!(scene.visit.is_none());
 }
 
 #[test]
 fn disconnect_forgets_maps_immediately() {
     let cache = canal_cache();
     let mut scene = Scene::default();
-    scene.observe_world(Instant::now(), true, || unreachable!());
+    scene.observe_session(cache.session);
     scene.history.observe(&cache);
     scene.map_starts = (Some(cache.session), BTreeSet::from([[-92, 48]]));
     scene.reset_world();
     assert!(scene.history.maps.is_empty());
     assert!(scene.map_starts.1.is_empty());
-    scene.observe_world(Instant::now(), false, || unreachable!());
+    assert!(
+        scene
+            .without_world(Instant::now(), || unreachable!())
+            .is_none()
+    );
 }
 
 #[test]
@@ -665,21 +721,10 @@ fn expired_atlas_waits_for_a_new_plan_without_losing_the_selected_color() {
     let now = cache.confirmed_at;
     let (session, panel) = (cache.session, cache.panel);
     let path = [[1, 1], [2, 2], [3, 3]];
-    let planner = |grid: &[Grid]| {
-        Arc::new(ritual::Planner {
-            ready: true,
-            paths: vec![ritual::Chain {
-                grid: grid.to_vec(),
-                label: String::new(),
-                rewards: vec![[None, None]; grid.len() - 1],
-            }],
-            ..Default::default()
-        })
-    };
     let mut scene = Scene::default();
     scene.enter_panel(session, panel);
     scene.cache = Some(cache);
-    scene.ritual.selection.replace(Some(planner(&path)));
+    scene.ritual.selection.replace(Some(chain_plan(&path)));
     scene.toggle_path(&path);
     let color = scene.selection().paths[path.as_slice()];
 
@@ -700,7 +745,7 @@ fn expired_atlas_waits_for_a_new_plan_without_losing_the_selected_color() {
         PanelState::Loading
     );
     scene.enter_panel(session, panel);
-    scene.ritual.selection.replace(Some(planner(&path[1..])));
+    scene.ritual.selection.replace(Some(chain_plan(&path[1..])));
     assert_eq!(scene.selection().paths.get(&path[1..]), Some(&color));
     for (world, next) in [
         (
@@ -723,7 +768,7 @@ fn expired_atlas_waits_for_a_new_plan_without_losing_the_selected_color() {
     ] {
         scene.enter_panel(session, panel);
         scene.cache = Some(canal_cache());
-        scene.ritual.selection.replace(Some(planner(&path)));
+        scene.ritual.selection.replace(Some(chain_plan(&path)));
         scene.toggle_path(&path);
         scene.expire_unconfirmed(later);
         assert!(scene.selection().paths.contains_key(path.as_slice()));

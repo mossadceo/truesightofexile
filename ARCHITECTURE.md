@@ -37,7 +37,9 @@ The in-game editor and Ritual window can keep a map visible. Only game focus per
 
 ### Atlas and Ritual
 
-[Panel observation](src/atlas_revealer/reader.rs) distinguishes unavailable, closed, loading and ready. [Snapshots](src/atlas_revealer/scene/snapshots.rs) allow one pending read, validate the request against the current panel and world, and expire 1.1 s after the last confirmed sample. An identical read renews freshness without rebuilding the graph. The separate 800 ms absence check applies to a missing world.
+[Panel observation](src/atlas_revealer/reader.rs) distinguishes unavailable, closed, loading and ready. [Snapshots](src/atlas_revealer/scene/snapshots.rs) allow one pending read, validate the request against the current panel and world, and expire 1.1 s after the last confirmed sample. An identical read renews freshness without rebuilding the graph.
+
+If a world read fails while Atlas is open, the scene drops its snapshot, hides predictions and waits for a new observation. The same panel in the same world can recover the user's Ritual choices. A different panel, a confirmed close or 800 ms of continuous world absence ends the visit. Disconnecting clears the world immediately.
 
 Nodes with unknown links can supply labels and search results. Routes require confirmed edges. [History](src/atlas_revealer/scene/history.rs) keeps map descriptions for the owning world across panel closes. It supplies directional hints without retaining widgets or edges.
 

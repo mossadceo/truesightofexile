@@ -107,30 +107,34 @@ impl Scene {
         }))
     }
 
-    pub fn observe(&mut self, game: &Game, session: Option<WorldSession>, now: Instant) {
-        if let Some(world) = session
-            && self.history.owner.is_some_and(|owner| owner != world)
-        {
+    fn observe_session(&mut self, session: WorldSession) {
+        self.world = World::Present;
+        if self.history.owner.is_some_and(|owner| owner != session) {
             self.history = SearchHistory::default();
         }
-        self.observe_world(now, session.is_some(), || game.world_unallocated());
     }
 
-    fn observe_world(&mut self, now: Instant, present: bool, unallocated: impl FnOnce() -> bool) {
-        if present {
-            self.world = World::Present;
-        } else if !matches!(self.world, World::Unseen) {
-            // A failed session read alone does not establish that the world is gone.
-            if !unallocated() {
-                self.world = World::Present;
-            } else if let World::AbsentSince(start) = self.world {
-                if now.duration_since(start) >= Duration::from_millis(800) {
-                    self.reset_world();
-                }
-            } else {
-                self.world = World::AbsentSince(now);
-            }
+    fn without_world(
+        &mut self,
+        now: Instant,
+        unallocated: impl FnOnce() -> bool,
+    ) -> Option<FrameUpdate> {
+        if matches!(self.world, World::Unseen) {
+            return None;
         }
+        // A failed session read alone does not establish that the world is gone.
+        if !unallocated() {
+            self.world = World::Present;
+        } else if let World::AbsentSince(start) = self.world {
+            if now.duration_since(start) >= Duration::from_millis(800) {
+                self.reset_world();
+            }
+        } else {
+            self.world = World::AbsentSince(now);
+        }
+        self.visit?;
+        self.suspend_visit();
+        Some(FrameUpdate::Waiting)
     }
 
     pub fn reset_world(&mut self) {
@@ -161,7 +165,7 @@ impl Scene {
     pub fn frame(
         &mut self,
         game: &Arc<Game>,
-        session: WorldSession,
+        session: Option<WorldSession>,
         bounds: Bounds,
         settings: &AtlasSettings,
         lang: Language,
@@ -171,6 +175,10 @@ impl Scene {
             self.clear();
             return None;
         }
+        let Some(session) = session else {
+            return self.without_world(now, || game.world_unallocated());
+        };
+        self.observe_session(session);
         let panel = match self.refresh_snapshot(game, session, now) {
             PanelState::Closed | PanelState::Unavailable => return None,
             PanelState::Loading => return Some(FrameUpdate::Waiting),
@@ -251,7 +259,7 @@ impl Scene {
             self.reset_ritual();
         }
         if !game.is_current(session) {
-            self.clear();
+            self.suspend_visit();
             return Some(FrameUpdate::Waiting);
         }
         Some(FrameUpdate::Draw(frame))

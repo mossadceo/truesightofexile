@@ -120,10 +120,14 @@ impl Scene {
             .as_ref()
             .is_some_and(|c| !panel.contains_snapshot(c.panel))
         {
-            self.snapshots.invalidate();
-            self.discard_snapshot();
+            self.suspend_visit();
         }
         self.visit = Some(visit);
+    }
+
+    pub(super) fn suspend_visit(&mut self) {
+        self.snapshots.invalidate();
+        self.discard_snapshot();
     }
 
     fn discard_snapshot(&mut self) {
@@ -182,8 +186,7 @@ impl Scene {
         if observed == PanelState::Loading
             && self.visit.is_some_and(|visit| visit.session == session)
         {
-            self.snapshots.invalidate();
-            self.discard_snapshot();
+            self.suspend_visit();
             return PanelState::Loading;
         }
         // A failed observation alone reserves the screen only for a short time.

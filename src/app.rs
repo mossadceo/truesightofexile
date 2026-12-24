@@ -271,8 +271,6 @@ impl Runtime {
                 if !settings.atlas_revealer.enabled {
                     return None;
                 }
-                atlas.observe(world.game, world.session, now);
-                let session = world.session?;
                 if self.presenter.mode() != Mode::Atlas {
                     atlas.invalidate_picture();
                 }
@@ -281,7 +279,7 @@ impl Runtime {
                 }
                 let frame = atlas.frame(
                     world.game,
-                    session,
+                    world.session,
                     world.bounds,
                     &settings.atlas_revealer,
                     settings.language,
@@ -305,15 +303,8 @@ impl Runtime {
                     .ok_or(Hidden::NoView)
             },
         );
-        if settings.atlas_revealer.enabled {
-            match &layer {
-                Layer::Hidden(Hidden::PassiveTree) => atlas.reset_ritual(),
-                // No world was observed when another layer had priority.
-                Layer::Prices(_)
-                | Layer::Hidden(Hidden::Focus | Hidden::NoGame)
-                | Layer::Atlas(..) => (),
-                _ => atlas.clear(),
-            }
+        if matches!(layer, Layer::Hidden(Hidden::PassiveTree)) {
+            atlas.reset_ritual();
         }
         let delivery = match self.presenter.show(&mut self.overlay, layer, now) {
             Ok(delivery) => delivery,
