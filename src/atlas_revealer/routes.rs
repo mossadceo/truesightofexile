@@ -110,10 +110,20 @@ fn accessible(node: &Node) -> bool {
 }
 
 pub fn normalize(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    // Map IDs, stock names and tags usually need only a single allocation.
+    let mut result = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !result.is_empty() {
+            result.push(' ');
+        }
+        result.push_str(word);
+    }
+    if result.is_ascii() {
+        result.make_ascii_lowercase();
+        result
+    } else {
+        result.to_lowercase()
+    }
 }
 
 pub fn query(text: &str) -> Vec<String> {
@@ -170,6 +180,14 @@ pub fn path_color(group: &Group) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queries_collapse_unicode_whitespace_and_preserve_localized_case_rules() {
+        assert_eq!(
+            query(" MapDunes , , POWERFUL\tMap   Boss,  ЛЕС\u{a0}  ТЕНЕЙ , ΟΣ, "),
+            ["mapdunes", "powerful map boss", "лес теней", "ος"]
+        );
+    }
 
     #[test]
     fn route_uses_nearest_accessible_start_and_stops_at_terminal_nodes() {

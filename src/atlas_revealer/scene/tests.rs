@@ -91,6 +91,7 @@ fn recruitment_filter_keeps_matching_fogged_outposts_only() {
     settings.recruit_filter.fill(false);
     assert!(cache.prepare(&settings, Language::En).maps.is_empty());
 }
+
 #[test]
 fn query_matches_names_or_content_as_alternatives() {
     let query = query("  Арбитр ,  grand   MIRROR, ");
@@ -102,7 +103,7 @@ fn query_matches_names_or_content_as_alternatives() {
         let mut node = canal_cache().snapshot.nodes.pop().unwrap();
         node.name = name.to_owned();
         node.content_labels = vec![content.into()];
-        let map = MapContent::new(&node);
+        let map = &MapContent::index(&[node])[0];
         for index in [Some(1), None] {
             assert_eq!(
                 map.text
@@ -113,6 +114,39 @@ fn query_matches_names_or_content_as_alternatives() {
             );
         }
     }
+}
+
+#[test]
+fn shared_map_names_keep_localization_and_content_specific_to_each_node() {
+    let node = |id: &str, name: &str, label: &str| {
+        let mut node = canal_cache().snapshot.nodes.pop().unwrap();
+        node.id = id.to_owned();
+        node.name = name.to_owned();
+        node.content_labels = vec![label.to_owned()];
+        node
+    };
+    let maps = MapContent::index(&[
+        node("MapCanal", "Canal", "Breach"),
+        node("MapCanal", "Canal", "Ritual"),
+        node("MapCanal", "Канал", "Breach"),
+        node("MapWater", "Канал", "Abyss"),
+    ]);
+    let settings = AtlasSettings::default();
+    let matches = |term: &str| {
+        let query = query(term);
+        maps.iter()
+            .map(|map| {
+                map.text
+                    .lookup(&query, &settings, Language::Ru, None)
+                    .unwrap()
+                    .found
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(matches("RITUAL"), [false, true, false, false]);
+    assert_eq!(matches("Канал"), [false, false, true, true]);
+    assert_eq!(matches("mapcanal"), [true, true, true, false]);
+    assert_eq!(maps[2].text.name(), "Канал");
 }
 
 #[test]

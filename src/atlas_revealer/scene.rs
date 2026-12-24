@@ -334,7 +334,7 @@ impl Cache {
         };
         #[cfg(feature = "diagnostics")]
         let _perf = crate::atlas_revealer::perf::scope("index_maps");
-        let content = snapshot.nodes.iter().map(MapContent::new).collect();
+        let content = MapContent::index(&snapshot.nodes);
 
         let states = snapshot
             .nodes

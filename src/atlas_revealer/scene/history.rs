@@ -72,7 +72,7 @@ impl SearchHistory {
                 .iter()
                 .min_by(|&&a, &&b| distance(a).total_cmp(&distance(b)))
             {
-                let name = &self.maps[&grid].name;
+                let name = self.maps[&grid].name();
                 let prefix = lang.text("Из памяти", "Remembered");
                 let mut label = format!("{prefix} · {name}");
                 if fit.is_some() {

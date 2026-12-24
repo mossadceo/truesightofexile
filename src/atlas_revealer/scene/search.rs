@@ -2,7 +2,7 @@
 //! filters. Only text and map state can outlive a snapshot.
 use super::*;
 use crate::atlas_revealer::{reader::Node, recruits, settings::biome_matches};
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 pub(super) struct MapContent {
     pub tags: Vec<Tag>,
@@ -10,15 +10,19 @@ pub(super) struct MapContent {
 }
 
 pub(super) struct MapText {
-    pub name: String,
     pub biome: u8,
     pub state: State,
+    names: Arc<MapNames>,
+    terms: Vec<String>,
+    troop: Option<usize>,
+}
+
+struct MapNames {
+    display: String,
     id: String,
     key: String,
     stock: Option<String>,
-    terms: Vec<String>,
     outpost: bool,
-    troop: Option<usize>,
 }
 
 pub(super) struct SearchResult<'a> {
@@ -29,7 +33,29 @@ pub(super) struct SearchResult<'a> {
 }
 
 impl MapContent {
-    pub fn new(node: &Node) -> Self {
+    pub fn index(nodes: &[Node]) -> Vec<Self> {
+        // A large Atlas repeats a few hundred names over thousands of nodes.
+        // A late or localized name can differ even when the map ID is the same.
+        let mut names = HashMap::new();
+        nodes
+            .iter()
+            .map(|node| {
+                let key = (node.id.as_str(), node.name.as_str());
+                let shared = names.entry(key).or_insert_with(|| {
+                    Arc::new(MapNames {
+                        id: normalize(&node.id),
+                        display: node.name.clone(),
+                        key: normalize(&node.name),
+                        stock: stock_name(&node.id).map(normalize),
+                        outpost: node.id == recruits::OUTPOST,
+                    })
+                });
+                Self::new(node, Arc::clone(shared))
+            })
+            .collect()
+    }
+
+    fn new(node: &Node, names: Arc<MapNames>) -> Self {
         let tags = tags(node);
         let terms = display_tags(&tags, false)
             .map(|tag| &tag.name)
@@ -37,14 +63,10 @@ impl MapContent {
             .map(|term| normalize(term))
             .collect();
         let text = Arc::new(MapText {
-            id: normalize(&node.id),
-            name: node.name.clone(),
-            key: normalize(&node.name),
-            stock: stock_name(&node.id).map(normalize),
+            names,
             biome: node.biome,
             state: node.state,
             terms,
-            outpost: node.id == recruits::OUTPOST,
             troop: node.recruit_row.and_then(recruits::troop),
         });
         Self { tags, text }
@@ -52,6 +74,10 @@ impl MapContent {
 }
 
 impl MapText {
+    pub fn name(&self) -> &str {
+        &self.names.display
+    }
+
     pub fn lookup(
         &self,
         query: &[String],
@@ -59,7 +85,7 @@ impl MapText {
         lang: Language,
         index: Option<usize>,
     ) -> Option<SearchResult<'_>> {
-        let recruit = self.outpost && settings.show_recruits;
+        let recruit = self.names.outpost && settings.show_recruits;
         let mut alternate_name = None;
         let name = if recruit {
             let troop = self.troop?;
@@ -75,26 +101,26 @@ impl MapText {
                 lang.text("Наём", "Recruit"),
                 lang.text(ru, en)
             ))
-        } else if self.name.is_empty() {
+        } else if self.name().is_empty() {
             let index = index?;
             Cow::Owned(format!(
                 "{} [{index}]",
                 lang.text("Неизвестная карта", "Unknown Map")
             ))
         } else {
-            Cow::Borrowed(self.name.as_str())
+            Cow::Borrowed(self.name())
         };
         let key = match &name {
-            Cow::Borrowed(_) => Cow::Borrowed(self.key.as_str()),
+            Cow::Borrowed(_) => Cow::Borrowed(self.names.key.as_str()),
             Cow::Owned(label) => Cow::Owned(normalize(label)),
         };
         let found = query.is_empty()
             || query.iter().any(|term| {
                 key.contains(term)
-                    || self.id.contains(term)
-                    || (recruit && self.key.contains(term))
+                    || self.names.id.contains(term)
+                    || (recruit && self.names.key.contains(term))
                     || alternate_name.as_ref().is_some_and(|s| s.contains(term))
-                    || self.stock.as_ref().is_some_and(|s| s.contains(term))
+                    || self.names.stock.as_ref().is_some_and(|s| s.contains(term))
                     || self.has(term)
                     || biome_matches(self.biome, term)
             });
@@ -108,9 +134,9 @@ impl MapText {
 
     pub fn group_names<'a>(&'a self, result: &'a SearchResult<'_>) -> [&'a str; 3] {
         [
-            &self.id,
+            &self.names.id,
             &result.key,
-            self.stock.as_deref().unwrap_or(&result.key),
+            self.names.stock.as_deref().unwrap_or(&result.key),
         ]
     }
 
