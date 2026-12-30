@@ -378,6 +378,34 @@ fn manual_search_finds_distant_maps_without_turning_on_category_routes() {
 }
 
 #[test]
+fn abyss_route_reaches_spring_with_a_fissure_without_depths() {
+    let cache = canal_cache();
+    let mut snapshot = cache.snapshot;
+    let mut spring = canal_cache().snapshot.nodes.pop().unwrap();
+    spring.widget.index += 1;
+    snapshot.nodes[0].state = State::Accessible;
+    spring.id = "MapSpring_".into();
+    spring.name = "Spring".into();
+    spring.grid = [-91, 48];
+    spring.badges = vec![6, 68];
+    snapshot.edges = Some(vec![[snapshot.nodes[0].grid, spring.grid]]);
+    snapshot.nodes.push(spring);
+    let cache = Cache::new(cache.session, cache.panel, Instant::now(), snapshot, None);
+    let mut settings = AtlasSettings::default();
+    for group in &mut settings.groups {
+        group.route = group.name == "Abyss";
+    }
+    assert_eq!(cache.prepare(&settings, Language::En).segments.len(), 1);
+    let abyss = settings
+        .groups
+        .iter_mut()
+        .find(|g| g.name == "Abyss")
+        .unwrap();
+    abyss.stock.insert("Abyssal Fissure".into(), false);
+    assert!(cache.prepare(&settings, Language::En).segments.is_empty());
+}
+
+#[test]
 fn cities_keep_lineage_routes_separate_from_search_results() {
     let node = |x, biome, id: &str, state| Node {
         widget: Widget {

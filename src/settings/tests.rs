@@ -78,6 +78,35 @@ fn legacy_hideout_group_is_removed_without_reordering_custom_groups() {
 }
 
 #[test]
+fn abyssal_fissure_inherits_depths_only_when_the_profile_has_no_choice() {
+    let mut abyss = Settings::default()
+        .atlas_revealer
+        .groups
+        .into_iter()
+        .find(|group| group.name == "Abyss")
+        .unwrap();
+    for enabled in [false, true] {
+        abyss.stock.insert("Abyssal Depths".into(), enabled);
+        abyss.stock.remove("Abyssal Fissure");
+        let mut input = json!({"atlas_revealer": {"groups": [abyss]}});
+        for version in [None, Some(2)] {
+            if let Some(version) = version {
+                input["schema_version"] = json!(version);
+            }
+            let mut profile = Settings::from_profile(input.clone()).unwrap();
+            let stock = &mut profile.atlas_revealer.groups[0].stock;
+            assert_eq!(stock["Abyssal Fissure"], enabled);
+            stock.insert("Abyssal Fissure".into(), !enabled);
+            let saved = Settings::from_profile(json!(profile)).unwrap();
+            assert_eq!(
+                saved.atlas_revealer.groups[0].stock["Abyssal Fissure"],
+                !enabled
+            );
+        }
+    }
+}
+
+#[test]
 fn legacy_quest_category_gains_targets_and_preserves_existing_choices() {
     let mut groups = Settings::default().atlas_revealer.groups;
     let quests = groups

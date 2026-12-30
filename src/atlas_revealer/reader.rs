@@ -18,14 +18,14 @@ const CONTROLLER_WORLD_PATH: &[usize] = &[17, 2, 3, 0];
 const CONTROLLER_ALTERNATE_WORLD_PATH: &[usize] = &[16, 2, 3, 0];
 const PANEL_EDGES: usize = 0x590;
 const PANEL_LINE_MODE: usize = 0x61f;
-const NODE_MAP_DATA: usize = 0x2f0;
-const NODE_WORLD_AREA: usize = 0x300;
-const NODE_BIOME: usize = 0x32e;
-const NODE_STATUS: usize = 0x32f;
-const NODE_GRID: usize = 0x320;
-const NODE_RECRUIT: usize = 0x33f; // ConquerorsAtlasRecruits index, including locked nodes
-const NODE_MODS: usize = 0x360;
-const NODE_BADGES: usize = 0x378;
+const NODE_MAP_DATA: usize = 0x310;
+const NODE_WORLD_AREA: usize = 0x320;
+const NODE_GRID: usize = 0x348;
+const NODE_BIOME: usize = 0x356;
+const NODE_STATUS: usize = 0x357;
+const NODE_RECRUIT: usize = 0x369; // ConquerorsAtlasRecruits index, including locked nodes
+const NODE_MODS: usize = 0x390;
+const NODE_BADGES: usize = 0x3a8;
 
 const VISIBLE: u32 = 0x800;
 const MAX_CHILDREN: usize = 65_536;
@@ -422,19 +422,16 @@ impl Rows {
 
 fn read_node(game: &Game, widget: Widget, rows: &mut Rows) -> Option<Node> {
     let address = widget.address;
-    // EndgameMaps moved by 0x20, but WorldAreas and the grid moved by 0x28.
-
-    let (row_shift, node_shift) = (0x20, 0x28);
     let data = game
         .mem
-        .array::<{ NODE_BADGES + 24 - NODE_MAP_DATA }>(address + NODE_MAP_DATA + row_shift)?;
+        .array::<{ NODE_BADGES + 16 - NODE_MAP_DATA }>(address + NODE_MAP_DATA)?;
     let map = word(&data, 0);
-    let at = |offset| offset - NODE_MAP_DATA + node_shift - row_shift;
+    let at = |offset| offset - NODE_MAP_DATA;
     let map_area = *rows
         .maps
         .entry(map)
         .or_insert_with(|| game.mem.pointer(map).unwrap_or_default());
-    let area = word(&data, NODE_WORLD_AREA - NODE_MAP_DATA);
+    let area = word(&data, at(NODE_WORLD_AREA));
     let (mut id, mut name) = rows.area(game, area).clone();
     if map_area != area && map_area != 0 {
         let (kind, fallback) = rows.area(game, map_area);
@@ -580,6 +577,15 @@ mod tests {
         node[0x348..0x34c].copy_from_slice(&46_i32.to_le_bytes());
         node[0x34c..0x350].copy_from_slice(&44_i32.to_le_bytes());
         node[0x357] = 1;
+        let mods = [[19259_u32, 1]];
+        let badges = [6_u8, 68];
+        for (offset, start, len) in [
+            (0x390, mods.as_ptr() as usize, 8),
+            (0x3a8, badges.as_ptr() as usize, 2),
+        ] {
+            node[offset..offset + 8].copy_from_slice(&start.to_le_bytes());
+            node[offset + 8..offset + 16].copy_from_slice(&(start + len).to_le_bytes());
+        }
 
         let children = [address, 0];
         let edge = [0_u32, 46, 44, 49, 45];
@@ -622,6 +628,27 @@ mod tests {
         assert_eq!(map_node.id, "MapCanal");
         assert_eq!(map_node.name, "Canal");
         assert_eq!(map_node.state, State::Accessible);
+        assert_eq!(map_node.badges, badges);
+        assert_eq!(map_node.tokens, mods);
+
+        let recruit_id = utf16(crate::atlas_revealer::recruits::OUTPOST);
+        let recruit_kind = [recruit_id.as_ptr() as usize, 0];
+        let recruit_map = [recruit_kind.as_ptr() as usize];
+        let mut outpost = node;
+        outpost[0x310..0x318].copy_from_slice(&(recruit_map.as_ptr() as usize).to_le_bytes());
+        outpost[0x369] = 107;
+        let widget = Widget {
+            address: outpost.as_ptr() as usize,
+            index: 0,
+        };
+        let recruit = read_node(&game, widget, &mut Rows::default()).unwrap();
+        assert_eq!(recruit.recruit_row, Some(107));
+        assert_eq!(
+            recruit
+                .recruit_row
+                .and_then(crate::atlas_revealer::recruits::troop),
+            Some(51)
+        );
 
         assert_eq!(snapshot.links(), [[[46, 44], [49, 45]]]);
 

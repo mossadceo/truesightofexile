@@ -36,7 +36,11 @@ impl Cache {
             let nexus = !is_arbiter(&node.id)
                 && (has("corrupted nexus") || (has("corruption") && has("powerful map boss")));
             let names = text.group_names(&result);
-            let abyssal_depths = tags.iter().any(|tag| tag.name == "Abyssal Depths");
+            let abyss_content = tags.iter().filter_map(|tag| match tag.name.as_str() {
+                "Abyssal Depths" => Some("abyssal depths"),
+                "Abyssal Fissure" => Some("abyssal fissure"),
+                _ => None,
+            });
             let quest_content = tags.iter().filter_map(|tag| match tag.name.as_str() {
                 "Great Beast" => Some("great beast"),
                 "Immured Fury" => Some("immured fury"),
@@ -47,7 +51,8 @@ impl Cache {
                     return false;
                 }
                 let targets = &category_targets[index];
-                if abyssal_depths && group.name == "Abyss" && targets.contains("abyssal depths") {
+                if group.name == "Abyss" && abyss_content.clone().any(|name| targets.contains(name))
+                {
                     return true;
                 }
                 if group.name == "Quests"

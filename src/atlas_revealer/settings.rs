@@ -281,7 +281,7 @@ fn stock_groups() -> Vec<Group> {
             Named,
             [38, 255, 0, 255],
             DARK,
-            "The Well of Souls|Abyssal Depths",
+            "The Well of Souls|Abyssal Depths|Abyssal Fissure",
         ),
         ("Temple", Named, [222, 166, 0, 255], DARK, "Vaal Ruins"),
         (

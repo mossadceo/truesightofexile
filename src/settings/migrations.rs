@@ -33,6 +33,17 @@ impl Settings {
             upgrade_legacy_groups(&mut settings);
             upgrade_ritual_weights(&mut settings);
         }
+        for group in &mut settings.atlas_revealer.groups {
+            if group.kind == crate::atlas_revealer::settings::GroupKind::Named
+                && group.name == "Abyss"
+                && let Some(&enabled) = group.stock.get("Abyssal Depths")
+            {
+                group
+                    .stock
+                    .entry("Abyssal Fissure".into())
+                    .or_insert(enabled);
+            }
+        }
         match settings.route_presets.active {
             Preset::Personal(_) => settings.remember_route_preset(),
             preset => settings.apply_route_preset(preset),
