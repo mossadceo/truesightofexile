@@ -305,6 +305,39 @@ fn radar_frame<'a>(
 }
 
 #[test]
+fn confirmed_breach_keeps_its_label_without_the_preview_question_mark() {
+    let contour = crate::radar::Contour::from([]);
+    let reached = Default::default();
+    let mut surface = Surface::new(320, 180).unwrap();
+    let mut right_edge = |frame: Frame<'_>| {
+        surface.draw(frame, [0, 0], false);
+        (0..320)
+            .rev()
+            .find(|&x| (0..180).any(|y| surface.pixel(x, y)[3] != 0))
+            .unwrap()
+    };
+    for language in [crate::settings::Language::En, crate::settings::Language::Ru] {
+        let settings = Settings {
+            language,
+            ..Default::default()
+        };
+        let mut frame = radar_frame(&settings, &contour, &reached);
+        let mut portal = Point::fixture(8, frame.player, Kind::Other);
+        portal.style = "breach".into();
+        frame.points = std::slice::from_ref(&portal);
+        let confirmed = right_edge(frame);
+        frame.view.large = false;
+        let icon = right_edge(frame);
+        assert!(confirmed > icon, "missing confirmed label in {language:?}");
+        let mut preview = Point::fixture(1 << 31, frame.player, Kind::Landmark);
+        preview.style = "breach".into();
+        frame.view.large = true;
+        frame.points = std::slice::from_ref(&preview);
+        assert!(right_edge(frame) > confirmed);
+    }
+}
+
+#[test]
 fn clipping_every_layer_hides_both_rendering_paths_until_the_map_returns() {
     let bounds = Bounds {
         x: -12000,

@@ -77,6 +77,8 @@ impl Scene {
             mut companions,
             open_doors,
             used,
+            breach_count,
+            closed_breaches,
         } = observations;
         let mut companion = if companions.len() == 1 {
             companions.pop()
@@ -114,7 +116,23 @@ impl Scene {
             self.doors = doors;
             self.routes.invalidate();
         }
+        let tile =
+            |position: Position| [position.x, position.y].map(|v| v as usize / offsets::TILE_CELLS);
+        if let Some(count) = breach_count {
+            memory.breach_count = count;
+        }
+        for position in closed_breaches {
+            memory.breaches.insert(tile(position), None);
+        }
         if !options.hide_sleeping {
+            for point in self.points.extract_if(.., |p| p.style == "breach") {
+                let key = tile(point.position);
+                if !matches!(memory.breaches.get(&key), Some(None)) {
+                    memory.breaches.insert(key, Some(point));
+                }
+            }
+            self.points
+                .extend(memory.breaches.values().flatten().cloned());
             let mut seen = HashSet::new();
             for point in &self.points {
                 seen.insert(point.id);
@@ -137,7 +155,26 @@ impl Scene {
                     .cloned(),
             );
         }
+        let mut previews = Vec::new();
         for landmark in &self.landmarks {
+            if landmark.style == "breach" {
+                if options.hide_sleeping || memory.breach_count == 0 {
+                    continue;
+                }
+                match memory.breaches.get(&tile(landmark.position)) {
+                    Some(Some(portal)) => {
+                        if self.routes.selected == Some(landmark.id) {
+                            self.routes.selected = Some(portal.id);
+                        }
+                        if memory.reached.contains(&landmark.id) {
+                            memory.reached.insert(portal.id);
+                        }
+                    }
+                    Some(None) => {}
+                    None => previews.push(landmark),
+                }
+                continue;
+            }
             if let Some(point) = self
                 .points
                 .iter_mut()
@@ -168,6 +205,10 @@ impl Scene {
                 self.points
                     .push(remembered_exit(landmark, &previous_points).clone());
             }
+        }
+        // Other encounters can reserve the same floor. Never guess which subset is Breach.
+        if previews.len() + memory.breaches.len() == memory.breach_count {
+            self.points.extend(previews.into_iter().cloned());
         }
         self.points
             .sort_by_key(|point| (std::cmp::Reverse(point.kind), point.id));

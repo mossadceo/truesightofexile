@@ -86,6 +86,73 @@ fn fixture(settings: &Settings) -> Scene {
 }
 
 #[test]
+fn breach_previews_require_the_map_count_and_yield_to_confirmed_positions() {
+    let settings = Settings::default();
+    let mut scene = fixture(&settings);
+    let mut memory = Remembered::default();
+    let options = ScanOptions::default();
+    let breach = |id, x, kind| {
+        let mut point = Point::fixture(id, Position { x, y: 1.0, z: 0.0 }, kind);
+        point.style = "breach".into();
+        point
+    };
+    scene.landmarks = vec![
+        breach((1 << 31) + 1, 25.5, Kind::Landmark),
+        breach((1 << 31) + 2, 90.5, Kind::Landmark),
+    ];
+    let count = |n| Observations {
+        breach_count: Some(n),
+        ..Default::default()
+    };
+    for n in [0, 1, 3] {
+        scene.set_points(count(n), options, &mut memory);
+        assert!(scene.points.is_empty());
+    }
+    scene.set_points(count(2), options, &mut memory);
+    assert_eq!(scene.points.len(), 2);
+    assert!(scene.points.iter().all(Point::is_terrain_derived));
+    scene.routes.selected = Some((1 << 31) + 1);
+    memory.reached.insert((1 << 31) + 1);
+    let mut confirmed = count(2);
+    confirmed.markers.push(breach(7, 25.0, Kind::Other));
+    confirmed
+        .markers
+        .push(Point::fixture(8, scene.grid.at([90, 0]), Kind::Other));
+    scene.set_points(confirmed, options, &mut memory);
+    assert_eq!(scene.points.len(), 3);
+    assert_eq!(scene.routes.selected, Some(7));
+    assert!(memory.reached.contains(&7));
+    scene.set_points(Observations::default(), options, &mut memory);
+    assert_eq!(scene.points.len(), 2);
+    assert!(
+        scene
+            .points
+            .iter()
+            .any(|p| p.id == 7 && p.position.x == 25.0)
+    );
+    assert!(scene.points.iter().any(|p| p.position.x == 90.5));
+    scene.set_points(
+        count(2),
+        ScanOptions {
+            hide_sleeping: true,
+            ..options
+        },
+        &mut memory,
+    );
+    assert!(scene.points.is_empty());
+    let mut closed = count(2);
+    closed.closed_breaches.push(Position {
+        x: 25.5,
+        y: 1.0,
+        z: 0.0,
+    });
+    scene.set_points(closed, options, &mut memory);
+    scene.set_points(count(2), options, &mut memory);
+    assert_eq!(scene.points.len(), 1);
+    assert_eq!(scene.points[0].position.x, 90.5);
+}
+
+#[test]
 fn marker_styles_cannot_open_doors_select_a_companion_or_forget_an_object() {
     let settings = Settings::default();
     let mut scene = fixture(&settings);

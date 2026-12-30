@@ -5,6 +5,16 @@ pub fn supplies_chest(path: &str) -> bool {
     path.starts_with("metadata/chests/conquerors/supplieschest")
 }
 
+pub fn breach(path: &str) -> bool {
+    matches!(
+        path.split('@').next(),
+        Some(
+            "metadata/miscellaneousobjects/brequel/brequelinitiator"
+                | "metadata/miscellaneousobjects/brequel/brequelstabiliser"
+        )
+    ) || path.contains("breachinitiator")
+}
+
 pub fn mechanic(
     path: &str,
     icon: &str,
@@ -18,6 +28,9 @@ pub fn mechanic(
     }
     if icon == "essence" {
         return Some(("essence", "Essence"));
+    }
+    if breach(path) {
+        return Some(("breach", "Breach"));
     }
     if let Some(spirit) =
         path.strip_prefix("metadata/monsters/tormentedspirits/tormentedspiritofthe")
@@ -98,7 +111,6 @@ pub fn mechanic(
         ),
         ("abysscrack", "abyss_crack", "Abyss Crack"),
         ("abyssfinalnodebase", "abyss_pit", "Abyss Pit"),
-        ("breachinitiator", "breach", "Breach"),
         ("ritualrune", "ritual", "Ritual"),
         (
             "deliriumshardseethingchyme",
@@ -117,6 +129,24 @@ pub fn mechanic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn breach_targets_include_brequel_portals_but_not_scenery_or_rewards() {
+        for path in [
+            "metadata/miscellaneousobjects/brequel/brequelinitiator@81",
+            "metadata/miscellaneousobjects/brequel/brequelstabiliser",
+            "metadata/miscellaneousobjects/breach/breachinitiator",
+        ] {
+            assert_eq!(mechanic(path, "", "", &[]), Some(("breach", "Breach")));
+        }
+        for path in [
+            "metadata/miscellaneousobjects/brequel/brequelblocker",
+            "metadata/terrain/leagues/breach/doodads/hands12.ao",
+            "metadata/chests/breach/breachchest",
+        ] {
+            assert_eq!(mechanic(path, "", "", &[]), None);
+        }
+    }
 
     #[test]
     fn supplies_are_distinct_from_spoils_and_inactive_encounters() {

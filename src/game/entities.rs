@@ -25,6 +25,8 @@ pub struct Observations {
     pub companions: Vec<Point>,
     pub open_doors: Vec<Position>,
     pub used: Vec<usize>,
+    pub breach_count: Option<usize>,
+    pub closed_breaches: Vec<Position>,
 }
 
 enum Observation {
@@ -32,6 +34,7 @@ enum Observation {
     Companion(Point),
     OpenDoor(Position),
     Used(usize),
+    ClosedBreach(Position),
 }
 
 impl Observations {
@@ -41,6 +44,7 @@ impl Observations {
             Observation::Companion(point) => self.companions.push(point),
             Observation::OpenDoor(position) => self.open_doors.push(position),
             Observation::Used(id) => self.used.push(id),
+            Observation::ClosedBreach(position) => self.closed_breaches.push(position),
         }
     }
 }
@@ -87,9 +91,11 @@ impl Game {
             && self
                 .map_layout(session)
                 .is_some_and(|(_, _, controller)| controller);
-        let encounters = self
-            .area(session.world)
-            .and_then(|area| crate::radar_encounters::for_area(&area.code));
+        let area = self.area(session.world);
+        if !options.hide_sleeping && area.as_ref().is_some_and(|a| a.code.starts_with("Map")) {
+            observations.breach_count = self.breach_count(session.world.area);
+        }
+        let encounters = area.and_then(|area| crate::radar_encounters::for_area(&area.code));
         let entity_maps = ENTITY_MAPS;
         for (map, offset) in entity_maps.into_iter().enumerate() {
             let only_bosses = map != 0 && options.hide_sleeping;
@@ -162,6 +168,26 @@ impl Game {
         observations
     }
 
+    fn breach_count(&self, area: usize) -> Option<usize> {
+        let (start, count) = self.mem.vector(area + AREA_STATS, 8, 4096)?;
+        let mut stats = vec![0; count * 8];
+        if count == 0 || !self.mem.read(start, &mut stats) {
+            return None;
+        }
+        // Steam 27775983, Stats.datc64 row + 1. Atlas and area flags describe the same breach.
+        let mut base = false;
+        let mut extra = 0;
+        for stat in stats.as_chunks::<8>().0 {
+            let value = dword(stat, 4);
+            match dword(stat, 0) {
+                23839 | 26620 | 24555 | 24556 if value == 1 => base = true,
+                5171 if value <= 100 => extra = value as usize,
+                _ => {}
+            }
+        }
+        Some(usize::from(base) + extra)
+    }
+
     fn observe_entity(
         &self,
         id: u32,
@@ -228,7 +254,7 @@ impl Game {
             return None;
         };
         let [
-            Some(render),
+            render,
             icon,
             rarity_component,
             positioned,
@@ -242,8 +268,8 @@ impl Game {
             animated,
             stats,
             blockage,
-        ] = components
-        else {
+        ] = components;
+        if render.is_none() && !crate::poi::breach(&lower) {
             #[cfg(feature = "diagnostics")]
             if known_boss.is_some() || boss_signal(&lower, "") {
                 scan.candidate(id, &lower, "", sleeping, None, "no_render", None);
@@ -251,6 +277,7 @@ impl Game {
             return None;
         };
         if player.is_some() || lower.starts_with("metadata/characters/") {
+            let render = render?;
             if tracked_render.is_some_and(|local| local != render) && !sleeping {
                 return Some(Observation::Companion(Point {
                     id: id as usize,
@@ -269,7 +296,7 @@ impl Game {
             && blockage.is_some_and(|addr| self.mem.array::<1>(addr + 0x30) == Some([0]))
         {
             let position = self
-                .position(render)
+                .position(render?)
                 .filter(|&position| grid.contains_entity(position))?;
             return Some(Observation::OpenDoor(position));
         }
@@ -302,7 +329,7 @@ impl Game {
             || shrine.is_some_and(|addr| self.mem.array::<1>(addr + 0x24) == Some([1]))
         {
             // Preserve the existing requirement for a valid position before retirement.
-            self.position(render)?;
+            self.position(render?)?;
             return Some(Observation::Used(id as usize));
         }
         let monster = lower.contains("/monsters/")
@@ -380,7 +407,17 @@ impl Game {
             || stat(871) == Some(1),
         )?;
         let kind = class.kind;
-        let Some(position) = self.position(render) else {
+        let mut position = render.and_then(|render| self.position(render));
+        if class.style == "breach" && !position.is_some_and(|p| grid.contains_entity(p)) {
+            // Distant objects may already have grid coordinates while Render is still at (0, 0).
+            let coords = self.mem.array::<8>(positioned? + POSITIONED_GRID)?;
+            let [x, y] = [0, 4].map(|i| dword(&coords, i) as usize);
+            if x >= grid.width || y >= grid.height || (x == 0 && y == 0) {
+                return None;
+            }
+            position = Some(grid.cell_center([x, y]));
+        }
+        let Some(position) = position else {
             #[cfg(feature = "diagnostics")]
             outcome("no_position", None);
             return None;
@@ -389,6 +426,18 @@ impl Game {
             #[cfg(feature = "diagnostics")]
             outcome("outside_terrain", Some(position));
             return None;
+        }
+        if class.style == "breach"
+            && let Some(state) = state
+        {
+            let closed = if lower.contains("brequelstabiliser") {
+                self.named_state(state, b"bomb_defence") == Some(2)
+            } else {
+                matches!(self.named_state(state, b"encounter_state"), Some(3 | 4))
+            };
+            if closed {
+                return Some(Observation::ClosedBreach(position));
+            }
         }
         #[cfg(feature = "diagnostics")]
         outcome(kind.style(), Some(position));
@@ -407,7 +456,7 @@ impl Game {
             name,
             style,
             sockets,
-            motion: monster.then_some((entity, render)),
+            motion: render.filter(|_| monster).map(|render| (entity, render)),
         }))
     }
 
@@ -454,14 +503,20 @@ impl Game {
                 }
             }
         }
+        self.named_state(state, b"sockets").filter(|n| *n <= 32)
+    }
+
+    fn named_state(&self, state: usize, key: &[u8]) -> Option<u32> {
         let (values, count) = self.mem.vector(state + 0x160, 8, 256)?;
         let info = self.mem.pointer(state + 0x158)?;
         let names = self.mem.pointer(info + 0x10)?;
         (0..count).find_map(|index| {
             let name = self.mem.array::<32>(names + index * 0xc0)?;
-            (name.starts_with(b"sockets\0") && word(&name, 16) == 7)
-                .then(|| self.mem.u32(values + index * 8).filter(|n| *n <= 32))
-                .flatten()
+            if word(&name, 16) != key.len() || !name[..16].starts_with(key) || name[key.len()] != 0
+            {
+                return None;
+            }
+            self.mem.u32(values + index * 8)
         })
     }
 }
@@ -470,6 +525,134 @@ impl Game {
 mod tests {
     use super::*;
     use crate::memory::Memory;
+
+    fn vector<T>(items: &[T]) -> [usize; 3] {
+        let range = items.as_ptr_range();
+        [range.start as usize, range.end as usize, range.end as usize]
+    }
+
+    #[test]
+    fn breach_count_does_not_stack_the_area_and_atlas_flags() {
+        let game = Game::steam_layout_fixture();
+        let count = |stats: &[[i32; 2]]| {
+            let mut area = [0usize; AREA_STATS / 8 + 3];
+            area[AREA_STATS / 8..].copy_from_slice(&vector(stats));
+            std::hint::black_box((&area, stats));
+            game.breach_count(area.as_ptr() as usize)
+        };
+        assert_eq!(count(&[]), None);
+        assert_eq!(count(&[[23839, 1], [5171, 3]]), Some(4));
+        assert_eq!(count(&[[26620, 1], [23839, 1], [24556, 1]]), Some(1));
+        assert_eq!(count(&[[5171, 2]]), Some(2));
+        assert_eq!(
+            count(&[[5171, -1], [5171, 65535], [24770, 4], [23839, 0]]),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn sleeping_breach_uses_grid_coordinates_until_the_portal_closes() {
+        let game = Game::steam_layout_fixture();
+        let grid = Grid {
+            width: 100,
+            height: 100,
+            walkable: vec![],
+            tile_heights: vec![-125.0; 16],
+            sub_heights: vec![],
+        };
+        let table = Table {
+            grid: &grid,
+            encounters: None,
+            tracked_render: None,
+            sleeping: true,
+            only_bosses: false,
+        };
+        let mut entity = [0usize; ENTITY_COMPONENTS / 8 + 3];
+        let owner = entity.as_ptr() as usize;
+        let mut positioned = [0u8; POSITIONED_GRID + 8];
+        positioned[8..16].copy_from_slice(&owner.to_le_bytes());
+        let mut state_name = [0u8; 32];
+        state_name[..15].copy_from_slice(b"encounter_state");
+        state_name[16] = 15;
+        state_name[24] = 15;
+        let info = [0, 0, state_name.as_ptr() as usize];
+        let mut values = [0usize];
+        let mut state = [0usize; 0x160 / 8 + 3];
+        state[1] = owner;
+        state[0x158 / 8] = info.as_ptr() as usize;
+        state[0x160 / 8..].copy_from_slice(&vector(&values));
+        let slots = [positioned.as_ptr() as usize, state.as_ptr() as usize];
+        let mut names = [[0u8; 32]; 2];
+        names[0][..10].copy_from_slice(b"Positioned");
+        names[1][..12].copy_from_slice(b"StateMachine");
+        let records = [
+            [names[0].as_ptr() as usize, 0],
+            [names[1].as_ptr() as usize, 1],
+        ];
+        let mut lookup = [0usize; COMPONENT_NAMES / 8 + 3];
+        lookup[COMPONENT_NAMES / 8..].copy_from_slice(&vector(&records));
+        let path: Vec<u16> = "Metadata/MiscellaneousObjects/Brequel/BrequelInitiator@81"
+            .encode_utf16()
+            .collect();
+        let details = [
+            0,
+            path.as_ptr() as usize,
+            0,
+            path.len(),
+            path.len(),
+            lookup.as_ptr() as usize,
+        ];
+        entity[ENTITY_DETAILS / 8] = details.as_ptr() as usize;
+        entity[ENTITY_COMPONENTS / 8..].copy_from_slice(&vector(&slots));
+        std::hint::black_box((
+            &entity,
+            &details,
+            &lookup,
+            &slots,
+            &records,
+            &names,
+            &state,
+            &info,
+            &state_name,
+            &path,
+        ));
+        for (x, y, status) in [
+            (0u32, 0u32, 0),
+            (100, 8, 0),
+            (34, 55, 0),
+            (34, 55, 3),
+            (34, 55, 4),
+        ] {
+            positioned[POSITIONED_GRID..][..4].copy_from_slice(&x.to_le_bytes());
+            positioned[POSITIONED_GRID + 4..].copy_from_slice(&y.to_le_bytes());
+            values[0] = status;
+            std::hint::black_box((&values, &positioned));
+            let result = game.observe_entity(
+                55,
+                owner,
+                &table,
+                #[cfg(feature = "diagnostics")]
+                &mut crate::bug_reports::EntityScan::default(),
+            );
+            match (x, status, result) {
+                (0 | 100, _, None) => {}
+                (34, 0, Some(Observation::Marker(point))) => {
+                    assert_eq!(point.style, "breach");
+                    assert_eq!(
+                        point.position,
+                        Position {
+                            x: 34.5,
+                            y: 55.5,
+                            z: -125.0
+                        }
+                    );
+                }
+                (34, 3 | 4, Some(Observation::ClosedBreach(_))) => {}
+                _ => panic!("unexpected breach observation at {x},{y} in state {status}"),
+            }
+        }
+    }
+
     #[test]
     fn moving_point_can_update_between_scans_and_rejects_reused_entities() {
         let game = Game {

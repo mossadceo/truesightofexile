@@ -52,6 +52,8 @@ TrueSight Of Exile stores `radar.json` alongside the executable, so Release and 
 
 The **Routes** tab lets you switch between built-in and personal presets. A personal preset stores which routes are enabled and how their paths are drawn. You can export personal presets to JSON and import them from a file. Each import adds a separate preset.
 
+To see distant Breaches, enable the **Breach** icon and turn off **Hide objects outside network range**. On the large map, **Breach?** marks a likely location inferred from terrain. Radar shows these previews only when the number of possible sites agrees with the map's Breach count. A loaded portal replaces its preview. On ambiguous layouts, Radar waits for the game to reveal the individual portals.
+
 When the radar is active, `F10` opens settings over the game. To change the hotkey, click the current key in the window header. Closing the window hides it. Launching the executable again with the same profile shows the window. To open a different profile, quit TrueSight Of Exile from the tray first.
 
 A clean profile follows external edits automatically. If you have unsaved edits, the editor keeps them until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.

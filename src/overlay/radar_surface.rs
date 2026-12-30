@@ -145,9 +145,18 @@ impl Surface {
                     self.dot(location, color, radius);
                     radius
                 };
-                let major = point.kind != Kind::Other || point.style == "other";
+                let major =
+                    point.kind != Kind::Other || matches!(point.style.as_str(), "other" | "breach");
                 if selected || frame.view.large && major {
-                    let label = wide(&point.name);
+                    let label = wide(if point.style == "breach" {
+                        if point.is_terrain_derived() {
+                            frame.settings.language.text("Разлом?", "Breach?")
+                        } else {
+                            frame.settings.language.text("Разлом", "Breach")
+                        }
+                    } else {
+                        &point.name
+                    });
                     self.label(
                         [projected[0] + (icon_radius + 3) as f32, projected[1] - 7.0],
                         &label[..label.len() - 1],

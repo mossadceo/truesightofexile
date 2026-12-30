@@ -10,6 +10,7 @@ pub const IN_GAME_AREA: usize = 0x290;
 pub const IN_GAME_UI: usize = 0x308;
 pub const IN_GAME_CONTROLLER_UI: usize = 0x318;
 pub const AREA_HASH: usize = 0x12c;
+pub const AREA_STATS: usize = 0x148;
 pub const LOCAL_PLAYER: usize = 0x5e8;
 pub const ENTITY_MAPS: [usize; 2] = [0x750, 0x760];
 pub const TERRAIN: usize = 0x940;
@@ -17,6 +18,7 @@ pub const WORLD_AREA_IS_TOWN: usize = 0x14;
 pub const TILES: usize = 0x18;
 pub const TILE_VECTOR: usize = 0x28;
 pub const TILE_STRIDE: usize = 0x38;
+pub const TILE_FILE_DETAILS: usize = 0x28;
 pub const WALKABLE_VECTOR: usize = 0xd0;
 pub const BYTES_PER_ROW: usize = 0x130;
 
@@ -29,6 +31,7 @@ pub const COMPONENT_LOOKUP: usize = 0x28;
 pub const COMPONENT_NAMES: usize = 0x28;
 pub const RENDER_POSITION: usize = 0x138;
 pub const RENDER_HEIGHT: usize = 0x1b0;
+pub const POSITIONED_GRID: usize = 0x44c;
 pub const GRID_TO_WORLD: f32 = 250.0 / TILE_CELLS as f32;
 pub const TILE_CELLS: usize = 23;
 

@@ -367,6 +367,9 @@ struct Remembered {
     reached: HashSet<usize>,
     runestones: HashSet<usize>,
     static_points: HashMap<usize, Point>,
+    breach_count: usize,
+    // Per terrain tile. A closed portal still occupies one of the map's encounter slots.
+    breaches: HashMap<[usize; 2], Option<Point>>,
 }
 
 fn area_memory(areas: &mut VecDeque<(u32, Remembered)>, hash: u32) -> &mut Remembered {

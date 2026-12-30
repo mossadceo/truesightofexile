@@ -31,6 +31,13 @@ impl Grid {
             && position.y < self.height as f32
     }
 
+    pub(super) fn cell_center(&self, cell: [usize; 2]) -> Position {
+        let mut position = self.at(cell);
+        position.x += 0.5;
+        position.y += 0.5;
+        position
+    }
+
     pub fn at(&self, [x, y]: [usize; 2]) -> Position {
         let gx = x.min(self.width - 1);
         let gy = y.min(self.height - 1);
