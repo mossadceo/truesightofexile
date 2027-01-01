@@ -517,6 +517,37 @@ fn atlas_panel_follows_the_controller_world_path() {
 }
 
 #[test]
+fn tracker_trusts_zero_hiveblood_only_in_the_monastery() {
+    let game = Game::steam_layout_fixture();
+    let mut resources = [0u32; RESOURCE_HIVEBLOOD / 4 + 1];
+    let mut code = [0u16; 128];
+    let row = [code.as_ptr() as usize, code.as_ptr() as usize, 0];
+    let mut area = [0usize; 0xa8 / 8 + 1];
+    area[0xa8 / 8] = row.as_ptr() as usize;
+    let world = WorldSession {
+        state: 0,
+        area: area.as_ptr() as usize,
+        hash: 0,
+    };
+    for (zone, balance, expected) in [
+        ("HideoutDivine", 0, None),
+        ("MapOverlook", 0, None),
+        ("ChayulaLeague_Tower", 34_881, Some(34_881)),
+        ("ChayulaLeague", 0, Some(0)),
+        ("ChayulaLeague", 100_000, Some(100_000)),
+        ("ChayulaLeague", 100_001, None),
+    ] {
+        code.fill(0);
+        for (unit, ch) in code.iter_mut().zip(zone.encode_utf16()) {
+            *unit = ch;
+        }
+        resources[RESOURCE_HIVEBLOOD / 4] = balance;
+        std::hint::black_box((&area, &row, &code, &resources));
+        assert_eq!(game.hiveblood(world, resources.as_ptr() as usize), expected);
+    }
+}
+
+#[test]
 fn hub_filter_uses_town_flag_and_does_not_hide_maps() {
     assert!(is_hub("G1_town", true));
     assert!(is_hub("HideoutForest", false));

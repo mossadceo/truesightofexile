@@ -1,12 +1,15 @@
 //! Native GPUI smoke test. Run this one test in its own process. It never
 //! attaches to a game, starts market updates, or owns the production mutex.
 use super::super::{SettingsAssets, init, window_options};
-use super::{Editor, Language, PAGES, Settings, TextField, View};
+use super::{Editor, Language, PAGES, Settings, TRACKER_PAGE, TextField, View};
 use crate::{
     atlas_revealer::ritual::{Planner, Selection},
     profiles::Store,
 };
-use gpui_kit::{AppContext, EntityInputHandler, WindowOptions};
+use gpui_kit::{
+    AppContext, EntityInputHandler, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    WindowOptions, point, px,
+};
 use std::sync::Arc;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextW, IsWindowVisible, SWP_NOACTIVATE, SWP_NOSIZE,
@@ -73,15 +76,46 @@ fn desktop_and_overlay_pages() {
                 }
                 assert_eq!(topmost(), overlay);
                 for language in [Language::Ru, Language::En] {
+                    editor.set_balances(crate::tracker::Balances {
+                        hiveblood: Some(33_739),
+                        last_known: overlay,
+                        gold: Some(4_837_750),
+                    });
                     for page in 0..PAGES.len() {
                         handle
                             .update(cx, |_, window, cx| {
+                                if page == TRACKER_PAGE {
+                                    let position = point(
+                                        window.viewport_size().width - px(20.),
+                                        super::TITLE_BAR_HEIGHT + px(12.),
+                                    );
+                                    window.dispatch_event(
+                                        PlatformInput::MouseDown(MouseDownEvent {
+                                            position,
+                                            button: MouseButton::Left,
+                                            click_count: 1,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                    window.dispatch_event(
+                                        PlatformInput::MouseUp(MouseUpEvent {
+                                            position,
+                                            button: MouseButton::Left,
+                                            click_count: 1,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                }
                                 view.update(cx, |view, cx| {
                                     if view.language() != language {
                                         view.edit(cx, |s| s.language = language);
                                         view.apply_language(window, cx);
                                     }
-                                    view.page = page;
+                                    if page != TRACKER_PAGE {
+                                        view.page = page;
+                                    }
                                     view.route_targets = false;
                                     view.atlas_reward_weights = true;
                                     view.atlas_group = Some(0);
@@ -91,6 +125,7 @@ fn desktop_and_overlay_pages() {
                                 window.draw(cx).clear(cx);
                             })
                             .unwrap();
+                        assert_eq!(view.read(cx).page, page);
                         assert_eq!(view.read(cx).language(), language);
                         assert!(view.read(cx).feedback().is_none());
                         if page == 1 {

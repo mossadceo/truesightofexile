@@ -100,6 +100,14 @@ pub struct Session {
     pub render: usize,
 }
 
+pub const HIVEBLOOD_CAP: u32 = 100_000;
+
+pub struct Resources {
+    pub character: String,
+    pub hiveblood: Option<u32>,
+    pub gold: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScanOptions {
     pub hide_sleeping: bool,
@@ -215,6 +223,35 @@ impl Game {
         };
         self.position(render)?;
         Some(Session { world, render })
+    }
+
+    pub fn resources(&self, world: WorldSession) -> Option<Resources> {
+        let entity = self.mem.pointer(world.area + LOCAL_PLAYER)?;
+        let [player] = self.components(entity, &["Player"])?;
+        let player = player?;
+        let character = self.mem.wstring(player + PLAYER_NAME)?;
+        let data = self.mem.pointer(player + PLAYER_SERVER_DATA)?;
+        let resources = self.mem.pointer(data + PLAYER_RESOURCES)?;
+        let gold = self
+            .mem
+            .u32(resources + RESOURCE_GOLD)
+            .filter(|&n| n != u32::MAX);
+        let hiveblood = self.hiveblood(world, resources);
+        self.is_current(world).then_some(Resources {
+            character,
+            hiveblood,
+            gold,
+        })
+    }
+
+    fn hiveblood(&self, world: WorldSession, resources: usize) -> Option<u32> {
+        let value = self.mem.u32(resources + RESOURCE_HIVEBLOOD)?;
+        match value {
+            // A new area starts at zero even when the character has a balance.
+            0 if self.area(world)?.code != "ChayulaLeague" => None,
+            0..=HIVEBLOOD_CAP => Some(value),
+            _ => None,
+        }
     }
 
     pub fn is_current(&self, session: WorldSession) -> bool {

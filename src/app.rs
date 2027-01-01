@@ -19,6 +19,7 @@ use crate::{
     settings::{Language, Settings},
     settings_window::Editor,
     shell::{Actions, Shell},
+    tracker::Tracker,
 };
 use cadence::Cadence;
 use presentation::{Delivery, Mode, Presenter};
@@ -36,6 +37,7 @@ struct Runtime {
     presenter: Presenter,
     cadence: Cadence,
     expedition: expedition::Checker,
+    tracker: Tracker,
     radar: Radar,
     atlas: Atlas,
     #[cfg(feature = "diagnostics")]
@@ -93,6 +95,7 @@ fn run(profile: Store, editor: Editor) -> io::Result<()> {
         presenter: Presenter::default(),
         cadence: Cadence::default(),
         expedition: expedition::Checker::default(),
+        tracker: Tracker::default(),
         atlas: Atlas::default(),
         #[cfg(feature = "diagnostics")]
         reports: reports::Reports::start(),
@@ -115,6 +118,13 @@ impl Runtime {
         }
         self.apply_settings(actions.reload, now);
         self.update_connection(now);
+        if let Some(balances) = self.tracker.poll(
+            self.connection.game().map(Arc::as_ref),
+            self.settings.tracker,
+            now,
+        ) {
+            self.editor.set_balances(balances);
+        }
         let paused = self.editor.radar_visibility().0;
         self.update_tray(paused);
         #[cfg(feature = "diagnostics")]

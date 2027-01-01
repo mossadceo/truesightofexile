@@ -36,6 +36,7 @@ use fields::{ColorField, Field, Fields, Flag, SliderField, TextField, toggle};
 mod atlas_settings;
 mod expedition;
 mod ritual_settings;
+mod tracker;
 pub(super) use ritual_settings::RitualWindow;
 #[cfg(test)]
 mod smoke;
@@ -73,6 +74,14 @@ pub struct View {
 impl View {
     fn language(&self) -> Language {
         self.settings.language
+    }
+
+    fn select_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.page = page;
+        self.route_targets = false;
+        self.confirm_preset_delete = false;
+        self.picker = None;
+        cx.notify();
     }
 
     fn placeholder(&self, path: &TextField) -> &'static str {
@@ -394,7 +403,7 @@ fn panel(title: impl Into<SharedString>) -> Div {
 impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.language();
-        let (status, profile) = self.editor.presentation();
+        let (status, profile, balances) = self.editor.presentation();
         let (radar_hidden, radar_in_hub) = self.editor.radar_visibility();
         let auto_connect = self.settings.auto_connect;
         let active_section = if self.route_targets { 3 } else { self.page };
@@ -444,17 +453,13 @@ impl Render for View {
                     )
                     .selected(active_section == page)
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.page = page;
-                        view.route_targets = false;
-                        view.confirm_preset_delete = false;
-                        view.picker = None;
-                        cx.notify();
+                        view.select_page(page, cx);
                     }))
             }))
         };
         let radar_menu = menu(0..4);
         let atlas_menu = menu(4..7);
-        let expedition_menu = menu(7..PAGES.len());
+        let expedition_menu = menu(7..TRACKER_PAGE);
         let fill_icons = self.page == 2 && self.picker.is_none();
         let content = if let Some(page) = self.picker {
             self.picker(page, cx)
@@ -506,6 +511,7 @@ impl Render for View {
                         cx,
                     )),
                 7 => column.child(self.expedition_page(window, cx)),
+                TRACKER_PAGE => column.child(self.tracker_page(window, cx)),
                 _ => column.child(self.atlas_page(window, cx)),
             };
             column.into_any_element()
@@ -590,6 +596,7 @@ impl Render for View {
                             .child(img(self.header_logo.clone()).size(px(24.))),
                     ),
             )
+            .child(self.tracker_bar(balances, cx))
             .child(
                 div()
                     .flex()
@@ -731,7 +738,8 @@ impl Render for View {
     }
 }
 
-const PAGES: [(&str, &str, IconName); 8] = [
+const TRACKER_PAGE: usize = 8;
+const PAGES: [(&str, &str, IconName); 9] = [
     ("Карта и видимость", "Map and visibility", IconName::Map),
     ("Калибровка", "Calibration", IconName::Settings),
     ("Иконки", "Icons", IconName::Star),
@@ -740,6 +748,7 @@ const PAGES: [(&str, &str, IconName); 8] = [
     ("Категории карт", "Map categories", IconName::ArrowRight),
     ("Ритуал", "Ritual", IconName::Star),
     ("Цены наград", "Reward prices", IconName::Search),
+    ("Трекер ресурсов", "Resource tracker", IconName::Settings),
 ];
 
 const VISIBILITY: Fields = &[

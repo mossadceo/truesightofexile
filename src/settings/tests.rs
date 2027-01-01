@@ -189,6 +189,21 @@ fn expedition_is_opt_in_for_old_profiles_and_keeps_game_language() {
 }
 
 #[test]
+fn tracker_is_enabled_for_older_profiles_and_remembers_each_switch() {
+    for mut input in [json!({}), json!({"schema_version": 2})] {
+        let settings = Settings::from_profile(input.clone()).unwrap();
+        assert!(settings.tracker.hiveblood && settings.tracker.gold);
+        input["tracker"] = json!({"hiveblood": false});
+        let mut settings = Settings::from_profile(input).unwrap();
+        assert!(!settings.tracker.hiveblood && settings.tracker.gold);
+        settings.tracker.hiveblood = true;
+        settings.tracker.gold = false;
+        let loaded = Settings::from_profile(json!(settings)).unwrap();
+        assert_eq!(loaded.tracker, settings.tracker);
+    }
+}
+
+#[test]
 fn fresh_install_uses_the_exported_profile() {
     let profile = Settings::from_source(Path::new("radar.json"), None).unwrap();
     let exported: serde_json::Value =
@@ -196,6 +211,10 @@ fn fresh_install_uses_the_exported_profile() {
     assert_eq!(profile.route_presets.active, Preset::Personal(0));
     let mut saved = serde_json::to_value(profile).unwrap();
     saved.as_object_mut().unwrap().remove("route_presets");
+    assert_eq!(
+        saved.as_object_mut().unwrap().remove("tracker"),
+        Some(json!(TrackerSettings::default()))
+    );
     assert_eq!(
         saved.as_object_mut().unwrap().remove("expedition"),
         Some(json!(crate::expedition::Settings::default()))

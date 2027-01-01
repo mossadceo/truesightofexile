@@ -36,6 +36,8 @@ pub struct Settings {
     pub atlas_revealer: crate::atlas_revealer::settings::AtlasSettings,
     #[serde(default)]
     pub expedition: crate::expedition::Settings,
+    #[serde(default)]
+    pub tracker: TrackerSettings,
     pub hide_hubs: bool,
     pub hide_sleeping: bool,
     pub auto_coop: bool,
@@ -55,6 +57,22 @@ pub struct Settings {
     pub uniform_icon_size: u8,
     pub rules: Vec<Rule>,
     pub landmarks: Vec<Landmark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TrackerSettings {
+    pub hiveblood: bool,
+    pub gold: bool,
+}
+
+impl Default for TrackerSettings {
+    fn default() -> Self {
+        Self {
+            hiveblood: true,
+            gold: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

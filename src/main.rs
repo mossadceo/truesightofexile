@@ -25,6 +25,7 @@ mod route_presets;
 mod settings;
 mod settings_window;
 mod shell;
+mod tracker;
 
 pub(crate) static GEOLOGICA: &[u8] = include_bytes!("../data/Geologica.ttf");
 

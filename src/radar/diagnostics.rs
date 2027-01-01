@@ -88,6 +88,12 @@ pub fn probe(
         area.hub,
         area.hub && settings.hide_hubs
     );
+    if let Some(resources) = game.resources(session.world) {
+        println!(
+            "Resources: Hiveblood {:?}, Gold {:?}",
+            resources.hiveblood, resources.gold
+        );
+    }
     if area.hub && settings.hide_hubs && !dump_tiles {
         return Ok(());
     }

@@ -19,6 +19,7 @@ The executable includes the default icon atlas and settings. TrueSight Of Exile 
 - Built-in icon atlas and support for custom icons.
 - Route presets with JSON import and export.
 - Native settings window built with GPUI Kit and system tray controls.
+- Hiveblood and Gold balances below the settings window title bar.
 - Atlas Revealer labels endgame Atlas nodes, searches their content, and draws routes from accessible maps.
 - Expedition shows estimated stack prices beside Runeshape rewards and includes a searchable recipe list.
 
@@ -59,6 +60,12 @@ When the radar is active, `F10` opens settings over the game. To change the hotk
 A clean profile follows external edits automatically. If you have unsaved edits, the editor keeps them until you resolve the conflict. **Reload settings** applies the version on disk and saves unsaved edits to a separate copy. The `rules` and `landmarks` fields are retained for profile compatibility. The radar uses built-in rules and landmarks.
 
 Version 2.0 keeps existing JSON files and fresh profiles unversioned for compatibility with 1.x. Older defaults and migrations still apply, including the historical conversion of a 250 ms route interval to 80 ms. To preserve an explicit 250 ms interval or custom values that exactly match old factory weights, add `"schema_version": 2` at the top level of a current profile. Keep an unversioned copy if you need to open the profile in 1.x. Unsupported versions are rejected.
+
+### Resource tracker
+
+The strip under the title bar shows Hiveblood against its 100,000 cap and your Gold balance. Click the gear on the right to hide or show either counter. The same strip is available in the standalone window and in the in-game settings opened with `F10`.
+
+PoE2 sends Hiveblood in the Monastery of the Keepers and during Breach content. In other areas, including hideouts, **last seen** marks the most recent reading for this character. A dash means no reading is available. If you connect in a hideout, enter a Breach area or visit the Monastery to get the first reading. Disconnecting, changing characters or turning off both counters clears the previous reading. Balances stay in memory.
 
 ### Expedition
 
@@ -105,7 +112,7 @@ Run the following DEV commands in PowerShell. `--client-build` prints the runnin
 .\dist\dev\tsoe.exe --default-config | Out-Host
 ```
 
-The `--probe` option reports the area, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
+The `--probe` option reports the area, current resource readings, player coordinates, map state, detected objects, and path vertex counts. The `--tiles` option also lists tile paths for checking landmarks. If the radar stops recognizing game state or areas after a patch, start with `src/offsets.rs` and the game state reads in `src/game.rs`. For incorrect landmark detection, check `data/terrain-anchors.tsv` and `data/landmarks.tsv`.
 
 For a repeatable comparison, run `./dist/dev/tsoe.exe --atlas-capture | Out-Host` from the repository root with the Atlas open. The DEV command saves loaded nodes, connections, client size, projected rectangles and cursor data under `target/diagnostics/` without process addresses. Run `./dist/dev/tsoe.exe --atlas-replay <snapshot.json> --config <profile.json> | Out-Host` to check bounds and filters offline. Recordings with geometry also print the number of marks and labels, the hovered grid position and a digest of the planned frame. Older graph-only captures still work. Replay does not open a window or access the game.
 

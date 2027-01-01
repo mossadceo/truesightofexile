@@ -29,6 +29,12 @@ pub const CHEST_OPENED: usize = 0x168;
 pub const TARGETABLE_FLAG: usize = 0x51;
 pub const COMPONENT_LOOKUP: usize = 0x28;
 pub const COMPONENT_NAMES: usize = 0x28;
+// Steam 27775983. The Genesis Tree and GetCurrentGoldAmount use the same resource data.
+pub const PLAYER_NAME: usize = 0x1b0;
+pub const PLAYER_SERVER_DATA: usize = 0x498;
+pub const PLAYER_RESOURCES: usize = 0x1b0;
+pub const RESOURCE_GOLD: usize = 0x3cd8;
+pub const RESOURCE_HIVEBLOOD: usize = 0x3d48;
 pub const RENDER_POSITION: usize = 0x138;
 pub const RENDER_HEIGHT: usize = 0x1b0;
 pub const POSITIONED_GRID: usize = 0x44c;

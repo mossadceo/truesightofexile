@@ -1,6 +1,6 @@
 use crate::{
     atlas_revealer::ritual::Selection, connection::ConnectionStatus, profiles::Store,
-    settings::Language,
+    settings::Language, tracker::Balances,
 };
 use gpui_kit::{
     component::{Theme, ThemeMode, TitleBar},
@@ -34,7 +34,7 @@ mod report;
 mod view;
 use view::View;
 
-gpui_kit::assets::icon_assets!(ExtraIcons, [Power]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [Power, Droplet, Coins]);
 
 struct SettingsAssets;
 
@@ -63,6 +63,7 @@ pub struct Editor {
 #[derive(Default)]
 struct State {
     expedition: crate::expedition::Status,
+    balances: Balances,
     #[cfg(feature = "diagnostics")]
     report: Option<(std::path::PathBuf, Language)>,
     #[cfg(feature = "diagnostics")]
@@ -433,10 +434,18 @@ impl Editor {
         }
     }
 
-    pub fn presentation(&self) -> (ConnectionStatus, String) {
-        let (connection, failed) = {
+    pub fn set_balances(&self, balances: Balances) {
+        let mut state = self.shared.lock().unwrap();
+        if state.balances != balances {
+            state.balances = balances;
+            state.revision += 1;
+        }
+    }
+
+    pub fn presentation(&self) -> (ConnectionStatus, String, Balances) {
+        let (connection, failed, balances) = {
             let state = self.shared.lock().unwrap();
-            (state.connection_status, state.display_error)
+            (state.connection_status, state.display_error, state.balances)
         };
         let status = if failed {
             self.profile
@@ -447,7 +456,7 @@ impl Editor {
         } else {
             self.profile.status()
         };
-        (connection, status)
+        (connection, status, balances)
     }
 
     pub fn toggle_radar(&self) {
