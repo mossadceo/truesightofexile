@@ -118,8 +118,8 @@ impl View {
         let lang = self.language();
         self.card(lang.text("Показывать на панели", "Show in the tracker"), RESOURCES, window, cx)
             .child(div().mt_2().text_sm().child(lang.text(
-                "Кровь улья обновляется в зонах с Разломами и в Монастыре Хранителей. В других зонах трекер показывает последнее известное значение для этого персонажа. Прочерк означает, что данных пока нет.",
-                "Hiveblood updates in Breach areas and the Monastery of the Keepers. Elsewhere, the tracker shows the last known balance for this character. A dash means no reading is available yet.",
+                "Кровь улья обновляется в зонах с Разломами и в Монастыре Хранителей. Трекер запоминает баланс каждого персонажа даже после перезапуска. Пометка «последнее значение» означает, что баланс мог измениться. Прочерк — данных пока нет.",
+                "Hiveblood updates in Breach areas and the Monastery of the Keepers. The tracker remembers each character’s balance across restarts. “Last seen” means the balance may have changed. A dash means no reading is available yet.",
             )))
     }
 }

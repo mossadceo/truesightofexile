@@ -14,15 +14,17 @@ fn preset_export_cannot_replace_the_radar_profile() {
         std::process::id()
     ));
     assert!(super::export_preset(&export, &profile, b"{}", Language::En).is_err());
-    assert!(
-        super::export_preset(
-            &profile.with_extension("hideouts.json"),
-            &profile,
-            b"{}",
-            Language::En
-        )
-        .is_err()
-    );
+    for extension in ["hideouts.json", "hiveblood.json"] {
+        assert!(
+            super::export_preset(
+                &profile.with_extension(extension),
+                &profile,
+                b"{}",
+                Language::En
+            )
+            .is_err()
+        );
+    }
     assert!(!export.exists());
 }
 

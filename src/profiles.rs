@@ -8,7 +8,7 @@ pub use watch::ProfileWatch;
 mod tests;
 
 use crate::{icons::IconSheet, settings::Settings};
-pub(crate) use files::export_preset;
+pub(crate) use files::{export_preset, hiveblood_path, save_hiveblood};
 use files::{recovery_copy, save};
 use std::{
     io,

@@ -86,6 +86,7 @@ fn run(profile: Store, editor: Editor) -> io::Result<()> {
     let mut app = Runtime {
         radar: Radar::new(icons),
         settings,
+        tracker: Tracker::open(profile.path()),
         profile: ProfileWatch::start(profile),
         editor,
         shell,
@@ -95,7 +96,6 @@ fn run(profile: Store, editor: Editor) -> io::Result<()> {
         presenter: Presenter::default(),
         cadence: Cadence::default(),
         expedition: expedition::Checker::default(),
-        tracker: Tracker::default(),
         atlas: Atlas::default(),
         #[cfg(feature = "diagnostics")]
         reports: reports::Reports::start(),

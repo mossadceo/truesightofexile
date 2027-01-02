@@ -65,7 +65,9 @@ Version 2.0 keeps existing JSON files and fresh profiles unversioned for compati
 
 The strip under the title bar shows Hiveblood against its 100,000 cap and your Gold balance. Click the gear on the right to hide or show either counter. The same strip is available in the standalone window and in the in-game settings opened with `F10`.
 
-PoE2 sends Hiveblood in the Monastery of the Keepers and during Breach content. In other areas, including hideouts, **last seen** marks the most recent reading for this character. A dash means no reading is available. If you connect in a hideout, enter a Breach area or visit the Monastery to get the first reading. Disconnecting, changing characters or turning off both counters clears the previous reading. Balances stay in memory.
+PoE2 reports Hiveblood in the Monastery of the Keepers and during Breach content. In other areas, including hideouts, **last seen** marks the most recent confirmed reading for the current character. This number can be out of date. A dash means the character is unknown or has no saved reading yet. Enter a Breach area or visit the Monastery to get the first reading.
+
+TrueSight saves character names and their latest Hiveblood balances locally beside the profile (`radar.hiveblood.json` for `radar.json`). Restarting the game or TrueSight preserves these readings. Gold is always read live. To clear the history, quit TrueSight and delete the Hiveblood file.
 
 ### Expedition
 

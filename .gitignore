@@ -4,6 +4,7 @@
 /radar.json
 /dev-radar.json
 *.hideouts.json
+*.hiveblood.json
 *.hideouts.*.recovery.json
 *.log
 *.tmp

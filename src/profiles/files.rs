@@ -124,6 +124,24 @@ pub(super) fn replace_checked(
     }
 }
 
+pub(crate) fn hiveblood_path(profile: &Path) -> PathBuf {
+    profile.with_extension("hiveblood.json")
+}
+
+pub(crate) fn save_hiveblood(
+    path: &Path,
+    balances: &std::collections::BTreeMap<String, u32>,
+) -> io::Result<()> {
+    let expected = Settings::profile_source(path)?;
+    write_checked(
+        path,
+        &serde_json::to_vec(balances)?,
+        expected.as_deref(),
+        "Hiveblood cache changed on disk",
+        Language::En,
+    )
+}
+
 pub(crate) fn export_preset(
     path: &Path,
     profile: &Path,
@@ -131,7 +149,8 @@ pub(crate) fn export_preset(
     lang: Language,
 ) -> io::Result<()> {
     let journal = profile.with_extension("hideouts.json");
-    for profile in [profile, journal.as_path()] {
+    let hiveblood = hiveblood_path(profile);
+    for profile in [profile, journal.as_path(), hiveblood.as_path()] {
         let same_name =
             path.file_name()
                 .zip(profile.file_name())
@@ -159,8 +178,8 @@ pub(crate) fn export_preset(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 lang.text(
-                    "Выберите файл вне профиля и журнала радара.",
-                    "Choose a file other than the radar profile or journal.",
+                    "Выберите другой файл. Этот файл используется радаром.",
+                    "Choose another file. Radar uses this file.",
                 ),
             ));
         }
